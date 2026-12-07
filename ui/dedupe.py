@@ -11,7 +11,7 @@ from typing import Any
 
 import flet as ft
 
-from core import format_date_ltr, group_count, photo_count
+from core import format_date_ltr, group_count, photo_count, progress_count
 from hashing import DedupeScanner
 from ui.base import ScreenBase
 from ui.theme import BORDER, CARD, DANGER, MUTED, TEXT
@@ -38,7 +38,7 @@ class DedupeScreen(ScreenBase):
         )
 
         def on_progress(done: int, total: int) -> None:
-            progress.value = f"تحقّق {done} من {group_count(total)}…"
+            progress.value = f"تحقّق {progress_count(done, total)}…"
             with contextlib.suppress(Exception):
                 self.page.update()
 

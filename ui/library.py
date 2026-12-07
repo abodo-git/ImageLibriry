@@ -15,6 +15,7 @@ from core import (
     format_date_ltr,
     parse_timestamp,
     photo_count,
+    progress_count,
     result_count,
 )
 from ui.base import ScreenBase
@@ -778,35 +779,59 @@ class LibraryScreen(ScreenBase):
 
     def _batch_progress_dialog(
         self, title: str, total: int
-    ) -> tuple[ft.ProgressBar, ft.Text, threading.Event]:
-        """حوار عمل طويل: شريط، ونص يقول أين وصل، وإيقاف يعمل في الأثناء."""
+    ) -> tuple[ft.ProgressBar, ft.Text, ft.Text, threading.Event]:
+        """حوار عمل طويل: شريط بعرض الحوار، وعدّ، واسم في سطره، وإيقاف.
+
+        الاسم لا يُدمج في سطر العدّ: اسم طويل كان يمدّ السطر إلى حد البطاقة
+        فيُقطع بلا علامة، ويخلط العربية بالاسم اللاتيني في سطر واحد. هنا سطر
+        مستقل، من اليسار، مقطوع بعلامة، ونصه الكامل في التلميح.
+        """
         stop = threading.Event()
         bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
-        status = ft.Text(f"0 من {total}", size=12, color=MUTED)
+        count = ft.Text(progress_count(0, total), size=12, color=MUTED)
+        name = ft.Text(
+            "",
+            size=11,
+            color=MUTED,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            text_align=ft.TextAlign.LEFT,
+        )
         self.page.show_dialog(
             ft.AlertDialog(
                 title=ft.Text(title),
-                content=ft.Column([bar, status], tight=True, spacing=8),
+                content=ft.Column(
+                    [bar, count, name],
+                    tight=True,
+                    spacing=6,
+                    width=380,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
                 actions=[
                     ft.TextButton(
                         "إيقاف",
-                        on_click=lambda _event: self._stop_batch(stop, status),
+                        on_click=lambda _event: self._stop_batch(stop, count),
                     )
                 ],
             )
         )
-        return bar, status, stop
+        return bar, count, name, stop
 
-    def _stop_batch(self, stop: threading.Event, status: ft.Text) -> None:
+    def _stop_batch(self, stop: threading.Event, count: ft.Text) -> None:
         stop.set()
-        status.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+        count.value = "جارٍ الإيقاف بعد الصورة الحالية …"
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.page.update()
 
-    def _batch_progress(self, bar: ft.ProgressBar, status: ft.Text):
-        def report(done: int, total: int, name: str) -> None:
+    def _batch_progress(self, bar: ft.ProgressBar, count: ft.Text, name: ft.Text):
+        def report(done: int, total: int, label: str) -> None:
             bar.value = (done / total) if total else None
-            status.value = f"{done} من {total}" + (f" — {name}" if name else "")
+            count.value = progress_count(done, total)
+            # الاسم وحده في سطره، مقطوعاً بعلامة، والكامل في التلميح. بلا
+            # عزل اتجاه: اسم عربي يبقى يمين-يسار كما يُقرأ، والاسم اللاتيني
+            # يُعامل كنص لاتيني داخل السطر بقواعد الاتجاه نفسها.
+            name.value = label
+            name.tooltip = label or None
             with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
                 self.page.update()
 
@@ -817,8 +842,10 @@ class LibraryScreen(ScreenBase):
         if not entries:
             return
         self._exit_select_mode()
-        bar, status, stop = self._batch_progress_dialog("تصدير المحدد", len(entries))
-        progress = self._batch_progress(bar, status)
+        bar, count, name, stop = self._batch_progress_dialog(
+            "تصدير المحدد", len(entries)
+        )
+        progress = self._batch_progress(bar, count, name)
 
         def work() -> None:
             report = self.library.export_entries(
@@ -853,8 +880,10 @@ class LibraryScreen(ScreenBase):
         def confirm(_event) -> None:
             self.page.pop_dialog()
             self._exit_select_mode()
-            bar, status, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
-            progress = self._batch_progress(bar, status)
+            bar, count, name, stop = self._batch_progress_dialog(
+                "حذف المحدد", len(entries)
+            )
+            progress = self._batch_progress(bar, count, name)
 
             def work() -> None:
                 report = self.library.trash_entries(

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import flet as ft
 
-from core import ImportReport, photo_count
+from core import ImportReport, photo_count, progress_count
 from ui.base import ScreenBase
 from ui.labels import files_label
 from ui.theme import ACCENT, MUTED, PRIMARY, TEXT
@@ -119,7 +119,7 @@ class BulkImportScreen(ScreenBase):
         if self._import_bar is None or self._import_status is None:
             return
         self._import_bar.value = (done / total) if total else None
-        self._import_status.value = f"{done} من {total}" + (f" — {name}" if name else "")
+        self._import_status.value = progress_count(done, total) + (f" — {name}" if name else "")
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.page.update()
 

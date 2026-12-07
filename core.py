@@ -415,6 +415,20 @@ def group_count(count: int) -> str:
     )
 
 
+def isolate_rtl(text: str) -> str:
+    """يعزل نصاً اتجاهياً (RLE…PDI) فلا يقلب السياق ترتيب أرقامه.
+
+    الصفحة كلها من اليمين، لكن نصاً فيه رقم عربي-رقم يُعرض أحياناً بترتيب
+    يسار-يمين: "14 من 40" تظهر "من 40 14". العزل يثبّت الترتيب.
+    """
+    return "\u202b" + text + "\u202c"
+
+
+def progress_count(done: int, total: int) -> str:
+    """عدّ التقدّم «14 من 40» معزولاً كي لا يظهر الرقمان معكوسين."""
+    return isolate_rtl(f"{done} من {total}")
+
+
 def format_date(date: datetime, time_known: bool = True) -> str:
     """عرض مختصر للتاريخ، مثال: 2026-12-07 · 02:26.
 
