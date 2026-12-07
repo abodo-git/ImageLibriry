@@ -851,11 +851,52 @@ class LibraryScreen(ScreenBase):
         entries = self._batch_entries()
         if not entries:
             return
-        for entry in entries:
-            self.library.rotate_entry(entry, 1)
         self._exit_select_mode()
-        self._refresh_list()
-        self._toast(f"تم تدوير {photo_count(len(entries), accusative=True)}")
+        bar, count, name, stop = self._batch_progress_dialog(
+            "تدوير المحدد", len(entries)
+        )
+        progress = self._batch_progress(bar, count, name)
+
+        def finish(report) -> None:
+            self.page.pop_dialog()
+            self._refresh_list()
+            if not report.done:
+                if report.failure:
+                    self._error(
+                        f"تعذّر تدوير {_failed_name(report)}: {report.failure}"
+                    )
+                return
+            if report.cancelled:
+                message = (
+                    f"أُوقف التدوير بعد {photo_count(report.rotated)}"
+                    f" من {photo_count(report.planned)}،"
+                    " وما دُوّر محفوظ كما هو"
+                )
+            elif report.failed:
+                message = (
+                    f"دُوّرت {photo_count(report.rotated)}،"
+                    f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
+                    f" {_failed_name(report)}"
+                    f" — {report.failure}"
+                )
+            else:
+                message = f"دُوّرت {photo_count(report.rotated)}"
+            if report.failed:
+                self._error(message)
+            else:
+                self._toast(message)
+
+        def work() -> None:
+            report = self.library.rotate_entries(
+                entries, progress=progress, should_stop=stop.is_set
+            )
+            self.on_ui_thread(lambda: finish(report))
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            work()
+        else:
+            runner(work)
 
     def _batch_crop(self, _event) -> None:
         entries = self._batch_entries()

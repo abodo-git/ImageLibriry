@@ -995,6 +995,19 @@ class TrashReport:
 
 
 @dataclass
+class RotateReport:
+    """نتيجة تدوير مجموعة: ما دُوّر فعلاً، وما فشل، وهل أُوقف."""
+
+    rotated: int = 0
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+    planned: int = 0
+    cancelled: bool = False
+    done: list[Entry] = field(default_factory=list)
+
+
+@dataclass
 class GroupVerdict:
     """حكم البصمة الكاملة على مجموعة: تطابقت، أو لماذا لم تتطابق.
 
@@ -3247,6 +3260,38 @@ class Library:
         self._delete_previews(entry)
         self.ensure_thumbnail(entry)
         return entry
+
+    def rotate_entries(
+        self,
+        entries: list[Entry],
+        steps: int = 1,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> RotateReport:
+        """يدوّر مجموعة صور واحدة بعد الأخرى، ويقبل الإيقاف بينها.
+
+        التدوير يُحفظ في الفهرس لا في الملف: صورة لم تُدوّر بعد الإيقاف تبقى
+        كما كانت، وصورة دُوّرت تبقى مدوّرة، فلا يضيع عمل ولا يُنصَف تعديل.
+        والتقرير يعيد ما دُوّر فعلاً، لا ما كان مخططاً.
+        """
+        report = RotateReport(planned=len(entries))
+        for index, entry in enumerate(entries):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, len(entries), entry.name)
+            try:
+                self.rotate_entry(entry, steps)
+                report.rotated += 1
+                report.done.append(entry)
+            except (OSError, ValueError) as error:
+                if not report.failure:
+                    report.failure = describe_io_error(error)
+                    report.failure_name = entry.name
+                report.failed += 1
+        return report
 
     def next_missing_thumbs(self, limit: int = 50) -> list[str]:
         """أولويات العمل الخلفي: صور بلا مصغرة ولم يفشل صنعها سابقاً.
