@@ -16,6 +16,7 @@ import flet as ft
 
 from core import ImportReport
 from ui.base import ScreenBase
+from ui.labels import files_label
 from ui.theme import ACCENT, MUTED, PRIMARY, TEXT
 
 
@@ -100,6 +101,19 @@ class BulkImportScreen(ScreenBase):
             with contextlib.suppress(Exception):
                 self.page.update()
 
+    def _import_counting(self, found: int) -> None:
+        """مرحلة الفحص: الرقم يتحرك بينما يمشي البرنامج في الشجرة.
+
+        شريط بلا رقم على مجلد من آلاف الصور يبدو كنافذة توقفت، والفرق بين
+        شريط ساكن ورقم يزيد هو الفرق بين "عالق" و"يعمل".
+        """
+        if self._import_bar is None or self._import_status is None:
+            return
+        self._import_bar.value = None
+        self._import_status.value = f"جارٍ الفحص: {files_label(found)} وجدتها …"
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
+
     def _import_progress(self, done: int, total: int, name: str) -> None:
         """يُنادى من خيط النسخ: الشريط يتقدّم، والنص يقول ما يجري الآن."""
         if self._import_bar is None or self._import_status is None:
@@ -115,6 +129,7 @@ class BulkImportScreen(ScreenBase):
             report = self.library.import_folder(
                 source,
                 progress=self._import_progress,
+                counting=self._import_counting,
                 should_stop=stop.is_set if stop is not None else None,
             )
         except ValueError as exc:

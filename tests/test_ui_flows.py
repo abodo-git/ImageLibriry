@@ -934,3 +934,13 @@ def test_importing_a_folder_inside_the_library_is_refused_with_a_reason(app) -> 
     snack = page.dialogs[-1]
     assert isinstance(snack, ft.SnackBar)
     assert "داخل مكتبتك" in snack.content.value
+
+
+def test_the_import_dialog_counts_the_tree_while_it_walks(app) -> None:
+    """مرحلة الفحص تعرض رقماً يزيد، لا شريطاً ساكناً بلا معنى."""
+    instance, page, library = app
+    instance._import_bar = ft.ProgressBar(value=0)
+    instance._import_status = ft.Text("جارٍ فحص المجلد …")
+    instance._import_counting(37)
+    assert "37" in instance._import_status.value
+    assert instance._import_bar.value is None  # شريط غير محدد أثناء المشي

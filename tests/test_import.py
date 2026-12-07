@@ -141,3 +141,24 @@ def test_progress_reports_every_file_and_ends_at_the_total(tmp_path: Path) -> No
     assert calls[-1] == (3, 3)
     assert [done for done, _total in calls] == [0, 1, 2, 3]
     library.close()
+
+
+def test_counting_reports_the_tree_before_the_first_copy(tmp_path: Path) -> None:
+    """المشي أولاً: العدد الكلي معروف قبل أول نسخة، فلا يقف العرض بلا رقم."""
+    source = tmp_path / "src" / "مجلد"
+    for index in range(4):
+        make_image(source / f"{index}.jpg", (index * 25, 40, 70))
+    library = make_library(tmp_path)
+    order: list[tuple] = []
+    report = library.import_folder(
+        source,
+        counting=lambda found: order.append(("count", found)),
+        progress=lambda done, total, name: order.append(("copy", done, total)),
+    )
+    assert report.added == 4
+    first_copy = next(index for index, item in enumerate(order) if item[0] == "copy")
+    # كل ما قبل أول نسخة عدٌّ، وآخره يقول العدد الكلي، وأول نسخة تبدأ من 0 من 4
+    assert all(item[0] == "count" for item in order[:first_copy])
+    assert order[first_copy - 1] == ("count", 4)
+    assert order[first_copy] == ("copy", 0, 4)
+    library.close()

@@ -653,6 +653,7 @@ class Library:
         category: str | None = None,
         progress: Callable[[int, int, str], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        counting: Callable[[int], None] | None = None,
     ) -> ImportReport:
         """يستورد مجلداً كاملاً بمجلداته الفرعية إلى المكتبة.
 
@@ -688,7 +689,13 @@ class Library:
                 # مكتبة البرنامج نفسها داخل المجلد المختار: لا تُستورد
                 continue
             files.append((path, path.relative_to(source)))
+            # العدّاد أثناء المشي: المشي نفسه قد يطول على شجرة كبيرة، فالرقم
+            # يتحرك من أول لحظة بدل أن يقف العرض على "جارٍ الفحص" بلا نهاية.
+            if counting is not None and len(files) % 25 == 0:
+                counting(len(files))
 
+        if counting is not None:
+            counting(len(files))
         known = {
             row["content_hash"]
             for row in self.conn.execute(
