@@ -121,7 +121,7 @@ class DetailScreen(ScreenBase):
                                         color=TEXT,
                                     ),
                                     ft.Text(
-                                        format_date_ltr(entry.date),
+                                        format_date_ltr(entry.date, entry.time_known),
                                         size=13,
                                         color=MUTED,
                                     ),
@@ -400,7 +400,7 @@ class DetailScreen(ScreenBase):
                                 width=130,
                             ),
                             ft.Text(
-                                format_date_ltr(other.date),
+                                format_date_ltr(other.date, other.time_known),
                                 size=9,
                                 color=MUTED,
                             ),
@@ -464,7 +464,7 @@ class DetailScreen(ScreenBase):
                                         overflow=ft.TextOverflow.ELLIPSIS,
                                     ),
                                     ft.Text(
-                                        format_date_ltr(other.date)
+                                        format_date_ltr(other.date, other.time_known)
                                         + " · "
                                         + (self.library.folder_of(other.rel_path) or "بدون تصنيف"),
                                         size=10,

@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS items (
     size         INTEGER NOT NULL DEFAULT 0,
     mtime        REAL NOT NULL DEFAULT 0,
     status       TEXT NOT NULL DEFAULT 'ok',
+    time_known   INTEGER NOT NULL DEFAULT 1,
     added_at     TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
@@ -252,13 +253,22 @@ CREATE INDEX IF NOT EXISTS idx_members_rel ON duplicate_members(rel_path);
 # ---------------------------------------------------------------------------
 
 
-def parse_timestamp(value: str) -> datetime | None:
-    """يستخرج التاريخ والوقت من اسم ملف أو نص، أو يعيد None."""
+def has_time_of_day(value: str) -> bool:
+    """هل في النص ساعة مكتوبة؟ "2026-05-01" بلا ساعة، و"2026-05-01 14:30" بها."""
+    return bool(re.search(r"\d{1,2}[:.]\d{2}", value))
+
+
+def parse_timestamp_parts(value: str) -> tuple[datetime, bool] | None:
+    """التاريخ، وهل كان في النص وقت فعلي، أو None إن لم يكن فيه تاريخ.
+
+    الاسم قد يحمل تاريخاً بلا وقت. إكمال الوقت بأصفار يجعل "منتصف الليل"
+    و"وقت مجهول" شيئاً واحداً، فيُعرض 00:00 على صورة لا نعرف ساعتها.
+    """
     match = _TIMESTAMP_RE.search(value)
     if not match:
         return None
     try:
-        return datetime(
+        parsed = datetime(
             int(match.group("year")),
             int(match.group("month")),
             int(match.group("day")),
@@ -268,6 +278,13 @@ def parse_timestamp(value: str) -> datetime | None:
         )
     except ValueError:
         return None
+    return (parsed, match.group("hour") is not None)
+
+
+def parse_timestamp(value: str) -> datetime | None:
+    """يستخرج التاريخ والوقت من اسم ملف أو نص، أو يعيد None."""
+    parts = parse_timestamp_parts(value)
+    return parts[0] if parts is not None else None
 
 
 def parse_datetime_text(value: str) -> datetime | None:
@@ -319,14 +336,20 @@ def photo_count(count: int, *, accusative: bool = False) -> str:
     return _arabic_count(count, "صورة واحدة", "صورتان", "صور", "صورة")
 
 
-def format_date(date: datetime) -> str:
-    """عرض مختصر للتاريخ، مثال: 2026-12-07 · 02:26."""
+def format_date(date: datetime, time_known: bool = True) -> str:
+    """عرض مختصر للتاريخ، مثال: 2026-12-07 · 02:26.
+
+    إن كان الوقت مجهولاً يُعرض التاريخ وحده: 00:00 ليست ساعة، هي مكان خالٍ
+    يوهم بأننا نعرفها.
+    """
+    if not time_known:
+        return f"{date:%Y-%m-%d}"
     return f"{date:%Y-%m-%d} · {date:%H:%M}"
 
 
-def format_date_ltr(date: datetime) -> str:
+def format_date_ltr(date: datetime, time_known: bool = True) -> str:
     """نفس العرض السابق مع علامات اتجاه حتى يظهر صحيحاً في واجهة عربية."""
-    return _LRM + format_date(date) + _LRM
+    return _LRM + format_date(date, time_known) + _LRM
 
 
 def default_name(path: Path, date: datetime) -> str:
@@ -515,10 +538,11 @@ class Entry:
     size: int = 0
     mtime: float = 0.0
     status: str = "ok"
+    time_known: bool = True
 
     @property
     def display_date(self) -> str:
-        return format_date(self.date)
+        return format_date(self.date, self.time_known)
 
     @property
     def has_thumbnail(self) -> bool:
@@ -762,9 +786,11 @@ class Library:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, destination)
                 stat = destination.stat()
-                date = parse_timestamp(destination.stem)
-                if date is None:
-                    date = datetime.fromtimestamp(stat.st_mtime)
+                parts = parse_timestamp_parts(destination.stem)
+                if parts is None:
+                    date, time_known = datetime.fromtimestamp(stat.st_mtime), True
+                else:
+                    date, time_known = parts
                 rel_path = destination.relative_to(self.data_dir).as_posix()
                 self._insert_entry(
                     rel_path,
@@ -773,6 +799,7 @@ class Library:
                     content_hash=digest or file_hash(destination),
                     size=stat.st_size,
                     mtime=stat.st_mtime,
+                    time_known=time_known,
                 )
                 self.conn.commit()
             except (OSError, ValueError, sqlite3.Error):
@@ -834,6 +861,14 @@ class Library:
             conn.commit()
         if "rotate" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN rotate INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        if "time_known" not in columns:
+            conn.execute(
+                "ALTER TABLE items ADD COLUMN time_known INTEGER NOT NULL DEFAULT 1"
+            )
+            # الصفوف القديمة لا تعرف الفرق بين منتصف الليل ووقت مجهول؛ ما
+            # خُزّن على 00:00:00 نعدّه مجهولاً، وهذا أوضح من ادّعاء معرفته.
+            conn.execute("UPDATE items SET time_known = 0 WHERE date LIKE '% 00:00:00'")
             conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
@@ -1016,6 +1051,7 @@ class Library:
             size=row["size"],
             mtime=row["mtime"],
             status=row["status"],
+            time_known=bool(row["time_known"]),
         )
 
     def _load_groups(self) -> list[list[str]]:
@@ -1057,13 +1093,14 @@ class Library:
         size: int = 0,
         mtime: float = 0.0,
         status: str = "ok",
+        time_known: bool = True,
     ) -> None:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         self.conn.execute(
             "INSERT OR REPLACE INTO items("
             "rel_path, folder, name, date, thumb, crop, content_hash, size, mtime,"
-            " status, added_at, updated_at) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, time_known, added_at, updated_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 rel_path,
                 folder_of(rel_path),
@@ -1075,6 +1112,7 @@ class Library:
                 size,
                 mtime,
                 status,
+                1 if time_known else 0,
                 now,
                 now,
             ),
@@ -1182,9 +1220,11 @@ class Library:
                 if row is None:
                     # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
                     # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
-                    date = parse_timestamp(path.stem)
-                    if date is None:
-                        date = datetime.fromtimestamp(stat.st_mtime)
+                    parts = parse_timestamp_parts(path.stem)
+                    if parts is None:
+                        date, time_known = datetime.fromtimestamp(stat.st_mtime), True
+                    else:
+                        date, time_known = parts
                     name = default_name(path, date)
                     digest = file_hash(path)
                     adopted = orphans.pop(digest, None) if digest else None
@@ -1221,6 +1261,7 @@ class Library:
                         content_hash=digest,
                         size=stat.st_size,
                         mtime=stat.st_mtime,
+                        time_known=time_known,
                     )
                     dict.__setitem__(
                         self.entries,
@@ -1554,6 +1595,7 @@ class Library:
         name: str,
         date: datetime,
         category: str | None = None,
+        time_known: bool = True,
     ) -> Entry:
         """ينسخ الصورة إلى Data (إن كانت خارجها) ويسجّلها في الفهرس.
 
@@ -1576,7 +1618,8 @@ class Library:
             else:
                 target_dir = self.data_dir / day_folder(date)
             target_dir.mkdir(parents=True, exist_ok=True)
-            stem = f"{date:%Y-%m-%d_%H%M%S}"
+            # بلا وقت معروف لا يُكتب 000000 في اسم الملف: اسم يبدو كمنتصف ليل
+            stem = f"{date:%Y-%m-%d_%H%M%S}" if time_known else f"{date:%Y-%m-%d}"
             extension = source.suffix.lower() or ".jpg"
             destination = target_dir / f"{stem}{extension}"
             counter = 2
@@ -1604,6 +1647,7 @@ class Library:
                 content_hash=digest,
                 size=size,
                 mtime=mtime,
+                time_known=time_known,
             )
             self.conn.commit()
             entry = Entry(
@@ -1614,6 +1658,7 @@ class Library:
                 content_hash=digest,
                 size=size,
                 mtime=mtime,
+                time_known=time_known,
             )
             dict.__setitem__(self.entries, rel_path, entry)
         else:
@@ -1625,13 +1670,15 @@ class Library:
 
     def reread_date(self, entry: Entry) -> datetime:
         """يقرأ التاريخ من اسم الملف من جديد (إجراء صريح فقط)."""
-        parsed = parse_timestamp(Path(entry.rel_path).stem)
-        if parsed is None:
+        parts = parse_timestamp_parts(Path(entry.rel_path).stem)
+        if parts is None:
             try:
-                parsed = datetime.fromtimestamp(entry.path.stat().st_mtime)
+                parsed, time_known = datetime.fromtimestamp(entry.path.stat().st_mtime), True
             except OSError:
-                parsed = entry.date
-        self.set_date(entry, parsed)
+                parsed, time_known = entry.date, entry.time_known
+        else:
+            parsed, time_known = parts
+        self.set_date(entry, parsed, time_known)
         return parsed
 
     def create_category(self, name: str) -> str:
@@ -1725,10 +1772,17 @@ class Library:
             self._touch(entry.rel_path, name=clean_name)
             self.conn.commit()
 
-    def set_date(self, entry: Entry, date: datetime) -> None:
+    def set_date(self, entry: Entry, date: datetime, time_known: bool = True) -> None:
         entry.date = date
-        self._stored(entry).date = date
-        self._touch(entry.rel_path, date=date.isoformat(sep=" "))
+        entry.time_known = time_known
+        stored = self._stored(entry)
+        stored.date = date
+        stored.time_known = time_known
+        self._touch(
+            entry.rel_path,
+            date=date.isoformat(sep=" "),
+            time_known=1 if time_known else 0,
+        )
         self.conn.commit()
 
     # -- التكرارات --------------------------------------------------------

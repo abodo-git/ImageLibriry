@@ -54,7 +54,8 @@ class DedupeScreen(ScreenBase):
         entry = self.library.entries.get(keeper)
         if entry is None:
             return keeper
-        return f"تُحفظ: {entry.name} — الأقدم تاريخاً ({format_date_ltr(entry.date)})"
+        shown = format_date_ltr(entry.date, entry.time_known)
+        return f"تُحفظ: {entry.name} — الأقدم تاريخاً ({shown})"
 
     def _show_dedupe_review(self, results) -> None:
         verified = [group for group, (ok, _problems) in results.items() if ok]

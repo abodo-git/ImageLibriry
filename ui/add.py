@@ -10,6 +10,7 @@ import flet as ft
 
 from core import (
     default_name,
+    has_time_of_day,
     parse_datetime_text,
 )
 from ui.base import ScreenBase
@@ -74,6 +75,8 @@ class AddScreen(ScreenBase):
                 name_field.value or "",
                 parsed,
                 category=(None if category_field.value == "__date__" else category_field.value),
+                # بلا ساعة في النص لا ندّعي ساعة: البطاقة تعرض التاريخ وحده
+                time_known=has_time_of_day(date_field.value or ""),
             )
             # مصغرة تلقائية من منتصف الصورة، ثم القص إن طلبه المستخدم الآن
             with contextlib.suppress(OSError, ValueError):
