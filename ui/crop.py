@@ -85,24 +85,21 @@ class CropScreen(ScreenBase):
         )
 
         def back(_event) -> None:
+            if self.crop_queue and not self.return_to_detail:
+                # في قص مجموعة نتجاوز هذه الصورة بدل الخروج من الشاشة
+                self._advance_crop_queue()
+                return
             if self.return_to_detail:
                 self.show_detail(entry)
             else:
                 self.show_library()
 
         def save(_event) -> None:
-            left, top, right, bottom = self._selection
-            dw, dh = self._crop_dims
-            if right - left < 6 or bottom - top < 6:
-                self._error("المنطقة المحددة صغيرة جداً، اسحب لتحديد منطقة أكبر.")
+            if not self._save_crop(entry):
                 return
-            box = (left / dw, top / dh, right / dw, bottom / dh)
-            try:
-                self.library.make_thumbnail(entry, box)
-            except Exception as exc:
-                self._error(f"تعذر إنشاء المصغرة: {exc}")
+            if self.crop_queue and not self.return_to_detail:
+                self._advance_crop_queue()
                 return
-
             if self.return_to_detail:
                 self.show_detail(entry)
             else:
@@ -272,6 +269,21 @@ class CropScreen(ScreenBase):
         if refresh:
             self.crop_rect.update()
             self.selection_label.update()
+
+    def _save_crop(self, entry: Entry) -> bool:
+        """يحفظ التحديد الحالي، ويعيد False إذا لم يصلح."""
+        left, top, right, bottom = self._selection
+        dw, dh = self._crop_dims
+        if right - left < 6 or bottom - top < 6:
+            self._error("المنطقة المحددة صغيرة جداً، اسحب لتحديد منطقة أكبر.")
+            return False
+        box = (left / dw, top / dh, right / dw, bottom / dh)
+        try:
+            self.library.make_thumbnail(entry, box)
+        except Exception as exc:
+            self._error(f"تعذر إنشاء المصغرة: {exc}")
+            return False
+        return True
 
     def _straighten(self, entry: Entry, angle: float) -> None:
         """يسوّي الأفق بزاوية صغيرة، ويعيد الشاشة على النتيجة.

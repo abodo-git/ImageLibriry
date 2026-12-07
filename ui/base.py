@@ -26,6 +26,7 @@ class ScreenBase:
     """يعلن ما تتشاركه الشاشات، ويعرّف المساعدات المشتركة."""
 
     _background_scan: Any
+    _badges: Any
     _card_slots: Any
     _crop_dims: Any
     _crop_source: Any
@@ -40,6 +41,7 @@ class ScreenBase:
     _total: Any
     active_category: Any
     count_text: Any
+    crop_queue: Any
     crop_rect: Any
     current: Any
     file_picker: Any
@@ -52,10 +54,21 @@ class ScreenBase:
     pending_source: Any
     query: Any
     return_to_detail: Any
+    select_mode: Any
+    selected: Any
     root: Any
     search_field: Any
     selection_label: Any
     thumbs: ThumbWorker
+
+    def _advance_crop_queue(self) -> None:
+        """ينتقل إلى الصورة التالية في قص مجموعة، أو يرجع إلى المكتبة."""
+        while self.crop_queue:
+            following = self.crop_queue.pop(0)
+            if following.rel_path in self.library.entries:
+                self.show_crop(following, return_to_detail=self.return_to_detail)
+                return
+        self.show_library()
 
     def _configure_page(self) -> None:
         page = self.page

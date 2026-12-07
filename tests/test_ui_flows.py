@@ -273,6 +273,20 @@ def test_cropping_changes_the_card_the_grid_holds(tmp_path: Path) -> None:
         assert before_source == str(before_card)
 
         library.make_thumbnail(entry, (0.25, 0.25, 0.75, 0.75))
+
+        # المصغرة نفسها تغيّرت: مربع 600×600 أولاً، ثم قص 400×300
+        assert entry.thumb_path is not None
+        with Image.open(entry.thumb_path) as thumb_image:
+            assert thumb_image.size == (400, 300)
+
+        # البطاقة المشتقة من المصغرة الجديدة اختلفت، قبل أي إعادة بناء للشبكة
+        assert entry.card_path is not None
+        assert str(entry.card_path) != str(before_card)
+
+        # ومحتواها من المصغرة الجديدة نفسها، لا من مصغرة سابقة: أبعادها تتبعها
+        with Image.open(entry.card_path) as card_image:
+            assert card_image.size == (320, 240)
+
         instance.show_library()
 
         after_source = instance._card_slots[entry.rel_path][1].image.src
@@ -465,9 +479,118 @@ def test_detail_shows_the_adjusted_image_and_exports_it(tmp_path: Path) -> None:
         assert str(entry.path) not in shown
 
         instance._export(entry, None)
-        exported = path.with_name("2026-11-04_090000-edited.jpg")
+        exported = tmp_path / "Edited" / "2026-11-04_090000-edited.jpg"
         assert exported.exists()
         assert path.read_bytes() == before
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def _three_images(tmp_path: Path) -> Library:
+    for index in range(3):
+        make_image(
+            tmp_path / "Data" / "d" / f"2026-11-0{index + 1}_090000.jpg", size=(400, 300)
+        )
+    return Library(root=tmp_path)
+
+
+def test_batch_rotate_turns_only_the_selected_images(tmp_path: Path) -> None:
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        assert instance.select_mode is True
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[1])
+        assert len(instance.selected) == 2
+
+        instance._batch_rotate(None)
+
+        assert entries[0].rotate == 1
+        assert entries[1].rotate == 1
+        assert entries[2].rotate == 0
+        assert instance.select_mode is False
+        assert instance.selected == {}
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_batch_export_writes_every_selected_image(tmp_path: Path) -> None:
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[2])
+
+        instance._batch_export(None)
+
+        written = sorted(p.name for p in (tmp_path / "Edited").glob("*.jpg"))
+        assert written == ["2026-11-01_090000-edited.jpg", "2026-11-03_090000-edited.jpg"]
+        assert len(library.all_entries()) == 3  # المكتبة لم تتضاعف
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_batch_delete_states_the_count_then_trashes_them(tmp_path: Path) -> None:
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[1])
+
+        instance._batch_delete(None)
+        dialog = page.dialogs[-1]
+        assert isinstance(dialog, ft.AlertDialog)
+        assert "2" in dialog.content.value
+        dialog.actions[1].on_click(None)
+
+        assert library.count() == 1
+        assert len(library.trashed_entries()) == 2
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_batch_crop_walks_through_the_selection(tmp_path: Path) -> None:
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[1])
+
+        instance._batch_crop(None)
+
+        assert instance.current is not None
+        assert instance.current.rel_path == entries[0].rel_path
+        assert [entry.rel_path for entry in instance.crop_queue] == [entries[1].rel_path]
+        assert instance._save_crop(entries[0]) is True
+
+        instance._advance_crop_queue()
+        assert instance.current is not None
+        assert instance.current.rel_path == entries[1].rel_path
+        assert instance._save_crop(entries[1]) is True
+
+        instance._advance_crop_queue()
+        assert instance.crop_queue == []
+        assert instance.current is None  # عاد إلى المكتبة
     finally:
         instance.thumbs.stop()
         library.close()

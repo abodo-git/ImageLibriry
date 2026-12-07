@@ -49,6 +49,7 @@ jobs:
           --name ImageLibrary
           --collect-all flet
           --collect-all flet_desktop
+          --hidden-import send2trash
           main.py
       - name: Check the exe exists
         run: dir dist

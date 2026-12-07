@@ -46,6 +46,14 @@ from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
+try:  # سلة محذوفات النظام إن كانت الحزمة مثبّتة
+    from send2trash import send2trash as _send2trash
+except Exception:  # pragma: no cover - يعتمد على البيئة
+    _send2trash = None
+
+# هل يُرسل الحذف النهائي إلى سلة محذوفات النظام؟
+RECYCLE_AVAILABLE = _send2trash is not None
+
 # قفل الملف: واجهتان مختلفتان تماماً. الفصل هنا مرة واحدة بـ sys.platform
 # لأن mypy يحلّل فرع المنصة التي يعمل عليها فقط، فيبقى نظيفاً على ويندوز
 # ولينكس معاً بدل أن يمرّ على لينكس ويُخفي عطلاً على ويندوز.
@@ -270,6 +278,10 @@ def card_path_of(thumb_path: Path | None) -> Path | None:
         return None
     return thumb_path.with_name(f"{thumb_path.stem}.card{thumb_path.suffix}")
 
+
+# حارس فقط: ملف مصدَّر وضعه المستخدم داخل Data بيده لا يصبح صورة جديدة.
+# القاعدة الأساسية هي أن التصدير يكتب في مجلد Edited خارج Data.
+EDITED_NAME = re.compile(r"-edited(-\d+)?$", re.IGNORECASE)
 
 EXPORT_FORMATS: dict[str, str] = {
     ".jpg": "JPEG",
@@ -502,6 +514,9 @@ class Library:
     def __init__(self, root: Path = BASE_DIR, *, scan_now: bool = True) -> None:
         self.root = Path(root)
         self.data_dir = self.root / "Data"
+        # النسخ المصدَّرة تُكتب خارج Data، بجوارها لا داخلها، حتى لا تصير صورة
+        # جديدة في المكتبة كلما صدّر المستخدم صورة.
+        self.edited_dir = self.root / "Edited"
         self.thumbs_dir = self.root / "Thumbnails"
         self.preview_dir = self.thumbs_dir / ".preview"
         self.db_file = self.root / "library.db"
@@ -868,6 +883,8 @@ class Library:
                         elif (
                             item.is_file(follow_symlinks=False)
                             and Path(item.name).suffix.lower() in IMAGE_EXTENSIONS
+                            # حارس لا قاعدة: نسخة صدّرها المستخدم إلى Data بيده
+                            and not EDITED_NAME.search(Path(item.name).stem)
                         ):
                             found[f"{prefix}{item.name}"] = Path(item.path)
                     except OSError:
@@ -1687,9 +1704,9 @@ class Library:
             target = entry.path
         if target is not None and target.exists():
             try:
-                from send2trash import send2trash  # noqa: PLC0415
-
-                send2trash(str(target))
+                if _send2trash is None:
+                    raise RuntimeError("send2trash غير متاحة")
+                _send2trash(str(target))
             except Exception:  # pragma: no cover - يعتمد على النظام
                 target.unlink(missing_ok=True)
         if entry.thumb_path is not None and entry.thumb_path.exists():
@@ -1771,20 +1788,31 @@ class Library:
         key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
         return self.thumbs_dir / Path(rel_path).parent / f"{key}.jpg"
 
-    def _write_card(self, entry: Entry, thumb: Path) -> Path | None:
+    def _write_card(
+        self,
+        entry: Entry,
+        thumb: Path,
+        picture: Image.Image | None = None,
+    ) -> Path | None:
         """يشتق مصغرة البطاقة، باسم يحمل بصمة محتواها.
 
         الاسم الثابت كان يجعل مسار الصورة في الواجهة لا يتغيّر بعد القص، وFlet
         يخزّن الصورة حسب مصدرها، فبقي القص الجديد غير ظاهر حتى إعادة التشغيل.
         البصمة في الاسم تجعل المصدر الجديد مختلفاً بالضرورة.
+
+        ``picture`` هي المصغرة نفسها في الذاكرة، وتُمرَّر دائماً من المسارين
+        الذين يكتبان المصغرة. قراءة الملف بعد كتابته كانت تعطي على ويندوز
+        محتوى المصغرة السابقة، فتُشتق بطاقة قديمة من مصغرة جديدة.
         """
         if card_path_of(thumb) is None:
             return None
-        with Image.open(thumb) as image:
-            picture = image.convert("RGB")
-            picture.thumbnail((CARD_SIZE, CARD_SIZE))
-            buffer = io.BytesIO()
-            picture.save(buffer, "JPEG", quality=82, optimize=True)
+        if picture is None:
+            with Image.open(thumb) as image:
+                picture = image.convert("RGB")
+        card_picture = picture.convert("RGB").copy()
+        card_picture.thumbnail((CARD_SIZE, CARD_SIZE))
+        buffer = io.BytesIO()
+        card_picture.save(buffer, "JPEG", quality=82, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
         card = thumb.with_name(f"{thumb.stem}.card-{digest}{thumb.suffix}")
@@ -1848,7 +1876,7 @@ class Library:
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output
-        self._write_card(entry, output)
+        self._write_card(entry, output, cropped)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
         self.conn.commit()
         return output
@@ -1959,7 +1987,7 @@ class Library:
         suffix = source.suffix.lower()
         if suffix not in EXPORT_FORMATS:
             suffix = ".jpg"
-        directory = Path(folder) if folder is not None else source.parent
+        directory = Path(folder) if folder is not None else self.edited_dir
         directory.mkdir(parents=True, exist_ok=True)
         original = source.resolve()
         candidate = directory / f"{source.stem}-edited{suffix}"
@@ -2099,7 +2127,7 @@ class Library:
 
         old_thumb = entry.thumb_path
         stored = self._stored(entry)
-        self._write_card(entry, output)
+        self._write_card(entry, output, cropped)
         entry.thumb_path = output
         entry.crop = list(pixels)
         entry.rotate = rotation

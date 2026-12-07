@@ -6,6 +6,7 @@ from pathlib import Path
 
 import flet as ft
 
+import core
 from core import (
     Entry,
     format_date_ltr,
@@ -176,7 +177,7 @@ class DetailScreen(ScreenBase):
                             ft.OutlinedButton(
                                 "تصدير",
                                 icon=ft.Icons.FILE_DOWNLOAD_OUTLINED,
-                                tooltip="نسخة معدّلة بالدقة الأصلية بجوار الصورة",
+                                tooltip="نسخة معدّلة بالدقة الأصلية في مجلد Edited",
                                 on_click=export,
                                 style=self._outline_style(),
                             ),
@@ -240,9 +241,10 @@ class DetailScreen(ScreenBase):
         except Exception as exc:
             self._error(f"تعذر التصدير: {exc}")
             return
-        message = f"تم التصدير: {target.name}"
-        if folder is not None:
-            message += f" في {target.parent}"
+        if folder is None:
+            message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
+        else:
+            message = f"تم التصدير إلى {target.parent}: {target.name}"
         self._toast(message)
 
     def _rename_dialog(self, entry: Entry) -> None:
@@ -276,7 +278,13 @@ class DetailScreen(ScreenBase):
         self.page.show_dialog(dialog)
 
     def _delete_dialog(self, entry: Entry) -> None:
-        purge = ft.Checkbox(label="حذف نهائي (لا يمكن التراجع)", value=False)
+        purge = ft.Checkbox(
+            label="حذف نهائي من المكتبة",
+            value=False,
+            tooltip="يُرسل الملف إلى سلة محذوفات النظام"
+            if core.RECYCLE_AVAILABLE
+            else "يُحذف الملف من القرص نهائياً",
+        )
 
         def confirm(_event) -> None:
             self.page.pop_dialog()

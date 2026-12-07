@@ -830,7 +830,9 @@ def test_export_writes_the_adjusted_image_at_full_resolution(tmp_path: Path) -> 
     target = library.export_entry(entry)
 
     assert target != path
-    assert target.parent == path.parent
+    # النسخة المصدَّرة تُكتب في Edited بجوار Data، فلا تصير صورة جديدة في المكتبة
+    assert target.parent == tmp_path / "Edited"
+    assert target.parent.is_dir()
     assert target.name == "2026-11-02_090000-edited.jpg"
     assert path.read_bytes() == before  # الأصل لا يُكتب
     with Image.open(target) as exported:
@@ -886,3 +888,24 @@ def test_straightened_export_has_no_black_corners(tmp_path: Path) -> None:
     assert width < 900 and height < 600
     assert abs(width / height - 900 / 600) < 0.02
     assert path.exists()
+
+
+def test_scan_ignores_exports_and_exported_names(tmp_path: Path) -> None:
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-06_090000.jpg", size=(400, 300))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    exported = library.export_entry(entry)
+
+    # تصدير عادي: المجلد خارج Data فلا يظهر كصورة جديدة
+    assert exported.parent == tmp_path / "Edited"
+    assert library.scan() == 0
+    assert library.count() == 1
+
+    # حارس: نسخة وضعها المستخدم في Data بيده لا تُفهرس
+    hand = path.with_name("2026-11-06_090000-edited.jpg")
+    hand.write_bytes(path.read_bytes())
+    other = path.with_name("2026-11-06_100000.jpg")
+    other.write_bytes(path.read_bytes())
+    assert library.scan() == 1
+    assert library.count() == 2
+    assert library.entry_for_path(hand) is None

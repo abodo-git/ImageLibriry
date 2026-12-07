@@ -82,8 +82,14 @@ class ImageLibraryApp(
         self.return_to_detail = False
         self.pending_source: Path | None = None
 
+        # التحديد المتعدد: قائمة الانتظار للقص الجماعي، وما اختاره المستخدم
+        self.selected: dict[str, Entry] = {}
+        self.select_mode = False
+        self.crop_queue: list[Entry] = []
+
         # حالة الترقيم
         self._card_slots: dict[str, tuple[Entry, ft.Container, ft.Control | None]] = {}
+        self._badges: dict[str, ft.Container] = {}
         self.thumbs = ThumbWorker(
             self.library,
             on_ready=self._on_thumb_ready,

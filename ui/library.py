@@ -19,6 +19,7 @@ from ui.theme import (
     ACCENT,
     BORDER,
     CARD,
+    DANGER,
     HEADER_FROM,
     HEADER_TO,
     MUTED,
@@ -187,6 +188,12 @@ class LibraryScreen(ScreenBase):
                         tight=True,
                     ),
                     ft.Container(expand=True),
+                    ft.TextButton(
+                        "تحديد",
+                        icon=ft.Icons.CHECKLIST,
+                        on_click=self._on_toggle_select_mode,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
                     ft.FilledButton(
                         "إضافة صورة",
                         icon=ft.Icons.ADD,
@@ -405,6 +412,8 @@ class LibraryScreen(ScreenBase):
         self._total = self.library.count_matching(self.active_category, self.query, self._exclude)
         self._loaded = 0
         self._card_slots.clear()
+        self._badges.clear()
+        self.selected.clear()
         self.grid.controls = []
         self._append_page(update=False)
         self._sync_list_area()
@@ -441,8 +450,178 @@ class LibraryScreen(ScreenBase):
     def _sync_list_area(self) -> None:
         if self._loaded == 0:
             self.list_area.controls = [self._empty_state()]
+        elif self.select_mode:
+            self.list_area.controls = [self._selection_bar(), self.grid, self._footer()]
         else:
             self.list_area.controls = [self.grid, self._footer()]
+
+    # -- التحديد المتعدد ---------------------------------------------------
+
+    def _on_toggle_select_mode(self, _event) -> None:
+        """يدخل ويخرج من وضع التحديد؛ الخروج يلغي التحديد."""
+        self.select_mode = not self.select_mode
+        if not self.select_mode:
+            self.selected.clear()
+        self._refresh_list()
+
+    def _on_card_click(self, entry: Entry) -> None:
+        if self.select_mode:
+            self._toggle_selection(entry)
+        else:
+            self.show_detail(entry)
+
+    def _toggle_selection(self, entry: Entry) -> None:
+        if entry.rel_path in self.selected:
+            self.selected.pop(entry.rel_path, None)
+        else:
+            self.selected[entry.rel_path] = entry
+        badge = self._badges.get(entry.rel_path)
+        if badge is not None:
+            self._paint_badge(badge, entry.rel_path in self.selected)
+        self._sync_list_area()
+        self.page.update()
+
+    @staticmethod
+    def _paint_badge(badge: ft.Container, chosen: bool) -> None:
+        badge.bgcolor = ACCENT if chosen else "#FFFFFFCC"
+        badge.border = ft.Border.all(1, ACCENT if chosen else BORDER)
+        icon = badge.content
+        if isinstance(icon, ft.Icon):
+            icon.color = "#1F2937" if chosen else "#94A3B8"
+
+    def _selection_bar(self) -> ft.Control:
+        count = len(self.selected)
+        return ft.Container(
+            bgcolor="#0F172A",
+            border_radius=12,
+            padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+            content=ft.Row(
+                [
+                    ft.Text(f"تم تحديد {count}", size=12, color="#FFFFFF"),
+                    ft.Container(expand=True),
+                    ft.TextButton(
+                        "تدوير",
+                        icon=ft.Icons.ROTATE_RIGHT,
+                        on_click=self._batch_rotate,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
+                        "قص",
+                        icon=ft.Icons.CROP,
+                        on_click=self._batch_crop,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
+                        "تصدير",
+                        icon=ft.Icons.FILE_DOWNLOAD_OUTLINED,
+                        on_click=self._batch_export,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
+                        "حذف",
+                        icon=ft.Icons.DELETE_OUTLINE,
+                        on_click=self._batch_delete,
+                        style=ft.ButtonStyle(color="#FCA5A5"),
+                    ),
+                    ft.IconButton(
+                        ft.Icons.CLOSE,
+                        tooltip="إلغاء التحديد",
+                        icon_color="#FFFFFF",
+                        on_click=self._on_toggle_select_mode,
+                    ),
+                ],
+                wrap=True,
+                spacing=4,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+    def _batch_entries(self) -> list[Entry]:
+        return list(self.selected.values())
+
+    def _exit_select_mode(self) -> None:
+        self.select_mode = False
+        self.selected.clear()
+
+    def _batch_rotate(self, _event) -> None:
+        entries = self._batch_entries()
+        if not entries:
+            return
+        for entry in entries:
+            self.library.rotate_entry(entry, 1)
+        self._exit_select_mode()
+        self._refresh_list()
+        self._toast(f"تم تدوير {len(entries)} صورة")
+
+    def _batch_crop(self, _event) -> None:
+        entries = self._batch_entries()
+        if not entries:
+            return
+        # القص يحتاج يداً على كل صورة: نمر عليها واحدة بعد الأخرى
+        self.crop_queue = entries[1:]
+        first = entries[0]
+        self._exit_select_mode()
+        self.show_crop(first, return_to_detail=False)
+
+    def _batch_export(self, _event) -> None:
+        entries = self._batch_entries()
+        if not entries:
+            return
+        written = 0
+        failed: list[str] = []
+        for entry in entries:
+            try:
+                self.library.export_entry(entry)
+                written += 1
+            except Exception as exc:
+                failed.append(f"{entry.name}: {exc}")
+        self._exit_select_mode()
+        self._refresh_list()
+        if failed:
+            self._error(f"صُدّرت {written} صورة، وتعذر {len(failed)}: {failed[0]}")
+        else:
+            self._toast(f"صُدّرت {written} صورة إلى مجلد Edited")
+
+    def _batch_delete(self, _event) -> None:
+        entries = self._batch_entries()
+        if not entries:
+            return
+
+        def confirm(_event) -> None:
+            self.page.pop_dialog()
+            for entry in entries:
+                self.library.trash(entry)
+            self._exit_select_mode()
+            self._refresh_list()
+            self._toast_undo(
+                f"نُقلت {len(entries)} صورة إلى السلة",
+                lambda: self._undo_batch_trash(entries),
+            )
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("حذف الصور"),
+            content=ft.Text(
+                f"هل تريد حذف {len(entries)} صورة؟ ستُنقل إلى سلة البرنامج "
+                "ويمكن استرجاعها من الشريط الجانبي."
+            ),
+            actions=[
+                ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                ft.FilledButton(
+                    "حذف",
+                    on_click=confirm,
+                    style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+                ),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        self.page.show_dialog(dialog)
+
+    def _undo_batch_trash(self, entries: list[Entry]) -> None:
+        for entry in entries:
+            with contextlib.suppress(Exception):
+                self.library.restore_from_trash(entry)
+        self._refresh_list()
 
     def _footer(self) -> ft.Control:
         remaining = max(0, self._total - self._loaded)
@@ -579,6 +758,17 @@ class LibraryScreen(ScreenBase):
                 ),
             )
             overlays.append(badge)
+        if self.select_mode:
+            badge_control = ft.Container(
+                right=8,
+                top=8,
+                border_radius=14,
+                padding=ft.Padding.all(5),
+                content=ft.Icon(ft.Icons.CHECK, size=14, color="#1F2937"),
+            )
+            self._badges[entry.rel_path] = badge_control
+            self._paint_badge(badge_control, entry.rel_path in self.selected)
+            overlays.append(badge_control)
         if overlays:
             media = ft.Stack([media, *overlays])
 
@@ -597,7 +787,7 @@ class LibraryScreen(ScreenBase):
                 color="#0F172A14",
                 offset=ft.Offset(0, 3),
             ),
-            on_click=lambda _event, item=entry: self.show_detail(item),
+            on_click=lambda _event, item=entry: self._on_card_click(item),
             content=ft.Column(
                 [
                     media,
