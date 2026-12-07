@@ -210,11 +210,30 @@ class DetailScreen(ScreenBase):
             ),
         )
 
+        preview_note = ""
         try:
             # المعاينة تحمل الدوران والتسوية، فالشاشة تعرض ما سيراه عند التصدير
             preview_src = str(self.library.preview_path(entry))
-        except Exception:
+        except Exception as exc:
+            # السقوط إلى الأصل يعني عرضاً بلا دوران ولا تسوية وبلا سبب: من رفع
+            # صورة مائلة يراها مائلة كما كانت ويظن أن تعديله لم يُحفظ.
             preview_src = str(entry.path)
+            preview_note = (
+                failure_text("تجهيز المعاينة", exc, entry.name)
+                + " المعروضة نسخة الأصل كما حُفظت، بلا دوران أو تسوية؛"
+                " والتصدير يطبّق التعديلات على أي حال."
+            )
+
+        note: list[ft.Control] = []
+        if preview_note:
+            note.append(
+                ft.Container(
+                    content=ft.Text(preview_note, size=11, color=MUTED),
+                    bgcolor=CARD,
+                    border_radius=12,
+                    padding=12,
+                )
+            )
 
         self.root.content = self._page_shell(
             self._back_row("تفاصيل الصورة", back),
@@ -231,14 +250,16 @@ class DetailScreen(ScreenBase):
                     error_content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=48, color="#475569"),
                 ),
             ),
+            *note,
             info,
         )
         self.page.update()
 
     def _export(self, entry: Entry, folder: Path | None) -> None:
         """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار."""
+        lost: list[str] = []
         try:
-            target = self.library.export_entry(entry, folder)
+            target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
             self._error(failure_text("التصدير", exc, entry.name))
             return
@@ -246,6 +267,13 @@ class DetailScreen(ScreenBase):
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
         else:
             message = f"تم التصدير إلى {target.parent}: {target.name}"
+        if lost:
+            # "تم التصدير" وحدها تجعل المستخدم يظن أن كل شيء انتقل
+            self._error(
+                f"{message}، ولم تُنقل بيانات EXIF: {lost[0]}."
+                " الأصل لم يُمسّ، وبياناته كما هي فيه."
+            )
+            return
         self._toast(message)
 
     def _rename_dialog(self, entry: Entry) -> None:

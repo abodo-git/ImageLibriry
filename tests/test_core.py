@@ -381,6 +381,85 @@ def test_corrupt_library_json_is_set_aside(tmp_path: Path) -> None:
     assert len(library.all_entries()) == 1
 
 
+def test_an_export_keeps_exif_and_marks_the_orientation_as_applied(
+    tmp_path: Path,
+) -> None:
+    """البيانات تنتقل فعلاً، والاتجاه يُعلَن مطبّقاً: وسم خاطئ يميل الصورة مرتين."""
+    path = tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exif = Image.Exif()
+    exif[0x010F] = "MakerOfRecord"  # Make
+    exif[0x0112] = 6  # الصورة مائلة ربع دورة في الملف
+    Image.new("RGB", (40, 30), (5, 6, 7)).save(path, exif=exif)
+
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        written = library.export_entry(entry)
+
+        with Image.open(written) as exported:
+            kept = exported.getexif()
+        assert kept.get(0x010F) == "MakerOfRecord"
+        assert kept.get(0x0112) == 1
+    finally:
+        library.close()
+
+
+def test_an_export_that_cannot_read_exif_says_what_was_lost(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الصورة تُصدَّر، وبياناتها لا: يُقال ذلك بدل "صُدّرت" وحدها."""
+    make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entries = library.all_entries()
+        assert entries, "لم تُفهرس الصورة"
+        monkeypatch.setattr(
+            Library,
+            "_export_exif",
+            staticmethod(lambda image: (None, "بيانات EXIF في الصورة غير مقروءة")),
+        )
+
+        report = library.export_entries(entries)
+
+        assert report.written == 1
+        assert report.failed == 0
+        assert report.exif_lost == 1
+        assert "بيانات EXIF" in report.exif_note
+        assert len(list(library.edited_dir.glob("*.jpg"))) == 1
+    finally:
+        library.close()
+
+
+def test_an_export_format_that_drops_exif_is_named(tmp_path: Path, monkeypatch) -> None:
+    """الصيغة التي ترفض البيانات: تُكتب الصورة، ويُقال إن البيانات لم تُنقل."""
+    make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    original_save = Image.Image.save
+
+    def refuse_exif(self, fp, fmt=None, **options):
+        if "exif" in options:
+            raise TypeError("encoder cannot take exif")
+        return original_save(self, fp, fmt, **options)
+
+    try:
+        entries = library.all_entries()
+        assert entries, "لم تُفهرس الصورة"
+        monkeypatch.setattr(
+            Library, "_export_exif", staticmethod(lambda image: (b"exif", ""))
+        )
+        monkeypatch.setattr(Image.Image, "save", refuse_exif)
+
+        report = library.export_entries(entries)
+
+        assert report.written == 1
+        assert report.exif_lost == 1
+        assert "لا تحمل بيانات EXIF" in report.exif_note
+        assert len(list(library.edited_dir.glob("*.jpg"))) == 1
+    finally:
+        library.close()
+
+
 def test_a_backup_that_cannot_be_written_is_not_claimed(
     tmp_path: Path, monkeypatch
 ) -> None:

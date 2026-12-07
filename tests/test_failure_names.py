@@ -68,6 +68,36 @@ def test_batch_export_message_names_the_photo_and_the_reason(tmp_path: Path, mon
     library.close()
 
 
+def test_a_batch_export_that_drops_exif_is_not_a_plain_success(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """«صُدّرت 3» وحدها تجعل المستخدم يبني على ملفات ناقصة البيانات."""
+    make_image(tmp_path / "Data" / "d" / "2026-05-01_101010.jpg")
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    entries = library.all_entries()
+    instance.selected = {entry.rel_path: entry for entry in entries}
+    report = core.ExportReport(
+        written=1,
+        planned=1,
+        exif_lost=1,
+        exif_note="بيانات EXIF في الصورة غير مقروءة، فصُدّرت بلا بياناتها",
+    )
+    monkeypatch.setattr(library, "export_entries", lambda *a, **k: report)
+
+    instance._batch_export(None)
+
+    texts = [item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)]
+    assert texts, "لا رسالة بعد التصدير"
+    said = texts[-1]
+    assert "بيانات EXIF" in said
+    assert "لم تُنقل" in said
+    assert "الأصل لم يُمسّ" in said
+    instance.thumbs.stop()
+    library.close()
+
+
 def test_a_batch_delete_that_moved_nothing_names_the_photo(tmp_path: Path, monkeypatch) -> None:
     make_image(tmp_path / "Data" / "d" / "2026-05-01_101010.jpg")
     library = Library(root=tmp_path)

@@ -986,6 +986,10 @@ class ExportReport:
     failure_name: str = ""
     planned: int = 0
     cancelled: bool = False
+    # الصورة تُكتب وبياناتها الوصفية لا: نقص لا يراه المستخدم إلا في برنامج
+    # آخر، بعد أن يكون الملف قد انتقل. يُعدّ ويُسمّى سببه.
+    exif_lost: int = 0
+    exif_note: str = ""
 
 
 class Library:
@@ -2985,8 +2989,13 @@ class Library:
             if progress is not None:
                 progress(index, len(entries), entry.name)
             try:
-                self.export_entry(entry)
+                lost: list[str] = []
+                self.export_entry(entry, lost=lost)
                 report.written += 1
+                if lost:
+                    report.exif_lost += 1
+                    if not report.exif_note:
+                        report.exif_note = lost[0]
             except (OSError, ValueError) as error:
                 if not report.failure:
                     report.failure = describe_io_error(error)
@@ -3000,12 +3009,16 @@ class Library:
         entry: Entry,
         folder: Path | None = None,
         quality: int = 95,
+        lost: list[str] | None = None,
     ) -> Path:
         """يكتب نسخة معدّلة من الصورة بدقتها الأصلية، والأصل لا يُمسّ.
 
         التعديلات محفوظة كإعدادات، فالتصدير هو الموضع الوحيد الذي تُطبَّق فيه
         على الملف. الاسم الافتراضي بجوار الأصل مع لاحقة ``-edited``، وملف
         موجود لا يُستبدل أبداً: يُضاف رقم بدل ذلك.
+
+        ``lost`` يستقبل سبب نقص بيانات EXIF إن نقصت: الملف يُكتب في كل حال،
+        ومن يصدّر يجب أن يعرف أن بياناته لم تُنقل قبل أن يبني على الملف.
         """
         source = Path(entry.path)
         if not source.exists():
@@ -3037,13 +3050,20 @@ class Library:
                 options.update(optimize=True)
             # الاتجاه صار مطبّقاً على البكسلات، فالوسم يجب أن يقول ذلك، وإلا
             # عرض أي برنامج آخر الصورة مائلة مرة أخرى.
-            exif = self._export_exif(image)
+            exif, exif_note = self._export_exif(image)
             if exif:
                 options["exif"] = exif
+            elif exif_note and lost is not None:
+                lost.append(exif_note)
             try:
                 picture.save(target, fmt, **options)
             except (TypeError, ValueError):
-                options.pop("exif", None)
+                # صيغة لا تقبل البيانات: تُكتب الصورة، ويُقال إن البيانات لم
+                # تُنقل، بدل أن يكتشفها المستخدم ناقصة في برنامج آخر.
+                if "exif" in options:
+                    options.pop("exif")
+                    if lost is not None:
+                        lost.append(f"صيغة التصدير {isolate_ltr(fmt)} لا تحمل بيانات EXIF")
                 picture.save(target, fmt, **options)
         return target
 
@@ -3058,16 +3078,22 @@ class Library:
         return picture.convert("RGB")
 
     @staticmethod
-    def _export_exif(image: Image.Image) -> bytes | None:
-        """بيانات EXIF كما هي، مع تصحيح وسم الاتجاه إلى "طبيعي"."""
+    def _export_exif(image: Image.Image) -> tuple[bytes | None, str]:
+        """بيانات EXIF كما هي، مع تصحيح وسم الاتجاه إلى "طبيعي".
+
+        يعيد (البيانات، "") حين تُقرأ أو حين لا بيانات أصلاً، و(None، السبب)
+        حين يتعذّر قراءتها: الفرق بين "لا بيانات" و"بيانات لم تُقرأ" هو الفرق
+        بين صمت صحيح وطمأنة كاذبة.
+        """
         try:
             exif = image.getexif()
             if not exif:
-                return None
+                return None, ""
             exif[0x0112] = 1
-            return exif.tobytes()
+            return exif.tobytes(), ""
         except Exception:
-            return None
+            return None, "بيانات EXIF في الصورة غير مقروءة، فصُدّرت بلا بياناتها"
+
 
     def _export_target(self, entry: Entry, folder: Path | None) -> Path:
         """مسار التصدير، ولا يكون أبداً مسار الصورة الأصلية."""

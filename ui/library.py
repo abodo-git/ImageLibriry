@@ -831,19 +831,32 @@ class LibraryScreen(ScreenBase):
             self.page.pop_dialog()
             self._refresh_list()
             if report.cancelled:
-                self._toast(
+                message = (
                     f"أُوقف التصدير بعد {photo_count(report.written)}"
                     f" من {photo_count(report.planned)}. ما صُدّر مكتوب كما هو"
                 )
             elif report.failed:
-                self._error(
+                message = (
                     f"صُدّرت {photo_count(report.written)}،"
                     f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
                     f" {_failed_name(report)}"
                     f" — {report.failure}"
                 )
             else:
-                self._toast(f"صُدّرت {photo_count(report.written)} إلى مجلد Edited")
+                message = f"صُدّرت {photo_count(report.written)} إلى مجلد Edited"
+            if report.exif_lost:
+                # الصورة تُكتب وبياناتها لا: الصمت هنا يعني أن المستخدم يبني
+                # على ملف ناقص لا يعرف بنقصه.
+                self._error(
+                    f"{message}. ولم تُنقل بيانات EXIF في"
+                    f" {photo_count(report.exif_lost)}: {report.exif_note}."
+                    " الأصل لم يُمسّ، وبياناته كما هي فيه."
+                )
+                return
+            if report.failed:
+                self._error(message)
+            else:
+                self._toast(message)
 
         def work() -> None:
             report = self.library.export_entries(

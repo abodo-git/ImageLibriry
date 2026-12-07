@@ -120,3 +120,92 @@ def test_settings_and_detail_share_the_wording() -> None:
     for module in (detail_module, settings_module):
         source = Path(module.__file__).read_text(encoding="utf-8")
         assert "failure_text(" in source
+
+def _image_sources(control) -> list[str]:
+    found: list[str] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ft.Image):
+            found.append(node.src)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+def _all_text(control) -> list[str]:
+    found: list[str] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        value = getattr(node, "value", None)
+        if isinstance(value, str):
+            found.append(value)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+def test_a_preview_that_cannot_be_built_is_explained_on_the_screen(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """السقوط إلى الأصل كان صامتاً: صورة مائلة تبقى مائلة بلا سبب ظاهر."""
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-04_090000.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+
+    def full_disk(entry, max_side=0):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(library, "preview_path", full_disk)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_detail(entry)
+
+        said = " ".join(_all_text(instance.root.content))
+        assert "تجهيز المعاينة" in said
+        assert "القرص ممتلئ" in said
+        assert "بلا دوران أو تسوية" in said
+        assert "التصدير يطبّق التعديلات" in said
+        # المعروضة هي الأصل، لأن المعاينة تعذّرت
+        assert str(path) in _image_sources(instance.root.content)
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_an_export_that_drops_exif_is_not_called_a_success(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """"تم التصدير" وحدها تجعل المستخدم يظن أن كل شيء انتقل."""
+    make_image(tmp_path / "Data" / "d" / "2026-11-04_090000.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        monkeypatch.setattr(
+            Library,
+            "_export_exif",
+            staticmethod(lambda image: (None, "بيانات EXIF في الصورة غير مقروءة")),
+        )
+
+        instance._export(entry, None)
+
+        snack = page.dialogs[-1]
+        assert isinstance(snack, ft.SnackBar)
+        said = snack.content.value
+        assert "بيانات EXIF" in said
+        assert "الأصل لم يُمسّ" in said
+    finally:
+        instance.thumbs.stop()
+        library.close()
