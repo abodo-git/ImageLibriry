@@ -60,7 +60,11 @@ class DedupeScreen(ScreenBase):
     def _dedupe_scan(self) -> None:
         groups = self.library.duplicate_groups_live_paths()
         if not groups:
-            self._toast("لا توجد مجموعات تكرار مسجّلة")
+            # الرسالة تقول كيف تُكوَّن المجموعة، لا أنها غائبة فقط
+            self._toast(
+                "لا توجد مجموعات تكرار مسجّلة. «ربط كتكرار» من شاشة التفاصيل"
+                " هو ما يكوّنها"
+            )
             return
 
         bar, count, name, stop = self.progress_dialog(

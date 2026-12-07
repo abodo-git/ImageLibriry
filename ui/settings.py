@@ -17,6 +17,7 @@ from pathlib import Path
 import flet as ft
 
 from core import (
+    HASH_SAMPLE,
     Library,
     photo_count,
     preview_count,
@@ -229,14 +230,19 @@ class SettingsScreen(ScreenBase):
                 f" من {photo_count(report.planned)}. أعدها لإكمال الباقي"
             )
         elif report.changed:
+            # «تغيّر المحتوى» ادّعاء عن الملف كله، والمقارنة أول 128 كيلوبايت:
+            # تُقال المسافة المفحوصة حتى لا يُفهم الرقم أكبر مما هو.
             self._toast(
-                f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}، "
-                "وتُبنى مصغراتها من جديد"
+                f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}"
+                f" في أول {size_label(HASH_SAMPLE)} من كل صورة، وتُبنى مصغراتها من جديد"
             )
         elif report.added:
             self._toast(f"أُعيدت القراءة: أضيفت {photo_count(report.added)}")
         else:
-            self._toast(f"أُعيدت القراءة: {photo_count(report.checked)} لم يتغيّر منها شيء")
+            self._toast(
+                f"أُعيدت القراءة: قورن أول {size_label(HASH_SAMPLE)} من"
+                f" {photo_count(report.checked)}، ولم يتغيّر منها شيء"
+            )
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""

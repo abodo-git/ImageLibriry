@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import sqlite3
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -61,6 +62,16 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
         way_out = " اختر مجلداً آخر من الإعدادات أو عدّل صلاحيته."
     elif code == errno.ENOENT:
         way_out = " أعد التحديث ليُقرأ ما بقي."
+    elif isinstance(error, sqlite3.Error):
+        text = str(error).lower()
+        if "full" in text:
+            way_out = " فرّغ مساحة على القرص ثم أعد المحاولة."
+        elif "lock" in text or "busy" in text:
+            way_out = " أغلق النوافذ الأخرى التي تستخدم المكتبة ثم أعد المحاولة."
+        elif "readonly" in text or "read-only" in text:
+            way_out = " انقل مجلد المكتبة إلى مكان تكتب فيه، أو عدّل صلاحيته."
+        else:
+            way_out = ""
     else:
         way_out = ""
     where = f" «{isolate_ltr(name)}»" if name else ""

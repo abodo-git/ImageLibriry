@@ -889,6 +889,22 @@ def describe_io_error(error: BaseException) -> str:
         return "اسم الملف أطول من الحد الذي يقبله النظام"
     if code == getattr(errno, "EDQUOT", None):
         return "الحصة المخصّصة لك على القرص انتهت"
+    if isinstance(error, sqlite3.Error):
+        # خطأ الفهرس لا يحمل errno، فكان نصه الإنجليزي يعبر إلى رسالة عربية:
+        # "database or disk is full" بدل «القرص ممتلئ». وهو أرجح ما يلقاه
+        # المستخدم حين يمتلئ القرص، لأن الفهرس يُكتب قبل الصور غالباً.
+        text = str(error).lower()
+        if "full" in text:
+            return "القرص ممتلئ، فلا مساحة لكتابة فهرس المكتبة"
+        if "readonly" in text or "read-only" in text:
+            return "ملف فهرس المكتبة للقراءة فقط"
+        if "locked" in text or "busy" in text:
+            return "فهرس المكتبة مشغول بعملية أخرى"
+        if "malformed" in text or "not a database" in text or "corrupt" in text:
+            return "فهرس المكتبة تالف"
+        if "unable to open" in text or "can't open" in text or "cannot open" in text:
+            return "تعذّر فتح فهرس المكتبة"
+        return "خطأ في فهرس المكتبة"
     return str(error)
 
 
@@ -3022,7 +3038,12 @@ class Library:
         """
         source = Path(entry.path)
         if not source.exists():
-            raise FileNotFoundError(f"الصورة غير موجودة: {source}")
+            # بلا errno كان السبب يمر بنصه الخام: مسار إنجليزي داخل جملة
+            # عربية وبلا مخرج. ENOENT يجعل describe_io_error يقول
+            # «اختفى الملف» و failure_text يقول ما يعمله المستخدم.
+            raise FileNotFoundError(
+                errno.ENOENT, "الصورة غير موجودة", str(source)
+            )
         target = self._export_target(entry, folder)
         with Image.open(source) as image:
             picture = adjusted_picture(image, entry.rotate, entry.angle)

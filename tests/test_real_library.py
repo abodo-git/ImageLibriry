@@ -152,7 +152,10 @@ def test_a_locked_index_is_named_and_can_be_retried(
             for control in dialog.content.controls
             if isinstance(control, ft.Text)
         )
-        assert "database is locked" in body
+        # الاختبار كان يثبّت النص الإنجليزي الخام في الرسالة العربية؛
+        # صار يثبّت السبب بالعربية، ويمنع عودة النص الخام.
+        assert "فهرس المكتبة مشغول" in body
+        assert "database is locked" not in body
 
         blocker.execute("ROLLBACK")
         blocker.close()

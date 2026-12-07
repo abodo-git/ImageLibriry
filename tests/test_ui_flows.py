@@ -1537,3 +1537,114 @@ def test_the_empty_search_offers_one_click_to_clear_it(tmp_path: Path) -> None:
     finally:
         instance.thumbs.stop()
         library.close()
+
+def test_the_rescan_message_says_what_was_compared(app) -> None:
+    """«لم يتغيّر منها شيء» ادّعاء عن المحتوى: يُقال ما قيس منه."""
+    from core import ScanReport
+
+    instance, page, _library = app
+    instance._finish_rescan(ScanReport(checked=3, planned=3), "")
+
+    said = page.dialogs[-1].content.value
+    assert "لم يتغيّر منها شيء" in said
+    assert "128" in said, "الرسالة لا تقول ما قورن"
+    assert "كيلوبايت" in said
+
+def test_the_empty_trash_and_dedupe_states_name_the_way_in(app) -> None:
+    """«فارغة» وحدها لا تقول كيف تصل الصور إلى هناك ولا كيف تُكوَّن المجموعة."""
+    instance, page, _library = app
+
+    instance._trash_dialog()
+    dialog = page.dialogs[-1]
+    said = " ".join(_all_texts(dialog))
+    assert "السلة فارغة" in said
+    assert "يبقى قابلاً للاستعادة" in said
+
+    instance._dedupe_scan()
+    toast = page.dialogs[-1].content.value
+    assert "لا توجد مجموعات تكرار" in toast
+    assert "ربط كتكرار" in toast
+
+def test_an_index_error_on_open_is_said_in_arabic(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """نص SQLite الإنجليزي لا يعبر إلى رسالة يقرأها المستخدم."""
+    import re
+
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = Library(root=root)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(settings_module, "Library", boom)
+    try:
+        instance._reload_library(tmp_path / "readonly")
+        text = page.dialogs[-2].content.value
+        assert "القرص ممتلئ" in text
+        assert "فهرس المكتبة" in text
+        assert re.search(r"[A-Za-z]", text) is None, text
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+def test_exporting_a_photo_that_vanished_names_it_and_the_way_out(
+    tmp_path: Path,
+) -> None:
+    """الصورة اختفت قبل التصدير: السبب بالعربية، بلا مسار خام، ومع مخرج."""
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-04_090000.jpg", size=(400, 300))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        path.unlink()
+
+        report = library.export_entries([entry])
+        assert report.failed == 1
+        assert report.failure == "اختفى الملف أو المجلد في أثناء النسخ"
+
+        instance._export(entry, None)
+        said = page.dialogs[-1].content.value
+        assert entry.name in said
+        assert "اختفى الملف أو المجلد" in said
+        assert "أعد التحديث" in said
+        assert str(path) not in said, "المسار الخام داخل جملة عربية"
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+def test_the_missing_photos_alert_offers_the_refresh_it_needs(app) -> None:
+    """«ملفاتها مفقودة» بلا مخرج تترك المستخدم يبحث عن زر التحديث."""
+    instance, _page, library = app
+    entry = library.all_entries()[0]
+    Path(entry.path).unlink()
+    library.rescan_from_disk()
+    instance.show_library()
+
+    said = " ".join(_all_texts(instance.root.content))
+    assert "مفقودة" in said
+    assert "حدّث المكتبة" in said
+
+    buttons = [
+        control
+        for control in _all_controls(instance.root.content)
+        if isinstance(control, ft.TextButton) and control.content == "تحديث الآن"
+    ]
+    assert buttons, "لا زر للتحديث في التحذير"
+    assert buttons[0].on_click is not None
+
+
+def test_the_unavailable_folder_alert_isolates_the_path(app, monkeypatch) -> None:
+    """مسار داخل جملة عربية يزحزح كلماتها: يُعزل كما في بقية الرسائل."""
+    from core import isolate_ltr
+
+    instance, _page, library = app
+    monkeypatch.setattr(library, "data_available", False)
+    instance.show_library()
+
+    said = " ".join(_all_texts(instance.root.content))
+    assert isolate_ltr(str(library.data_dir)) in said

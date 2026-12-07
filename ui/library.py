@@ -14,6 +14,7 @@ from core import (
     Entry,
     describe_io_error,
     format_date_ltr,
+    isolate_ltr,
     parse_timestamp,
     photo_count,
     progress_count,
@@ -198,8 +199,10 @@ class LibraryScreen(ScreenBase):
         if not self.library.data_available:
             alerts.append(
                 self._alert(
-                    f"مجلد البيانات غير موجود أو غير قابل للقراءة: "
-                    f"{self.library.data_dir} — لم يُحذف أي شيء من الفهرس.",
+                    # المسار يُعزل: نص لاتيني داخل جملة عربية يزحزح كلماتها
+                    "مجلد البيانات غير موجود أو غير قابل للقراءة: "
+                    f"{isolate_ltr(str(self.library.data_dir))}"
+                    " — لم يُحذف أي شيء من الفهرس.",
                     bgcolor="#FEF2F2",
                     color="#991B1B",
                     icon=ft.Icons.FOLDER_OFF_OUTLINED,
@@ -217,10 +220,17 @@ class LibraryScreen(ScreenBase):
                 alerts.append(
                     self._alert(
                         f"ملفاتها مفقودة من Data: {photo_count(missing)}، "
-                        "واسمها وتاريخها وقصّتها محفوظة.",
+                        "واسمها وتاريخها وقصّتها محفوظة."
+                        " إن كان المجلد قد عاد فحدّث المكتبة ليُقرأ من جديد.",
                         bgcolor="#FFFBEB",
                         color="#92400E",
                         icon=ft.Icons.FILE_PRESENT_OUTLINED,
+                        action=ft.TextButton(
+                            "تحديث الآن",
+                            icon=ft.Icons.REFRESH,
+                            on_click=lambda _event: self._on_refresh(None),
+                            style=ft.ButtonStyle(color="#92400E"),
+                        ),
                     )
                 )
         pending_thumbs = summary["pending"]

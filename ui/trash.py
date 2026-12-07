@@ -50,7 +50,15 @@ class TrashScreen(ScreenBase):
                 )
             )
         if not rows:
-            rows.append(ft.Text("السلة فارغة.", size=12, color=MUTED))
+            # سلة فارغة بلا كلمة عن كيف تصل الصور إليها تترك المستخدم يبحث
+            rows.append(
+                ft.Text(
+                    "السلة فارغة. ما تحذفه من المكتبة يصل إلى هنا، ويبقى قابلاً"
+                    " للاستعادة حتى تفرّغها.",
+                    size=12,
+                    color=MUTED,
+                )
+            )
 
         def confirm_empty(_event) -> None:
             self.page.pop_dialog()

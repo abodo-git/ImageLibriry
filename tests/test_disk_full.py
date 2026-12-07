@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import errno
+import re
+import sqlite3
 from pathlib import Path
 
 from PIL import Image
 
 import core
 from core import Library, describe_io_error
+from ui import base as base_module
 from ui import bulk as bulk_module
 
 
@@ -59,3 +62,29 @@ def test_io_errors_are_named_not_printed_as_numbers() -> None:
     assert "صلاحية" in describe_io_error(OSError(errno.EACCES, "x"))
     assert "للقراءة فقط" in describe_io_error(OSError(errno.EROFS, "x"))
     assert describe_io_error(ValueError("اسم غير صالح")) == "اسم غير صالح"
+
+def test_index_errors_are_named_in_arabic_never_passed_through() -> None:
+    """خطأ الفهرس بلا errno كان نصه الإنجليزي يعبر إلى رسالة عربية."""
+    cases = {
+        "database or disk is full": "القرص ممتلئ",
+        "attempt to write a readonly database": "للقراءة فقط",
+        "database is locked": "مشغول",
+        "database disk image is malformed": "تالف",
+        "unable to open database file": "تعذّر فتح",
+        "some other sqlite problem": "خطأ في فهرس",
+    }
+    for text, expected in cases.items():
+        reason = describe_io_error(sqlite3.OperationalError(text))
+        assert expected in reason, (text, reason)
+        assert re.search(r"[A-Za-z]", reason) is None, f"نص إنجليزي في: {reason}"
+
+
+def test_a_full_index_failure_tells_the_user_what_to_do() -> None:
+    """الرسالة تقول ما جرى (الفهرس) وما يعمله المستخدم (مساحة)."""
+    said = base_module.failure_text(
+        "حفظ التعديل", sqlite3.OperationalError("database or disk is full"), "صورة"
+    )
+    assert "القرص ممتلئ" in said
+    assert "فهرس المكتبة" in said
+    assert "فرّغ مساحة" in said
+    assert re.search(r"[A-Za-z]", said) is None, said
