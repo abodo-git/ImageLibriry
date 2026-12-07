@@ -1,0 +1,132 @@
+"""عامل صنع المصغرات: أولوية للصفحة المعروضة، والباقي في الخلفية.
+
+القاعدة التي يقوم عليها: الصفحة التي ينظر إليها المستخدم تُخدم أولاً، ثم
+يكمل العامل بقية المكتبة. لو خُدمت المكتبة بالترتيب فقط لرأى المستخدم شاشة
+بلا مصغرات لساعات، ولو خُدمت الصفحة فقط لتوقف كل تمرير جديد على الانتظار.
+
+التقدّم محفوظ في الفهرس نفسه: الصورة تخرج من قائمة العمل بمجرد أن تصير لها
+مصغرة، والصورة التي تفشل تُسجّل في ``thumb_failures`` فلا تُعاد محاولتها في
+كل دفعة. لا يوجد مؤشر منفصل يمكن أن يفسد أو يبدأ من جديد بعد إعادة التشغيل.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from collections import deque
+from collections.abc import Callable
+
+from core import Entry, Library
+
+
+class ThumbWorker:
+    """خيط واحد يصنع المصغرات بالترتيب الذي يطلبه التطبيق."""
+
+    def __init__(
+        self,
+        library: Library,
+        on_ready: Callable[[Entry], None] | None = None,
+        entry_for: Callable[[str], Entry | None] | None = None,
+        batch: int = 50,
+    ) -> None:
+        self.library = library
+        self.on_ready = on_ready
+        self.entry_for = entry_for or (lambda rel: library.entries.get(rel))
+        self.batch = batch
+
+        self._queue: deque[str] = deque()
+        self._queued: set[str] = set()
+        self._event = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self.made = 0
+        self.failed = 0
+
+    # -- الواجهة ----------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="thumb-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        self._event.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+            self._thread = None
+
+    def request(self, entry: Entry) -> None:
+        """يطلب مصغرة لصورة معروضة الآن: تتقدّم على كل ما في الطابور."""
+        if entry.has_thumbnail and entry.card_path is not None:
+            return
+        with self._lock:
+            if entry.rel_path in self._queued:
+                return
+            self._queued.add(entry.rel_path)
+            self._queue.appendleft(entry.rel_path)
+        self.start()
+        self._event.set()
+
+    def pending(self) -> int:
+        with self._lock:
+            return len(self._queue)
+
+    # -- الحلقة -----------------------------------------------------------
+
+    def _take(self) -> str | None:
+        with self._lock:
+            if self._queue:
+                return self._queue.popleft()
+        return None
+
+    def _refill(self) -> bool:
+        """يجلب دفعة من المتأخرات إلى آخر الطابور، ويعيد True إن وجد شيئاً."""
+        try:
+            batch = self.library.next_missing_thumbs(self.batch)
+        except Exception:  # pragma: no cover - الفهرس مغلق
+            return False
+        with self._lock:
+            for rel_path in batch:
+                if rel_path in self._queued:
+                    continue
+                self._queued.add(rel_path)
+                self._queue.append(rel_path)
+            return bool(self._queue)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            rel_path = self._take()
+            if rel_path is None:
+                if not self._refill():
+                    self._event.wait(1.0)
+                    self._event.clear()
+                    continue
+                rel_path = self._take()
+                if rel_path is None:
+                    continue
+            try:
+                entry = self.entry_for(rel_path)
+                if entry is None:
+                    continue
+                try:
+                    if self.library.ensure_thumbnail(entry) is None:
+                        self.library.record_thumb_failure(rel_path, "لم تُصنع المصغرة")
+                        self.failed += 1
+                    else:
+                        self.made += 1
+                        if self.on_ready is not None:
+                            # الواجهة قد تكون أُغلقت في منتصف الدفعة
+                            with contextlib.suppress(Exception):  # pragma: no cover
+                                self.on_ready(entry)
+                except (OSError, ValueError) as exc:
+                    self.library.record_thumb_failure(rel_path, str(exc))
+                    self.failed += 1
+            finally:
+                with self._lock:
+                    self._queued.discard(rel_path)
+        # اتصال الفهرس الذي فتحه هذا الخيط يُغلق معه
+        self.library.close_thread_connection()
