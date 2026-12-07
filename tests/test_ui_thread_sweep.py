@@ -18,10 +18,14 @@ from pathlib import Path
 import main as app_module
 from ui import base as base_module
 
-# ما يرسم على الشاشة، ولا يصل إن نُودي من خيط العمل.
+# ما يرسم على الشاشة، ولا يصل إن نُودي من خيط العمل. القائمة هي كل ما ينادي
+# به التطبيق على الصفحة: show_dialog وpop_dialog وupdate وadd. القاعدة عامة
+# على الصفحة لا على الدوال المساعدة وحدها، فمسار جديد يرث الحارس.
 UI_CALLS = {
     "show_dialog",
     "pop_dialog",
+    "update",
+    "add",
     "show_library",
     "show_detail",
     "show_crop",
@@ -81,14 +85,31 @@ def _thread_callbacks(tree: ast.AST) -> set[str]:
     return names
 
 
-def _inside_on_ui_thread(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
+def _on_ui_thread_targets(tree: ast.AST) -> set[str]:
+    """دوال تُسلَّم إلى on_ui_thread: جسمها يجري على خيط الواجهة.
+
+    النمط المستخدم في التطبيق: ``def draw(): …; self.on_ui_thread(draw)``،
+    فالدالة نفسها آمنة وإن لم يكن النداء أباها في الشجرة.
+    """
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _name_of(node.func) == "on_ui_thread":
+            for argument in node.args:
+                names.add(_name_of(argument))
+    names.discard("")
+    return names
+
+
+def _inside_on_ui_thread(
+    node: ast.AST, parents: dict[int, ast.AST], ui_thread_names: set[str]
+) -> bool:
     child = node
     parent = parents.get(id(child))
     while parent is not None:
         if isinstance(parent, ast.Call) and _name_of(parent.func) == "on_ui_thread":
             return True
         if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return False
+            return getattr(parent, "name", "") in ui_thread_names
         child, parent = parent, parents.get(id(parent))
     return False
 
@@ -101,6 +122,7 @@ def ui_calls_from_threads(source: str, filename: str = "<text>") -> list[str]:
         for child in ast.iter_child_nodes(parent):
             parents[id(child)] = parent
     functions = _functions(tree)
+    ui_thread_names = _on_ui_thread_targets(tree)
     offenders: list[str] = []
     for name in _thread_callbacks(tree):
         for function in functions.get(name, []):
@@ -108,7 +130,9 @@ def ui_calls_from_threads(source: str, filename: str = "<text>") -> list[str]:
                 if not isinstance(node, ast.Call):
                     continue
                 called = _name_of(node.func)
-                if called in UI_CALLS and not _inside_on_ui_thread(node, parents):
+                if called in UI_CALLS and not _inside_on_ui_thread(
+                    node, parents, ui_thread_names
+                ):
                     offenders.append(f"{filename}:{node.lineno} {name} → {called}")
     return offenders
 
@@ -137,6 +161,23 @@ class Screen:
         runner(work)
 '''
     assert ui_calls_from_threads(broken, "broken.py") == ["broken.py:6 work → _toast"]
+
+
+def test_the_sweep_catches_a_page_update_from_a_thread() -> None:
+    """القاعدة على الصفحة نفسها: تحديث الشاشة من خيط لا يصل ولو لم يكن حواراً."""
+    broken = '''
+class Screen:
+    def empty(self):
+        def work():
+            self.page.pop_dialog()
+            self.page.update()
+
+        self.page.run_thread(work)
+'''
+    assert ui_calls_from_threads(broken, "broken.py") == [
+        "broken.py:5 work → pop_dialog",
+        "broken.py:6 work → update",
+    ]
 
     fixed = '''
 class Screen:

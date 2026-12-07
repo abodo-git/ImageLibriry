@@ -221,13 +221,24 @@ class ScreenBase:
             self.page.update()
 
     def progress_reporter(self, bar: ft.ProgressBar, count: ft.Text, name: ft.Text):
+        """يبلّغ عن التقدّم من خيط العمل إلى الشاشة، عبر حلقة الأحداث.
+
+        ``page.update`` من خيط العمل لا تُكمل: قيس على الإفراغ — الحوار يظهر،
+        والعدد لا يتحرك، ولا خطأ ولا استثناء في الخيط، والعمل نفسه يمشي كاملاً
+        إذا نُودي على خيط الواجهة. فكل الكتابة هنا تمر بـ on_ui_thread، كما في
+        تقدّم التحديث والتحقق.
+        """
+
         def report(done: int, total: int, label: str) -> None:
-            bar.value = (done / total) if total else None
-            count.value = progress_count(done, total)
-            name.value = label
-            name.tooltip = label or None
-            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-                self.page.update()
+            def draw() -> None:
+                bar.value = (done / total) if total else None
+                count.value = progress_count(done, total)
+                name.value = label
+                name.tooltip = label or None
+                with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
+                    self.page.update()
+
+            self.on_ui_thread(draw)
 
         return report
 

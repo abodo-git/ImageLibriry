@@ -1211,15 +1211,20 @@ class LibraryScreen(ScreenBase):
             self.page.run_thread(self._rebuild_alerts)
 
     def _rebuild_alerts(self) -> None:
-        area = getattr(self, "_alerts_area", None)
-        if area is None:
-            return
-        try:
-            area.controls = self._build_alerts()
-            area.visible = bool(area.controls)
-            area.update()
-        except Exception:  # pragma: no cover - نافذة أُغلقت
-            pass
+        """يُنادى من خيط: بناء التحذيرات وكتابتها على الشاشة يجريان على حلقة الأحداث."""
+
+        def draw() -> None:
+            area = getattr(self, "_alerts_area", None)
+            if area is None:
+                return
+            try:
+                area.controls = self._build_alerts()
+                area.visible = bool(area.controls)
+                area.update()
+            except Exception:  # pragma: no cover - نافذة أُغلقت
+                pass
+
+        self.on_ui_thread(draw)
 
     def _on_thumb_failed(self, rel_path: str, error: str) -> None:
         """يعلّم بطاقة الصورة أن مصغرتها تعذّرت، من خيط العامل، بسببها."""
