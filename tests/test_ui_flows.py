@@ -725,6 +725,29 @@ def test_straightening_keeps_the_original_and_clears_the_crop(tmp_path: Path) ->
         library.close()
 
 
+def _all_controls(control) -> list:
+    found: list = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+def _all_texts(control) -> list[str]:
+    return [
+        node.value
+        for node in _all_controls(control)
+        if isinstance(node, ft.Text) and isinstance(node.value, str)
+    ]
+
+
 def _image_sources(control) -> list[str]:
     """يجمع مصادر كل عناصر الصور داخل شجرة التحكم."""
     found: list[str] = []
@@ -1456,3 +1479,61 @@ def test_batch_delete_confirms_and_undo_brings_them_back(app) -> None:
     assert snack.action == "تراجع"
     snack.on_action(None)
     assert library.count("ok") == len(entries)
+
+def test_the_empty_state_names_the_duplicate_filter_instead_of_the_search(
+    tmp_path: Path,
+) -> None:
+    """«إخفاء المكرر» يخفي كل ما بقي: الرسالة القديمة كانت تتهم خانة بحث فارغة."""
+    for index in range(2):
+        make_image(
+            tmp_path / "Data" / "d" / f"2026-11-0{index + 1}_090000.jpg", size=(400, 300)
+        )
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        rels = [entry.rel_path for entry in library.all_entries()]
+        library.link_duplicates(rels)
+        hidden = library.dedupe_excluded()
+        keeper = next(
+            entry for entry in library.all_entries() if entry.rel_path not in hidden
+        )
+        library.trash(keeper)
+        instance.hide_duplicates = True
+        instance._refresh_list()
+
+        assert instance._loaded == 0, "الفلتر لم يخفِ كل ما بقي"
+        said = " ".join(_all_texts(instance.list_area.controls[0]))
+        assert "مسجّل كمكرر" in said
+        assert "أطفئه لتراها" in said
+        assert "امسح خانة البحث" not in said
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_the_empty_search_offers_one_click_to_clear_it(tmp_path: Path) -> None:
+    """المخرج كان مكتوباً كنص: يُنفَّذ بزر واحد بدل تحديد النص وحذفه."""
+    make_image(tmp_path / "Data" / "d" / "2026-11-01_090000.jpg", size=(400, 300))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.query = "كلمة لا تطابق شيئاً"
+        instance._refresh_list()
+
+        empty = instance.list_area.controls[0]
+        button = next(
+            node
+            for node in _all_controls(empty)
+            if isinstance(node, ft.TextButton) and node.content == "امسح البحث"
+        )
+        button.on_click(None)
+
+        assert instance.query == ""
+        assert instance.search_field.value == ""
+        assert instance.grid.controls, "لم تعد الصور بعد مسح البحث"
+        assert instance.list_area.controls[0] is not empty
+    finally:
+        instance.thumbs.stop()
+        library.close()

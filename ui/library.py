@@ -610,6 +610,14 @@ class LibraryScreen(ScreenBase):
         with contextlib.suppress(Exception):  # pragma: no cover - خيط خلفي
             self._refresh_list(update=True)
 
+    def _clear_search(self) -> None:
+        """يمسح خانة البحث ويعيد القائمة كاملة."""
+        self.query = ""
+        self.search_field.value = ""
+        self._refresh_list()
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.search_field.update()
+
     def _on_toggle_duplicates(self, event) -> None:
         self.hide_duplicates = bool(event.control.value)
         self._refresh_list(update=True)
@@ -1000,14 +1008,27 @@ class LibraryScreen(ScreenBase):
             self._append_page(update=True)
 
     def _empty_state(self) -> ft.Control:
-        category_empty = self.active_category is not None and not self.library.count_matching(
-            self.active_category, ""
-        )
+        """يقول سبب الفراغ الحقيقي، لا أشهر سبب.
+
+        كان الفرع الأخير يقول «جرّب كلمة بحث أخرى أو امسح خانة البحث» وخانة
+        البحث فارغة أصلاً: يُقال ذلك حين يخفي «إخفاء المكرر» ما تبقّى، فيظن
+        المستخدم أن صوره ضاعت أو أن البحث علِق.
+        """
+        matched = self.library.count_matching(self.active_category, self.query)
+        clear_search = False
         if self.query.strip():
             title = "لا توجد نتائج مطابقة"
             subtitle = "جرّب كلمة بحث أخرى أو امسح خانة البحث."
             show_add = False
-        elif category_empty:
+            clear_search = True
+        elif matched and self.hide_duplicates:
+            title = "كل ما هنا مسجّل كمكرر"
+            subtitle = (
+                "«إخفاء المكرر» يخفيها الآن، فلم يبقَ ما يُعرض. أطفئه لتراها،"
+                " أو راجع التكرار من الشريط الجانبي."
+            )
+            show_add = False
+        elif not matched and self.active_category is not None:
             title = "لا توجد صور في هذا التصنيف"
             subtitle = "أضف صورة إلى هذا التصنيف أو اختر تصنيفاً آخر."
             show_add = True
@@ -1016,8 +1037,9 @@ class LibraryScreen(ScreenBase):
             subtitle = "أضف أول صورة إلى مكتبتك، وستظهر هنا."
             show_add = True
         else:
-            title = "لا توجد نتائج مطابقة"
-            subtitle = "جرّب كلمة بحث أخرى أو امسح خانة البحث."
+            # لا سبب معروف لهذه الحالة: تُقال كما هي بدل نسبة سبب خاطئ إليها
+            title = "لا شيء لعرضه في هذا العرض"
+            subtitle = "اختر «الكل» من الشريط الجانبي، أو أعد التحميل من الإعدادات."
             show_add = False
 
         children: list[ft.Control] = [
@@ -1025,6 +1047,15 @@ class LibraryScreen(ScreenBase):
             ft.Text(title, size=18, weight=ft.FontWeight.BOLD, color=TEXT),
             ft.Text(subtitle, size=13, color=MUTED),
         ]
+        if clear_search:
+            # المخرج المكتوب كان يستلزم تحديد النص وحذفه: زر يفعله بنقرة
+            children.append(
+                ft.TextButton(
+                    "امسح البحث",
+                    icon=ft.Icons.CLOSE,
+                    on_click=lambda _event: self._clear_search(),
+                )
+            )
         if show_add:
             children.append(
                 ft.FilledButton(
