@@ -5,12 +5,17 @@
 أخضر.
 
 مولّدات الأسماء دوال نقية على النصوص، فتُفحص كنصوص: لا مجلد مؤقت، ولا اسم
-ملف لا يستطيع هذا النظام تمثيله. وحالة الاستيراد من نظام آخر لها اختبارها
-المستقل، وتقول صراحةً إن هذا النظام لا يستطيع تمثيل الاسم بدل أن تسقط.
+ملف لا يستطيع هذا النظام تمثيله.
+
+ملاحظة لمن يعدّل الاختبار على ويندوز: NTFS لا يرفض ":" في اسم الملف، بل
+يكتب ملفاً باسم ما قبل النقطتين ويضع ما بعده في تيار بديل (alternate data
+stream). فلا الكتابة ترفع استثناءً، ولا يوجد ملف بالاسم المطلوب، والمكتبة
+تظهر فارغة. لذلك يُفحص وجود الملف نفسه قبل المتابعة، لا نجاح الكتابة.
 """
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -109,6 +114,30 @@ def test_every_generated_name_is_safe_without_touching_a_disk() -> None:
         assert is_safe_file_name(export_file_name(Path(rel_path).stem, ".jpg", 2))
 
 
+def test_a_name_this_system_cannot_hold_becomes_an_index_key_only(tmp_path: Path) -> None:
+    """اسم لا يستطيع هذا النظام تمثيله يصل إلى مسار الإضافة: ماذا يفعل به؟
+
+    الجواب: يُحفظ كما جاء للعرض، والملف الذي يكتبه التطبيق يُسمّى من تاريخ
+    الصورة، فيبقى الاسم على القرص صالحاً على كل نظام. هذا هو السؤال الحقيقي،
+    ويُسأل بلا حاجة إلى ملف يحمل الاسم المستحيل.
+    """
+    from datetime import datetime
+
+    source = tmp_path / "incoming.jpg"
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(source)
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = Library(root=root)
+    try:
+        entry = library.add_image(source, "صورة:01*02.jpg", datetime(2026, 8, 6, 10, 10, 10))
+        # الاسم للعرض والفهرس، لا لاسم الملف
+        assert entry.name == "صورة:01*02.jpg"
+        assert is_safe_file_name(entry.path.name), entry.path.name
+        assert entry.path.is_file()
+    finally:
+        library.close()
+
+
 def test_a_photo_from_another_system_keeps_its_artifacts_safe(tmp_path: Path) -> None:
     """صورة وصلت من نظام آخر باسم لا يستطيع هذا النظام تمثيله.
 
@@ -119,12 +148,15 @@ def test_a_photo_from_another_system_keeps_its_artifacts_safe(tmp_path: Path) ->
     data = tmp_path / "Data" / "d"
     data.mkdir(parents=True)
     hostile = "صورة:01*02.jpg"
-    try:
-        Image.new("RGB", (640, 480), (30, 60, 90)).save(data / hostile)
-    except (OSError, ValueError):
+    target = data / hostile
+    with contextlib.suppress(OSError, ValueError):
+        Image.new("RGB", (640, 480), (30, 60, 90)).save(target)
+    if not target.is_file():
+        # ويندوز يقبل الكتابة ويكتب تياراً بديلاً بدل الملف، فلا استثناء هنا
         pytest.skip(
-            "هذا النظام لا يستطيع تمثيل الاسم «صورة:01*02.jpg» في ملف، "
-            "فلا يمكن اختبار حالة الاستيراد من نظام آخر عليه"
+            "هذا النظام لا يستطيع تمثيل الاسم «صورة:01*02.jpg» في ملف "
+            "(ويندوز يكتب ما بعد النقطتين تياراً بديلاً في NTFS)، فلا يمكن "
+            "اختبار حالة الاستيراد من نظام آخر عليه"
         )
     library = Library(root=tmp_path)
     try:
