@@ -870,6 +870,13 @@ class ScanReport:
     trouble: str = ""
 
 
+def is_disk_full(error: BaseException) -> bool:
+    """هل الفشل سببه امتلاء القرص؟ يوقف الدفعة بدل تكرار المحاولة عليها."""
+    if getattr(error, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", None)):
+        return True
+    return isinstance(error, sqlite3.Error) and "full" in str(error).lower()
+
+
 def describe_io_error(error: BaseException) -> str:
     """سبب فشل الكتابة بلغة المستخدم، لا برقم النظام.
 
@@ -921,6 +928,8 @@ class ImportReport:
     # صفر يعني أن العدد غير معروف، لأن المشي نفسه أُلغي.
     planned: int = 0
     cancelled: bool = False
+    # قرص ممتلئ: التوقّف عند أول فشل بدل تجربة كل صورة تالية على القرص نفسه
+    disk_full: bool = False
     target: str = ""
 
     @property
@@ -1175,6 +1184,11 @@ class Library:
                 if not report.failure:
                     report.failure = describe_io_error(error)
                 report.failed += 1
+                if is_disk_full(error):
+                    # بقية الصور ستلقى القرص نفسه: الاستمرار يعني انتظاراً
+                    # بلا فائدة ورسالة واحدة في النهاية. يقف ويقول.
+                    report.disk_full = True
+                    break
                 continue
 
             if digest is not None:

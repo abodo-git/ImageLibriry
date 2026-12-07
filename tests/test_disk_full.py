@@ -88,3 +88,35 @@ def test_a_full_index_failure_tells_the_user_what_to_do() -> None:
     assert "فهرس المكتبة" in said
     assert "فرّغ مساحة" in said
     assert re.search(r"[A-Za-z]", said) is None, said
+
+def test_a_full_disk_stops_the_import_instead_of_grinding(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """القرص ممتلئ: يقف عند أول فشل، لا يجرّب بقية الصور على القرص نفسه."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = Library(root=root, scan_now=False)
+    source = tmp_path / "خارج" / "مجلد"
+    for index in range(5):
+        make_image(source / f"{index + 1}.jpg", (index * 30, 20, 30))
+
+    real_copy = core.shutil.copy2
+    calls = {"n": 0}
+
+    def flaky(source_file, destination_file, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_copy(source_file, destination_file, **kwargs)
+
+    monkeypatch.setattr(core.shutil, "copy2", flaky)
+    report = library.import_folder(source)
+
+    assert report.disk_full is True
+    assert report.added == 1
+    assert report.failed == 1
+    assert calls["n"] == 2, "جرّب بقية الصور على قرص ممتلئ"
+    summary = bulk_module.BulkImportScreen._import_summary(report)
+    assert "القرص ممتلئ" in summary
+    assert "فرّغ مساحة" in summary
+    library.close()

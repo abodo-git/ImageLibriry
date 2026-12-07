@@ -165,16 +165,19 @@ class BulkImportScreen(ScreenBase):
         """ملخّص الاستيراد: المُضاف، والمُتخطّى الموجود، والفاشل، والإلغاء."""
         parts: list[str] = []
         done = report.added + report.skipped + report.failed
-        if report.cancelled:
+        if report.cancelled or report.disk_full:
             # الإيقاف يقول أين وقف: "بعد 3 من 40" تُطمئن أن العمل لم يُهدر،
             # و"أُوقف الاستيراد" وحدها تتركه لا يعرف كم بقي.
             if report.planned and done < report.planned:
-                parts.append(
+                head = (
                     f"أُوقف الاستيراد بعد {photo_count(done)}"
                     f" من {photo_count(report.planned)}"
                 )
             else:
-                parts.append("أُوقف الاستيراد")
+                head = "أُوقف الاستيراد"
+            if report.disk_full:
+                head += ": القرص ممتلئ"
+            parts.append(head)
         if report.added:
             parts.append(f"أُضيفت {photo_count(report.added)}")
         else:
@@ -188,7 +191,12 @@ class BulkImportScreen(ScreenBase):
         if report.failed:
             reason = f": {report.failure}" if report.failure else ""
             parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}")
-        if report.cancelled:
+        if report.disk_full:
+            parts.append(
+                "فرّغ مساحة على القرص ثم أعد الاستيراد لإكمال الباقي،"
+                " فالموجود يُتخطّى"
+            )
+        elif report.cancelled:
             # المخرج: الاستيراد الثاني يتخطّى الموجود، فإعادة الاختيار تُكمل
             # الباقي ولا تكرّره.
             parts.append("أعد الاستيراد لإكمال الباقي، فالموجود يُتخطّى")
