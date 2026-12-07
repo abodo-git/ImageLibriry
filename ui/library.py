@@ -636,9 +636,33 @@ class LibraryScreen(ScreenBase):
             self.count_text.value = f"{result_count(self._total)} في «{scope}»{suffix}"
         else:
             self.count_text.value = f"{photo_count(self._total)} في «{scope}»{suffix}"
+        self._refresh_sidebar()
         if update:
             self.list_area.update()
             self.count_text.update()
+
+    def _refresh_sidebar(self) -> None:
+        """أرقام الشريط الجانبي تتجدّد مع القائمة، لا عند إعادة بناء الصفحة وحدها.
+
+        القائمة كانت تُبنى والأرقام تبقى على حالها: بعد حذف دفعة يُعلن الشاشة
+        «نُقلت 3 صور إلى السلة» ويبقى الشريط يقول «السلة 0». المسارات التي
+        تنتهي بـ show_library تُعيد بناء الشريط فتظهر صحيحة، وما ينتهي بـ
+        _refresh_list وحده كان يعرض رقماً قديماً.
+        """
+        cache = getattr(self, "_sidebar_cache", None)
+        if cache is None:
+            return
+        texts = cache[2]
+        counts = self.library.category_counts()
+        texts["all"].value = str(self.library.summary_counts()["ok"])
+        for category, control in texts.items():
+            if category in {"all", "trash", "dupes"}:
+                continue
+            control.value = str(counts.get(category, 0))
+        texts["trash"].value = str(self.library.count("trashed"))
+        texts["dupes"].value = str(len(self.library.duplicate_groups_live()))
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            cache[1].update()
 
     def _append_page(self, update: bool = True) -> None:
         """يضيف الصفحة التالية إلى الشبكة."""

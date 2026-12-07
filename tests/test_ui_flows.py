@@ -802,6 +802,41 @@ def test_batch_delete_states_the_count_then_trashes_them(tmp_path: Path) -> None
 
         assert library.count() == 1
         assert len(library.trashed_entries()) == 2
+        # الأرقام على الشاشة لا في قاعدة البيانات وحدها: «السلة 0» بعد نقل
+        # صورتين رقم خاطئ يقرأه المستخدم ويصدّقه.
+        sidebar = instance._sidebar_cache[2]
+        assert sidebar["all"].value == "1"
+        assert sidebar["trash"].value == "2"
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_undo_after_a_batch_delete_puts_the_sidebar_numbers_back(tmp_path: Path) -> None:
+    """التراجع يعيد الصور، والأرقام معها: زر التراجع يُضغط ليرى العدد يعود."""
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[1])
+        instance._batch_delete(None)
+        page.dialogs[-1].actions[1].on_click(None)
+        sidebar = instance._sidebar_cache[2]
+        assert (sidebar["all"].value, sidebar["trash"].value) == ("1", "2")
+
+        toast = page.dialogs[-1]
+        assert isinstance(toast, ft.SnackBar)
+        assert toast.action == "تراجع"
+        toast.on_action(None)
+
+        assert library.count() == 3
+        assert library.count("trashed") == 0
+        sidebar = instance._sidebar_cache[2]
+        assert (sidebar["all"].value, sidebar["trash"].value) == ("3", "0")
     finally:
         instance.thumbs.stop()
         library.close()
