@@ -18,7 +18,7 @@ from core import (
     progress_count,
     result_count,
 )
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
 from ui.theme import (
     ACCENT,
@@ -801,10 +801,7 @@ class LibraryScreen(ScreenBase):
         )
         progress = self._batch_progress(bar, count, name)
 
-        def work() -> None:
-            report = self.library.export_entries(
-                entries, progress=progress, should_stop=stop.is_set
-            )
+        def finish(report) -> None:
             self.page.pop_dialog()
             self._refresh_list()
             if report.cancelled:
@@ -820,6 +817,12 @@ class LibraryScreen(ScreenBase):
                 )
             else:
                 self._toast(f"صُدّرت {photo_count(report.written)} إلى مجلد Edited")
+
+        def work() -> None:
+            report = self.library.export_entries(
+                entries, progress=progress, should_stop=stop.is_set
+            )
+            self.on_ui_thread(lambda: finish(report))
 
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
@@ -840,10 +843,7 @@ class LibraryScreen(ScreenBase):
             )
             progress = self._batch_progress(bar, count, name)
 
-            def work() -> None:
-                report = self.library.trash_entries(
-                    entries, progress=progress, should_stop=stop.is_set
-                )
+            def finish(report) -> None:
                 self.page.pop_dialog()
                 self._refresh_list()
                 if not report.done:
@@ -867,6 +867,12 @@ class LibraryScreen(ScreenBase):
                     message = f"نُقلت {photo_count(report.trashed)} إلى السلة"
                 # التراجع يستعيد ما نُقل فعلاً، لا كل ما كان محدداً.
                 self._toast_undo(message, lambda: self._undo_batch_trash(report.done))
+
+            def work() -> None:
+                report = self.library.trash_entries(
+                    entries, progress=progress, should_stop=stop.is_set
+                )
+                self.on_ui_thread(lambda: finish(report))
 
             runner = getattr(self.page, "run_thread", None)
             if runner is None:  # صفحة اختبار بلا خيوط
@@ -1271,37 +1277,47 @@ class LibraryScreen(ScreenBase):
         name.value = ""
 
         def progress(done: int, total: int, label: str) -> None:
-            bar.value = (done / total) if total else None
-            count.value = progress_count(done, total) if total else "جارٍ الفحص …"
-            name.value = label
-            name.tooltip = label or None
-            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-                self.page.update()
+            def draw() -> None:
+                bar.value = (done / total) if total else None
+                count.value = (
+                    progress_count(done, total) if total else "جارٍ الفحص …"
+                )
+                name.value = label
+                name.tooltip = label or None
+                with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
+                    self.page.update()
+
+            self.on_ui_thread(draw)
 
         def work() -> None:
             added = self.library.scan(should_stop=stop.is_set, progress=progress)
-            self.page.pop_dialog()
-            self.show_library()
             report = self.library.last_scan
-            if report is not None and report.cancelled:
-                self._toast(
-                    f"أُوقف الفحص بعد {progress_count(report.checked, report.planned)}،"
-                    " وما فُحص محفوظ. أعد التحديث لإكمال الباقي"
-                )
-                return
-            if report is not None and report.trouble:
-                # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
-                self._toast(report.trouble)
-            elif added:
-                self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
-            else:
-                self._toast("تم الفحص: لا صور جديدة")
+            # الإغلاق والرسالة على خيط الواجهة: من خيط العمل لا تصل إلى الشاشة
+            self.on_ui_thread(lambda: self._finish_refresh(added, report))
 
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
             work()
         else:
             runner(work)
+
+    def _finish_refresh(self, added: int, report) -> None:
+        """يقول ما جرى في التحديث: أين توقّف، أو ما اختفى، أو ما أُضيف."""
+        self.page.pop_dialog()
+        self.show_library()
+        if report is not None and report.cancelled:
+            self._toast(
+                f"أُوقف الفحص بعد {progress_count(report.checked, report.planned)}،"
+                " وما فُحص محفوظ. أعد التحديث لإكمال الباقي"
+            )
+            return
+        if report is not None and report.trouble:
+            # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
+            self._toast(report.trouble)
+        elif added:
+            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
+        else:
+            self._toast("تم الفحص: لا صور جديدة")
 
     # ------------------------------------------------------------------
     # إضافة صورة
@@ -1315,7 +1331,7 @@ class LibraryScreen(ScreenBase):
                 allow_multiple=False,
             )
         except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(f"تعذر فتح منتقي الملفات: {exc}")
+            self._error(failure_text("فتح منتقي الملفات", exc))
             return
 
         if not files:

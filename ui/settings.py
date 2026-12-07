@@ -25,7 +25,7 @@ from core import (
     settings_file,
 )
 from thumbs import ThumbWorker
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failure_text
 from ui.labels import size_label
 from ui.theme import ACCENT, MUTED, TEXT
 
@@ -211,10 +211,17 @@ class SettingsScreen(ScreenBase):
                 should_stop=stop.is_set if stop is not None else None
             )
         except Exception as exc:  # pragma: no cover - خيط خلفي
-            self.page.pop_dialog()
-            self._error(f"تعذرت إعادة القراءة من القرص: {exc}")
+            message = failure_text("إعادة القراءة من القرص", exc)
+            self.on_ui_thread(lambda: self._finish_rescan(None, message))
             return
+        self.on_ui_thread(lambda: self._finish_rescan(report, ""))
+
+    def _finish_rescan(self, report, error: str) -> None:
+        """إغلاق حوار القراءة وقول نتيجتها على خيط الواجهة."""
         self.page.pop_dialog()
+        if report is None:
+            self._error(error)
+            return
         self.show_library()
         if report.cancelled:
             self._toast(
@@ -242,7 +249,7 @@ class SettingsScreen(ScreenBase):
         try:
             target.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            self._error(f"تعذر إنشاء المجلد: {exc}")
+            self._error(failure_text("إنشاء المجلد", exc))
             return
         self.page.pop_dialog()
         self._reload_library(self.library.root)
@@ -255,7 +262,7 @@ class SettingsScreen(ScreenBase):
                 dialog_title="اختر مجلد المكتبة"
             )
         except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+            self._error(failure_text("فتح منتقي المجلدات", exc))
             return
         if not folder:
             return
@@ -283,7 +290,7 @@ class SettingsScreen(ScreenBase):
         except (OSError, sqlite3.Error) as exc:
             # المكتبة الحالية تبقى كما هي، والحوار يعود ليبقى الطريق مفتوحاً:
             # قرص منفصل أو مجلد بلا صلاحية كتابة ليس نهاية الطريق.
-            self._error(f"تعذر فتح المكتبة في هذا المجلد: {exc}")
+            self._error(failure_text("فتح المكتبة في هذا المجلد", exc))
             self.open_library_dialog()
             return
 
@@ -309,7 +316,7 @@ class SettingsScreen(ScreenBase):
         except OSError as exc:
             # المكتبة مفتوحة بالفعل، فلا نلغيها لفشل الحفظ، لكن لا نخفي الفشل:
             # اختيار لا يُحفظ يعود إلى المجلد القديم عند التشغيل التالي.
-            note = f" لكن تعذّر حفظ الاختيار في الإعدادات: {exc}"
+            note = " لكن " + failure_text("حفظ الاختيار في الإعدادات", exc)
 
         self.show_library()
         if not library.data_available:

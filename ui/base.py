@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,7 @@ import flet as ft
 from core import (
     Entry,
     Library,
+    describe_io_error,
     isolate_ltr,
     progress_count,
 )
@@ -42,6 +44,27 @@ def rtl_progress_bar(value: float | None = 0) -> ft.ProgressBar:
     احتاج حوار جديد شريطاً لم يعد إلى الاتجاه المعاكس سهواً.
     """
     return ft.ProgressBar(value=value, color=PRIMARY, bgcolor=BORDER, rtl=True)
+
+
+def failure_text(action: str, error: BaseException, name: str = "") -> str:
+    """رسالة فشل واحدة: ما جرى، ولماذا بلغة المستخدم، وعلى أي صورة.
+
+    ``{exc}`` الخام كان يضع نص النظام الإنجليزي داخل جملة عربية
+    ("[Errno 28] No space left on device")، بلا اسم الصورة وبلا مخرج. كل رسالة
+    فشل في التطبيق تمر من هنا، والسبب المعروف يأتي معه طريقه للخروج.
+    """
+    reason = describe_io_error(error)
+    code = getattr(error, "errno", None)
+    if code == errno.ENOSPC:
+        way_out = " فرّغ مساحة ثم أعد المحاولة."
+    elif code in (errno.EACCES, errno.EPERM, errno.EROFS):
+        way_out = " اختر مجلداً آخر من الإعدادات أو عدّل صلاحيته."
+    elif code == errno.ENOENT:
+        way_out = " أعد التحديث ليُقرأ ما بقي."
+    else:
+        way_out = ""
+    where = f" «{isolate_ltr(name)}»" if name else ""
+    return f"تعذر {action}{where}: {reason}.{way_out}"
 
 
 class ScreenBase:
@@ -137,6 +160,20 @@ class ScreenBase:
     # ------------------------------------------------------------------
     # حوار العمل الطويل: شريط، وعدّ، واسم في سطره، وإيقاف
     # ------------------------------------------------------------------
+    def on_ui_thread(self, callback) -> None:
+        """ينفّذ ما يلمس الشاشة على خيط الواجهة، لا على خيط العمل.
+
+        Flet يقود الواجهة من حلقة الأحداث: حوار أو رسالة تُرفع من خيط خلفي لا
+        تصل إلى الشاشة (قيس: نافذة من خيط لا تظهر، ونفسها من الحلقة تظهر،
+        والشاشة نفسها في الحالتين). كل ما يلمس الشاشة من داخل عمل خلفي يمر من
+        هنا، فيصل. وبلا حلقة (صفحة اختبار) يُنفّذ فوراً.
+        """
+        loop = getattr(self.page, "loop", None)
+        if loop is None or not loop.is_running():
+            callback()
+            return
+        loop.call_soon_threadsafe(callback)
+
     def progress_dialog(
         self, title: str, total: int
     ) -> tuple[ft.ProgressBar, ft.Text, ft.Text, threading.Event]:

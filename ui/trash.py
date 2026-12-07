@@ -56,10 +56,7 @@ class TrashScreen(ScreenBase):
             bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))
             progress = self.progress_reporter(bar, count, name)
 
-            def work() -> None:
-                report = self.library.empty_trash(
-                    progress=progress, should_stop=stop.is_set
-                )
+            def finish(report) -> None:
                 self.page.pop_dialog()
                 self.show_library()
                 if report.cancelled:
@@ -75,6 +72,13 @@ class TrashScreen(ScreenBase):
                     )
                 else:
                     self._toast(f"حُذف نهائياً: {photo_count(report.deleted)}")
+
+            def work() -> None:
+                report = self.library.empty_trash(
+                    progress=progress, should_stop=stop.is_set
+                )
+                # الإغلاق والرسالة على خيط الواجهة: من خيط العمل لا يصلان
+                self.on_ui_thread(lambda: finish(report))
 
             runner = getattr(self.page, "run_thread", None)
             if runner is None:  # صفحة اختبار بلا خيوط

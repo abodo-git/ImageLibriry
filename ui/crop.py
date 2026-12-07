@@ -9,7 +9,7 @@ from core import (
     Entry,
     adjusted_picture,
 )
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failure_text
 from ui.theme import (
     ACCENT,
     CROP_MAX_WIDTH,
@@ -292,7 +292,7 @@ class CropScreen(ScreenBase):
         try:
             self.library.make_thumbnail(entry, box)
         except Exception as exc:
-            self._error(f"تعذر إنشاء المصغرة: {exc}")
+            self._error(failure_text("إنشاء المصغرة", exc, entry.name))
             return False
         return True
 
@@ -301,7 +301,11 @@ class CropScreen(ScreenBase):
 
         القص القديم يخص زاوية أخرى، فيُعاد التحديد كاملاً كما في التدوير.
         """
-        self.library.set_angle(entry, angle)
+        try:
+            self.library.set_angle(entry, angle)
+        except Exception as exc:
+            self._error(failure_text("تسوية الصورة", exc, entry.name))
+            return
         self.show_crop(entry, return_to_detail=self.return_to_detail)
 
     def _rotate(self, entry: Entry, steps: int) -> None:
@@ -310,7 +314,11 @@ class CropScreen(ScreenBase):
         القص القديم يخص الاتجاه القديم، فيُعاد التحديد كاملاً بدل أن يُطبَّق على
         صورة مدوّرة بإحداثيات قديمة.
         """
-        self.library.rotate_entry(entry, steps)
+        try:
+            self.library.rotate_entry(entry, steps)
+        except Exception as exc:
+            self._error(failure_text("تدوير الصورة", exc, entry.name))
+            return
         self.show_crop(entry, return_to_detail=self.return_to_detail)
 
     def _apply_aspect(

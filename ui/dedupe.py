@@ -28,6 +28,34 @@ class DedupeScreen(ScreenBase):
 
     dedupe_scanner: Any
 
+    def _finish_move(
+        self, moved: int, refused: list[str], done: int, total_groups: int
+    ) -> None:
+        """يقول ما نُقل، أو أين توقّف وما تُرك، أو أي صورة رُفضت ولماذا."""
+        self.page.pop_dialog()
+        self.show_library()
+        if done < total_groups:
+            tail = (
+                f"ونُقل {photo_count(moved)} إلى السلة. الباقي لم يُمسّ؛"
+                if moved
+                else "ولم يُنقل شيء. الباقي لم يُمسّ؛"
+            )
+            self._toast(
+                f"أُوقف النقل بعد {progress_count(done, total_groups)}،"
+                f" {tail} أعد التحقق لإكماله"
+            )
+            return
+        if refused:
+            shown = "؛ ".join(refused[:3])
+            if len(refused) > 3:
+                shown += f"؛ و{group_count(len(refused) - 3)} غيرها"
+            self._error(
+                f"نُقل إلى السلة: {photo_count(moved)}، وتعذّر"
+                f" {group_count(len(refused))}: {shown}"
+            )
+        else:
+            self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
+
     def _dedupe_scan(self) -> None:
         groups = self.library.duplicate_groups_live_paths()
         if not groups:
@@ -40,12 +68,18 @@ class DedupeScreen(ScreenBase):
         name.value = "تُقرأ كل صورة بكاملها للتحقق، وقد يطول ذلك في المكتبات الكبيرة"
 
         def on_progress(done: int, total: int) -> None:
-            bar.value = (done / total) if total else None
-            count.value = progress_count(done, total)
-            with contextlib.suppress(Exception):
-                self.page.update()
+            def draw() -> None:
+                bar.value = (done / total) if total else None
+                count.value = progress_count(done, total)
+                with contextlib.suppress(Exception):
+                    self.page.update()
+
+            self.on_ui_thread(draw)
 
         def on_done(results) -> None:
+            self.on_ui_thread(lambda: finish(results))
+
+        def finish(results) -> None:
             with contextlib.suppress(Exception):
                 self.page.pop_dialog()
             scanner = self.dedupe_scanner
@@ -182,12 +216,15 @@ class DedupeScreen(ScreenBase):
             name.value = "ما لم يتغيّر منذ التحقق لا يُقرأ مرة ثانية"
 
             def progress(done: int, label: str) -> None:
-                bar.value = (done / total_groups) if total_groups else None
-                count.value = progress_count(done, total_groups)
-                name.value = label
-                name.tooltip = label or None
-                with contextlib.suppress(Exception):
-                    self.page.update()
+                def draw() -> None:
+                    bar.value = (done / total_groups) if total_groups else None
+                    count.value = progress_count(done, total_groups)
+                    name.value = label
+                    name.tooltip = label or None
+                    with contextlib.suppress(Exception):
+                        self.page.update()
+
+                self.on_ui_thread(draw)
 
             def work() -> None:
                 moved = 0
@@ -209,29 +246,9 @@ class DedupeScreen(ScreenBase):
                         refused.append(str(exc))
                     done += 1
                     progress(done, self._name_of(keeper))
-                self.page.pop_dialog()
-                self.show_library()
-                if done < total_groups:
-                    tail = (
-                        f"ونُقل {photo_count(moved)} إلى السلة. الباقي لم يُمسّ؛"
-                        if moved
-                        else "ولم يُنقل شيء. الباقي لم يُمسّ؛"
-                    )
-                    self._toast(
-                        f"أُوقف النقل بعد {progress_count(done, total_groups)}،"
-                        f" {tail} أعد التحقق لإكماله"
-                    )
-                    return
-                if refused:
-                    shown = "؛ ".join(refused[:3])
-                    if len(refused) > 3:
-                        shown += f"؛ و{group_count(len(refused) - 3)} غيرها"
-                    self._error(
-                        f"نُقل إلى السلة: {photo_count(moved)}، وتعذّر"
-                        f" {group_count(len(refused))}: {shown}"
-                    )
-                else:
-                    self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
+                self.on_ui_thread(
+                    lambda: self._finish_move(moved, refused, done, total_groups)
+                )
 
             runner = getattr(self.page, "run_thread", None)
             if runner is None:  # صفحة اختبار بلا خيوط

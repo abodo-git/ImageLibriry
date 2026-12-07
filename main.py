@@ -12,9 +12,18 @@ from pathlib import Path
 
 import flet as ft
 
-from core import BASE_DIR, Entry, Library, SingleInstance, load_library_root, photo_count
+from core import (
+    BASE_DIR,
+    Entry,
+    Library,
+    SingleInstance,
+    describe_io_error,
+    load_library_root,
+    photo_count,
+)
 from thumbs import ThumbWorker
 from ui.add import AddScreen
+from ui.base import failure_text
 from ui.bulk import BulkImportScreen
 from ui.crop import CropScreen
 from ui.dedupe import DedupeScreen
@@ -155,7 +164,9 @@ class ImageLibraryApp(
         except (OSError, sqlite3.Error) as exc:
             if Path(root) == Path(BASE_DIR):
                 raise
-            self._startup_error = f"تعذر فتح المكتبة في {root}: {exc}"
+            self._startup_error = (
+                f"تعذر فتح المكتبة في {root}: {describe_io_error(exc)}"
+            )
             self._failed_root = Path(root)
             library = Library(root=BASE_DIR, scan_now=False, timeout=2)
             library.notices.append(
@@ -182,14 +193,20 @@ class ImageLibraryApp(
         try:
             added = self.library.scan()
             built = self._build_search_index()
-            self._refresh_after_background(added)
-            report = self.library.last_scan
-            if report is not None and report.trouble:
-                self._toast(report.trouble)
-            if built is not None:
-                self._toast(f"فهرس البحث جاهز: {photo_count(built)}")
         except Exception as exc:  # pragma: no cover - خيط خلفي
-            self._error(f"تعذر فحص المجلد: {exc}")
+            message = failure_text("فحص المجلد", exc)
+            self.on_ui_thread(lambda: self._error(message))
+            return
+        report = self.library.last_scan
+        self.on_ui_thread(lambda: self._finish_background_scan(added, built, report))
+
+    def _finish_background_scan(self, added: int, built: int | None, report) -> None:
+        """ما يلمس الشاشة بعد الفحص، على خيط الواجهة."""
+        self._refresh_after_background(added)
+        if report is not None and report.trouble:
+            self._toast(report.trouble)
+        if built is not None:
+            self._toast(f"فهرس البحث جاهز: {photo_count(built)}")
 
     def _build_search_index(self) -> int | None:
         """يبني فهرس البحث مرة واحدة، قائلاً ما يفعله وبكم صورة.

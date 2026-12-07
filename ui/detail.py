@@ -12,7 +12,7 @@ from core import (
     format_date_ltr,
     photo_count,
 )
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failure_text
 from ui.theme import (
     BORDER,
     CARD,
@@ -55,7 +55,7 @@ class DetailScreen(ScreenBase):
                     dialog_title="اختر مجلد التصدير"
                 )
             except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-                self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+                self._error(failure_text("فتح منتقي المجلدات", exc))
                 return
             if not folder:
                 return
@@ -240,7 +240,7 @@ class DetailScreen(ScreenBase):
         try:
             target = self.library.export_entry(entry, folder)
         except Exception as exc:
-            self._error(f"تعذر التصدير: {exc}")
+            self._error(failure_text("التصدير", exc, entry.name))
             return
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"

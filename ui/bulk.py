@@ -15,7 +15,7 @@ from pathlib import Path
 import flet as ft
 
 from core import ImportReport, photo_count, progress_count
-from ui.base import ScreenBase, rtl_progress_bar
+from ui.base import ScreenBase, failure_text, rtl_progress_bar
 from ui.labels import files_label
 from ui.theme import ACCENT, MUTED, TEXT
 
@@ -53,7 +53,7 @@ class BulkImportScreen(ScreenBase):
                 dialog_title="اختر مجلد الصور"
             )
         except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+            self._error(failure_text("فتح منتقي المجلدات", exc))
             return
         if not folder:
             return
@@ -107,21 +107,29 @@ class BulkImportScreen(ScreenBase):
         شريط بلا رقم على مجلد من آلاف الصور يبدو كنافذة توقفت، والفرق بين
         شريط ساكن ورقم يزيد هو الفرق بين "عالق" و"يعمل".
         """
-        if self._import_bar is None or self._import_status is None:
-            return
-        self._import_bar.value = None
-        self._import_status.value = f"جارٍ الفحص: {files_label(found)} وجدتها …"
-        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-            self.page.update()
+        def draw() -> None:
+            if self._import_bar is None or self._import_status is None:
+                return
+            self._import_bar.value = None
+            self._import_status.value = f"جارٍ الفحص: {files_label(found)} وجدتها …"
+            with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
+                self.page.update()
+
+        self.on_ui_thread(draw)
 
     def _import_progress(self, done: int, total: int, name: str) -> None:
         """يُنادى من خيط النسخ: الشريط يتقدّم، والنص يقول ما يجري الآن."""
-        if self._import_bar is None or self._import_status is None:
-            return
-        self._import_bar.value = (done / total) if total else None
-        self._import_status.value = progress_count(done, total) + (f" — {name}" if name else "")
-        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-            self.page.update()
+        def draw() -> None:
+            if self._import_bar is None or self._import_status is None:
+                return
+            self._import_bar.value = (done / total) if total else None
+            self._import_status.value = progress_count(done, total) + (
+                f" — {name}" if name else ""
+            )
+            with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
+                self.page.update()
+
+        self.on_ui_thread(draw)
 
     def _run_import(self, source: Path) -> None:
         stop = self._import_stop
@@ -133,13 +141,21 @@ class BulkImportScreen(ScreenBase):
                 should_stop=stop.is_set if stop is not None else None,
             )
         except ValueError as exc:
-            self.page.pop_dialog()
-            self._error(str(exc))
+            message = str(exc)
+            self.on_ui_thread(lambda: self._finish_import_error(message))
             return
         except Exception as exc:  # pragma: no cover - خطأ غير متوقع في خيط
-            self.page.pop_dialog()
-            self._error(f"تعذر الاستيراد: {exc}")
+            message = failure_text("الاستيراد", exc)
+            self.on_ui_thread(lambda: self._finish_import_error(message))
             return
+        self.on_ui_thread(lambda: self._finish_import(report))
+
+    def _finish_import_error(self, message: str) -> None:
+        self.page.pop_dialog()
+        self._error(message)
+
+    def _finish_import(self, report: ImportReport) -> None:
+        """إغلاق الحوار وقول الملخّص على خيط الواجهة."""
         self.page.pop_dialog()
         self.show_library()
         self._toast(self._import_summary(report))

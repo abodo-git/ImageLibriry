@@ -1,0 +1,122 @@
+"""رسالة الفشل تقول ما جرى، ولماذا بلغة المستخدم، وعلى أي صورة، وما العمل.
+
+كانت رسائل الفشل تضع نص النظام كما هو داخل جملة عربية:
+"تعذر إنشاء المصغرة: [Errno 28] No space left on device" — بلا اسم الصورة
+وبلا مخرج. هذه الاختبارات تفحص الرسالة نفسها، وتمنع أي استثناء خام من العودة
+إلى أي رسالة يراها المستخدم.
+"""
+
+from __future__ import annotations
+
+import errno
+from pathlib import Path
+
+import flet as ft
+from test_ui_flows import FakePage, make_image
+
+import main as app_module
+from core import Library
+from ui import base as base_module
+from ui import detail as detail_module
+from ui import settings as settings_module
+
+
+def app_sources() -> list[Path]:
+    ui_dir = Path(base_module.__file__).parent
+    return [Path(app_module.__file__), *sorted(ui_dir.glob("*.py"))]
+
+
+def test_no_raw_exception_reaches_a_message_the_user_reads() -> None:
+    offenders: list[str] = []
+    for path in app_sources():
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
+            if "{exc}" in line or "{error}" in line:
+                if path.name == "base.py" and "``{exc}``" in line:
+                    continue
+                offenders.append(f"{path.name}:{number}")
+    assert offenders == [], (
+        "رسالة فشل تعرض نص الاستثناء الخام في: " + "، ".join(offenders)
+    )
+
+
+def test_the_disk_full_reason_comes_with_a_way_out() -> None:
+    text = base_module.failure_text(
+        "إنشاء المصغرة", OSError(errno.ENOSPC, "No space left on device")
+    )
+    assert "القرص ممتلئ" in text
+    assert "فرّغ مساحة" in text
+    assert "No space left" not in text
+
+
+def test_a_permission_error_says_where_to_go() -> None:
+    text = base_module.failure_text("التصدير", OSError(errno.EACCES, "denied"))
+    assert "صلاحية" in text
+    assert "مجلداً آخر" in text
+
+
+def test_a_vanished_folder_says_how_to_continue() -> None:
+    text = base_module.failure_text("الاستيراد", OSError(errno.ENOENT, "gone"))
+    assert "اختفى" in text
+    assert "أعد التحديث" in text
+
+
+def test_the_failure_names_the_photo(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "d" / "2026-05-01_101010.jpg")
+    library = Library(root=tmp_path)
+    entry = library.entries["d/2026-05-01_101010.jpg"]
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    instance._selection = [0.0, 0.0, 100.0, 100.0]
+    instance._crop_dims = (200.0, 200.0)
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    library.make_thumbnail = full_disk  # type: ignore[method-assign]
+    try:
+        assert instance._save_crop(entry) is False
+        texts = [
+            item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
+        ]
+        assert texts, "لم تُعرض أي رسالة عن الفشل"
+        shown = texts[-1]
+        assert "إنشاء المصغرة" in shown
+        assert entry.name in shown
+        assert "القرص ممتلئ" in shown
+        assert "فرّغ مساحة" in shown
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_the_import_failure_uses_the_same_words(tmp_path: Path) -> None:
+    """القاعدة تنسحب على الشاشات: نفس السبب يُقال بنفس الكلمات في كل مكان."""
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    library.import_folder = full_disk  # type: ignore[method-assign]
+    try:
+        source = tmp_path / "source"
+        source.mkdir()
+        instance._start_import(source)
+        texts = [
+            item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
+        ]
+        assert any("القرص ممتلئ" in text for text in texts)
+        assert not any("No space left" in text for text in texts)
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_settings_and_detail_share_the_wording() -> None:
+    """الشاشتان تستخدمان المصنع نفسه، لا صياغة خاصة لكل واحدة."""
+    for module in (detail_module, settings_module):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        assert "failure_text(" in source
