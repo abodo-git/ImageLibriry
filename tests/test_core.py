@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -377,6 +379,31 @@ def test_corrupt_library_json_is_set_aside(tmp_path: Path) -> None:
     assert library.notices  # يُبلَّغ المستخدم بدل الصمت
     # الصورة سُجّلت من القرص، ولم يُحذف الملف الأصلي
     assert len(library.all_entries()) == 1
+
+
+def test_a_backup_that_cannot_be_written_is_not_claimed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الرسالة تقول ما جرى: نسخة احتياطية فشلت لا تُعلَن كأنها نجحت."""
+    make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    legacy = {"version": 1, "items": {}, "duplicates": []}
+    (tmp_path / "library.json").write_text(
+        json.dumps(legacy, ensure_ascii=False), encoding="utf-8"
+    )
+
+    def full_disk(source, target):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full_disk)
+
+    library = Library(root=tmp_path)
+    try:
+        said = " ".join(library.notices)
+        assert "ولم تُنسخ نسخة احتياطية" in said
+        assert "القرص ممتلئ" in said
+        assert "ونُسخت نسخة احتياطية" not in said
+    finally:
+        library.close()
 
 
 def test_legacy_library_json_migrates_once(tmp_path: Path) -> None:

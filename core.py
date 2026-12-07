@@ -1343,8 +1343,13 @@ class Library:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         backup = self.backups_dir / safe_file_name(f"library-{stamp}.json")
-        with contextlib.suppress(OSError):
+        backup_note = f"ونُسخت نسخة احتياطية في {backup.name}"
+        try:
             shutil.copy2(legacy, backup)
+        except OSError as error:
+            # الرسالة كانت تقول «نُسخت نسخة احتياطية» ولو فشل النسخ نفسه:
+            # قول ما جرى أهم من طمأنة كاذبة.
+            backup_note = f"ولم تُنسخ نسخة احتياطية: {describe_io_error(error)}"
 
         try:
             raw = json.loads(legacy.read_text(encoding="utf-8"))
@@ -1417,7 +1422,7 @@ class Library:
             legacy.replace(legacy.with_name("library.json.migrated"))
         self.notices.append(
             f"تم نقل بيانات {photo_count(imported)} من library.json إلى الفهرس، "
-            f"ونُسخت نسخة احتياطية في {backup.name}."
+            f"{backup_note}."
         )
 
     # -- التحميل ----------------------------------------------------------

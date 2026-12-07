@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +9,7 @@ import flet as ft
 
 from core import (
     default_name,
+    describe_io_error,
     has_time_of_day,
     parse_datetime_text,
 )
@@ -79,12 +79,24 @@ class AddScreen(ScreenBase):
                 time_known=has_time_of_day(date_field.value or ""),
             )
             # مصغرة تلقائية من منتصف الصورة، ثم القص إن طلبه المستخدم الآن
-            with contextlib.suppress(OSError, ValueError):
+            thumb_error = ""
+            try:
                 self.library.ensure_thumbnail(entry)
+            except (OSError, ValueError) as error:
+                # الفشل كان يُبتلع: صورة بلا مصغرة، ولا تحذير في المكتبة
+                # يعرف بها. يُسجَّل كما يسجّله عامل المصغرات، ويُقال حينها.
+                self.library.record_thumb_failure(entry.rel_path, str(error))
+                thumb_error = describe_io_error(error)
             if crop_now.value:
                 self.show_crop(entry, return_to_detail=False)
                 return
             self.show_library()
+            if thumb_error:
+                self._error(
+                    f"أُضيفت الصورة، وتعذّرت مصغرتها: {thumb_error}."
+                    " الصورة سليمة في مكانها؛ أعد المحاولة من شاشة التفاصيل."
+                )
+                return
             self._toast("تمت إضافة الصورة. يمكنك قص المصغرة من شاشة التفاصيل.")
 
         self.root.content = self._scrolling_shell(

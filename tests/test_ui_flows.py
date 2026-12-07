@@ -591,6 +591,48 @@ def test_a_crop_ratio_keeps_the_selection_in_that_shape(tmp_path: Path) -> None:
         library.close()
 
 
+def test_a_photo_added_without_a_thumbnail_says_so_and_records_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الفشل كان يُبتلع: الصورة تُضاف، ولا مصغرة، ولا تحذير يعرف بالسبب."""
+    source = make_image(tmp_path / "outside" / "new.jpg", size=(700, 500))
+    library = Library(root=tmp_path, scan_now=False)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+
+        def full_disk(entry):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(library, "ensure_thumbnail", full_disk)
+        instance.show_add_form(
+            source, __import__("datetime").datetime(2026, 9, 2, 10, 10, 10)
+        )
+        controls = instance.root.content.content.controls
+        column = controls[1].content.controls[1]
+        save_button = [
+            control
+            for row in column.controls
+            if isinstance(row, ft.Row)
+            for control in row.controls
+            if isinstance(control, ft.FilledButton)
+        ][0]
+        save_button.on_click(None)
+
+        texts = [
+            item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
+        ]
+        said = [text for text in texts if "تعذّرت مصغرتها" in text]
+        assert said, texts
+        assert "القرص ممتلئ" in said[-1]
+        assert "أعد المحاولة من شاشة التفاصيل" in said[-1]
+        # مسجّل، فيظهر تحذير المكتبة لاحقاً بدل أن تبقى البطاقة بلا سبب
+        assert len(library.thumb_failure_map()) == 1
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
 def test_the_add_form_can_go_straight_to_the_crop(tmp_path: Path) -> None:
     source = make_image(tmp_path / "outside" / "new.jpg", size=(700, 500))
     library = Library(root=tmp_path, scan_now=False)
