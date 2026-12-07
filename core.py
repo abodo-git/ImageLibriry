@@ -32,6 +32,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -268,6 +269,63 @@ def card_path_of(thumb_path: Path | None) -> Path | None:
     if thumb_path is None:
         return None
     return thumb_path.with_name(f"{thumb_path.stem}.card{thumb_path.suffix}")
+
+
+EXPORT_FORMATS: dict[str, str] = {
+    ".jpg": "JPEG",
+    ".jpeg": "JPEG",
+    ".png": "PNG",
+    ".webp": "WEBP",
+    ".bmp": "BMP",
+    ".tif": "TIFF",
+    ".tiff": "TIFF",
+}
+
+
+def inscribed_box(width: int, height: int, angle: float) -> tuple[int, int, int, int]:
+    """أكبر مستطيل بنفس النسبة يقع داخل المستطيل بعد تسويته بزاوية.
+
+    الدوران يترك مثلثات فارغة عند الأطراف، وهذه الدالة تحسب المنطقة التي لا
+    تحتويها، فيُقص ما حولها بدل أن تظهر بالأسود.
+    """
+    radians = math.radians(abs(angle) % 90)
+    sin_a, cos_a = abs(math.sin(radians)), abs(math.cos(radians))
+    if sin_a < 1e-6 or width < 2 or height < 2:
+        return (0, 0, width, height)
+    side_long, side_short = (width, height) if width >= height else (height, width)
+    if side_short <= 2 * sin_a * cos_a * side_long or abs(sin_a - cos_a) < 1e-10:
+        half = 0.5 * side_short
+        if width >= height:
+            fit_width, fit_height = half / sin_a, half / cos_a
+        else:
+            fit_width, fit_height = half / cos_a, half / sin_a
+    else:
+        cos_2a = cos_a * cos_a - sin_a * sin_a
+        fit_width = (width * cos_a - height * sin_a) / cos_2a
+        fit_height = (height * cos_a - width * sin_a) / cos_2a
+    scale = min(fit_width / width, fit_height / height, 1.0)
+    new_width = max(1, int(round(width * scale)))
+    new_height = max(1, int(round(height * scale)))
+    left = (width - new_width) // 2
+    top = (height - new_height) // 2
+    return (left, top, left + new_width, top + new_height)
+
+
+def adjusted_picture(image: Image.Image, rotation: int, angle: float) -> Image.Image:
+    """الصورة كما يراها المستخدم: اتجاه EXIF، ثم ربع دورة، ثم تسوية.
+
+    التسوية تقصّ ما حول أكبر مستطيل داخلها، فلا تظهر مثلثات سوداء عند الأطراف،
+    والقص الذي يختاره المستخدم يأتي بعدها فيتجنّب ما فُقد. كل مسارات العرض
+    والتصدير تستخدم هذه الدالة، فلا يمكن أن تختلف المعاينة عن المصدَّر.
+    """
+    picture = ImageOps.exif_transpose(image)
+    steps = rotation % 4
+    if steps:
+        picture = picture.rotate(-90 * steps, expand=True)
+    if angle:
+        picture = picture.rotate(angle, resample=Image.Resampling.BICUBIC)
+        picture = picture.crop(inscribed_box(*picture.size, angle))
+    return picture
 
 
 def is_network_path(path: Path) -> bool:
@@ -1687,11 +1745,7 @@ class Library:
                 return existing
 
         with Image.open(entry.path) as image:
-            picture = ImageOps.exif_transpose(image)
-            if rotation:
-                picture = picture.rotate(-90 * rotation, expand=True)
-            if tilt:
-                picture = picture.rotate(tilt, resample=Image.Resampling.BICUBIC)
+            picture = adjusted_picture(image, rotation, tilt)
             picture.thumbnail((max_side, max_side))
             if picture.mode not in ("RGB", "RGBA"):
                 picture = picture.convert("RGBA")
@@ -1825,6 +1879,96 @@ class Library:
         self.ensure_thumbnail(entry)
         return entry
 
+    def export_entry(
+        self,
+        entry: Entry,
+        folder: Path | None = None,
+        quality: int = 95,
+    ) -> Path:
+        """يكتب نسخة معدّلة من الصورة بدقتها الأصلية، والأصل لا يُمسّ.
+
+        التعديلات محفوظة كإعدادات، فالتصدير هو الموضع الوحيد الذي تُطبَّق فيه
+        على الملف. الاسم الافتراضي بجوار الأصل مع لاحقة ``-edited``، وملف
+        موجود لا يُستبدل أبداً: يُضاف رقم بدل ذلك.
+        """
+        source = Path(entry.path)
+        if not source.exists():
+            raise FileNotFoundError(f"الصورة غير موجودة: {source}")
+        target = self._export_target(entry, folder)
+        with Image.open(source) as image:
+            picture = adjusted_picture(image, entry.rotate, entry.angle)
+            if entry.crop:
+                left, top, right, bottom = entry.crop
+                width, height = picture.size
+                pixels = (
+                    max(0, min(width, round(left))),
+                    max(0, min(height, round(top))),
+                    max(0, min(width, round(right))),
+                    max(0, min(height, round(bottom))),
+                )
+                if pixels[2] - pixels[0] < 1 or pixels[3] - pixels[1] < 1:
+                    raise ValueError("منطقة القص المحفوظة غير صالحة")
+                picture = picture.crop(pixels)
+
+            fmt = EXPORT_FORMATS.get(target.suffix.lower(), "JPEG")
+            if fmt == "JPEG" and picture.mode not in ("RGB", "L"):
+                picture = self._flatten(picture)
+
+            options: dict[str, object] = {}
+            if fmt in ("JPEG", "WEBP"):
+                options.update(quality=quality, optimize=True)
+            elif fmt == "PNG":
+                options.update(optimize=True)
+            # الاتجاه صار مطبّقاً على البكسلات، فالوسم يجب أن يقول ذلك، وإلا
+            # عرض أي برنامج آخر الصورة مائلة مرة أخرى.
+            exif = self._export_exif(image)
+            if exif:
+                options["exif"] = exif
+            try:
+                picture.save(target, fmt, **options)
+            except (TypeError, ValueError):
+                options.pop("exif", None)
+                picture.save(target, fmt, **options)
+        return target
+
+    @staticmethod
+    def _flatten(picture: Image.Image) -> Image.Image:
+        """يحوّل صورة ذات شفافية إلى RGB على خلفية بيضاء."""
+        if picture.mode in ("RGBA", "LA", "P"):
+            picture = picture.convert("RGBA")
+            background = Image.new("RGB", picture.size, (255, 255, 255))
+            background.paste(picture, mask=picture.getchannel("A"))
+            return background
+        return picture.convert("RGB")
+
+    @staticmethod
+    def _export_exif(image: Image.Image) -> bytes | None:
+        """بيانات EXIF كما هي، مع تصحيح وسم الاتجاه إلى "طبيعي"."""
+        try:
+            exif = image.getexif()
+            if not exif:
+                return None
+            exif[0x0112] = 1
+            return exif.tobytes()
+        except Exception:
+            return None
+
+    def _export_target(self, entry: Entry, folder: Path | None) -> Path:
+        """مسار التصدير، ولا يكون أبداً مسار الصورة الأصلية."""
+        source = Path(entry.path)
+        suffix = source.suffix.lower()
+        if suffix not in EXPORT_FORMATS:
+            suffix = ".jpg"
+        directory = Path(folder) if folder is not None else source.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        original = source.resolve()
+        candidate = directory / f"{source.stem}-edited{suffix}"
+        counter = 2
+        while candidate.resolve() == original or candidate.exists():
+            candidate = directory / f"{source.stem}-edited-{counter}{suffix}"
+            counter += 1
+        return candidate
+
     def rotate_entry(self, entry: Entry, steps: int = 1) -> Entry:
         """يدوّر الصورة ربع دورة، ويعيد بناء مصغرتها في الاتجاه الجديد.
 
@@ -1926,13 +2070,7 @@ class Library:
         rotation = entry.rotate if rotate is None else rotate % 4
         tilt = entry.angle if angle is None else float(angle)
         with Image.open(entry.path) as image:
-            picture = ImageOps.exif_transpose(image)
-            if rotation:
-                picture = picture.rotate(-90 * rotation, expand=True)
-            if tilt:
-                # بلا expand: الأطراف تُقص بدل أن تُملأ بالأسود، والقص الذي
-                # يختاره المستخدم يأتي بعدها فيتجنّب ما فُقد.
-                picture = picture.rotate(tilt, resample=Image.Resampling.BICUBIC)
+            picture = adjusted_picture(image, rotation, tilt)
             width, height = picture.size
             pixels = (
                 round(left * width),

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import flet as ft
-from PIL import Image, ImageOps
+from PIL import Image
 
 from core import (
     Entry,
+    adjusted_picture,
 )
 from ui.base import ScreenBase
 from ui.theme import (
@@ -33,13 +34,9 @@ class CropScreen(ScreenBase):
         with Image.open(preview) as image:
             preview_width, preview_height = image.size
         with Image.open(entry.path) as image:
-            original = ImageOps.exif_transpose(image)
-            original_width, original_height = original.size
-        if entry.rotate % 2:
-            # الصورة تدور ربع دورة، فالأبعاد التي يراها المستخدم معكوسة
-            original_width, original_height = original_height, original_width
-
-        self._crop_source = (original_width, original_height)
+            # نفس التحويل الذي تستخدمه المصغرة والتصدير، فالإحداثيات متطابقة
+            source = adjusted_picture(image, entry.rotate, entry.angle)
+            self._crop_source = source.size
 
         # نترك هامشاً للعنوان والأزرار حتى تظل الصورة كاملة داخل النافذة
         page_width = getattr(self.page, "width", None) or 1200

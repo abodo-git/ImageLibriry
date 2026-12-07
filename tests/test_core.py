@@ -816,3 +816,73 @@ def test_single_instance_lock_refuses_a_second_window(tmp_path: Path) -> None:
     first.release()
     assert second.acquire() is True
     second.release()
+
+
+def test_export_writes_the_adjusted_image_at_full_resolution(tmp_path: Path) -> None:
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-02_090000.jpg", size=(900, 600))
+    before = path.read_bytes()
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+
+    library.set_angle(entry, 6.0)
+    library.make_thumbnail(entry, (0.25, 0.25, 0.75, 0.75))
+
+    target = library.export_entry(entry)
+
+    assert target != path
+    assert target.parent == path.parent
+    assert target.name == "2026-11-02_090000-edited.jpg"
+    assert path.read_bytes() == before  # الأصل لا يُكتب
+    with Image.open(target) as exported:
+        # القص المحفوظ بالبكسل في فضاء الصورة بعد الدوران والتسوية
+        width, height = exported.size
+        assert exported.format == "JPEG"
+        assert abs(width / height - 450 / 300) < 0.02
+        assert width <= 450 and height <= 300
+
+    # تصدير ثانٍ لا يستبدل الأول
+    second = library.export_entry(entry)
+    assert second.name == "2026-11-02_090000-edited-2.jpg"
+    assert target.exists() and second.exists()
+
+
+def test_export_to_a_chosen_folder_keeps_the_format(tmp_path: Path) -> None:
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-03_090000.png", size=(400, 300))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    out = tmp_path / "تصدير"
+    out.mkdir()
+
+    target = library.export_entry(entry, out)
+
+    assert target.parent == out
+    assert target.suffix == ".png"
+    with Image.open(target) as exported:
+        assert exported.size == (400, 300)
+        assert exported.format == "PNG"
+    assert path.exists()
+
+
+def test_straightened_export_has_no_black_corners(tmp_path: Path) -> None:
+    path = make_image(
+        tmp_path / "Data" / "d" / "2026-11-05_090000.jpg", size=(900, 600), color=(200, 40, 40)
+    )
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.set_angle(entry, 6.0)
+
+    target = library.export_entry(entry)
+
+    with Image.open(target) as exported:
+        width, height = exported.size
+        corners = [
+            exported.getpixel((0, 0)),
+            exported.getpixel((width - 1, 0)),
+            exported.getpixel((0, height - 1)),
+            exported.getpixel((width - 1, height - 1)),
+        ]
+    # لو بقيت مثلثات الدوران لكانت الزوايا سوداء
+    assert all(pixel[0] > 150 and pixel[1] < 100 for pixel in corners), corners
+    assert width < 900 and height < 600
+    assert abs(width / height - 900 / 600) < 0.02
+    assert path.exists()

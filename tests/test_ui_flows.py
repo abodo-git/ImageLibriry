@@ -414,13 +414,59 @@ def test_straightening_keeps_the_original_and_clears_the_crop(tmp_path: Path) ->
 
         assert entry.angle == 4.5
         assert entry.crop is None
-        assert instance._crop_source == (800, 600)  # التسوية تقص الأطراف ولا تغيّر الأبعاد
+        # التسوية تقصّ ما حول أكبر مستطيل داخلها، فالأبعاد تقل قليلاً والنسبة تبقى
+        width, height = instance._crop_source
+        assert width < 800 and height < 600
+        assert abs(width / height - 800 / 600) < 0.02
         assert entry.thumb_path is not None and entry.thumb_path.exists()
         assert entry.card_path is not None and entry.card_path.exists()
         second_preview = library.preview_path(entry)
         assert second_preview != first_preview
         assert second_preview.exists() and not first_preview.exists()
         # الأصل لا يُكتب أبداً: الصورة في Data كما جاءت
+        assert path.read_bytes() == before
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def _image_sources(control) -> list[str]:
+    """يجمع مصادر كل عناصر الصور داخل شجرة التحكم."""
+    found: list[str] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ft.Image):
+            found.append(node.src)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+def test_detail_shows_the_adjusted_image_and_exports_it(tmp_path: Path) -> None:
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-04_090000.jpg", size=(800, 600))
+    before = path.read_bytes()
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        library.rotate_entry(entry, 1)
+        library.set_angle(entry, 3.0)
+        instance.show_detail(entry)
+
+        # الشاشة تعرض المعاينة المصحّحة لا الملف الأصلي
+        shown = _image_sources(instance.root.content)
+        assert str(library.preview_path(entry)) in shown
+        assert str(entry.path) not in shown
+
+        instance._export(entry, None)
+        exported = path.with_name("2026-11-04_090000-edited.jpg")
+        assert exported.exists()
         assert path.read_bytes() == before
     finally:
         instance.thumbs.stop()

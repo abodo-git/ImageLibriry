@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import flet as ft
 
 from core import (
@@ -41,6 +43,21 @@ class DetailScreen(ScreenBase):
 
         def link(_event) -> None:
             self._open_link_dialog(entry)
+
+        def export(_event) -> None:
+            self._export(entry, None)
+
+        async def export_to(_event) -> None:
+            try:
+                folder = await self.file_picker.get_directory_path(
+                    dialog_title="اختر مجلد التصدير"
+                )
+            except Exception as exc:  # pragma: no cover - يعتمد على البيئة
+                self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+                return
+            if not folder:
+                return
+            self._export(entry, Path(folder))
 
         def unlink(_event) -> None:
             self.library.unlink_duplicate(entry.rel_path)
@@ -157,6 +174,20 @@ class DetailScreen(ScreenBase):
                                 style=self._outline_style(),
                             ),
                             ft.OutlinedButton(
+                                "تصدير",
+                                icon=ft.Icons.FILE_DOWNLOAD_OUTLINED,
+                                tooltip="نسخة معدّلة بالدقة الأصلية بجوار الصورة",
+                                on_click=export,
+                                style=self._outline_style(),
+                            ),
+                            ft.OutlinedButton(
+                                "تصدير إلى مجلد",
+                                icon=ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
+                                tooltip="اختر مجلداً للنسخة المعدّلة",
+                                on_click=export_to,
+                                style=self._outline_style(),
+                            ),
+                            ft.OutlinedButton(
                                 "حذف",
                                 icon=ft.Icons.DELETE_OUTLINE,
                                 on_click=delete,
@@ -177,6 +208,12 @@ class DetailScreen(ScreenBase):
             ),
         )
 
+        try:
+            # المعاينة تحمل الدوران والتسوية، فالشاشة تعرض ما سيراه عند التصدير
+            preview_src = str(self.library.preview_path(entry))
+        except Exception:
+            preview_src = str(entry.path)
+
         self.root.content = self._page_shell(
             self._back_row("تفاصيل الصورة", back),
             ft.Container(
@@ -186,7 +223,7 @@ class DetailScreen(ScreenBase):
                 padding=8,
                 alignment=ft.Alignment.CENTER,
                 content=ft.Image(
-                    src=str(entry.path),
+                    src=preview_src,
                     fit=ft.BoxFit.CONTAIN,
                     expand=True,
                     error_content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=48, color="#475569"),
@@ -195,6 +232,18 @@ class DetailScreen(ScreenBase):
             info,
         )
         self.page.update()
+
+    def _export(self, entry: Entry, folder: Path | None) -> None:
+        """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار."""
+        try:
+            target = self.library.export_entry(entry, folder)
+        except Exception as exc:
+            self._error(f"تعذر التصدير: {exc}")
+            return
+        message = f"تم التصدير: {target.name}"
+        if folder is not None:
+            message += f" في {target.parent}"
+        self._toast(message)
 
     def _rename_dialog(self, entry: Entry) -> None:
         field = ft.TextField(
