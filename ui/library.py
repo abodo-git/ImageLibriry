@@ -121,7 +121,12 @@ class LibraryScreen(ScreenBase):
     _alert_last: float
     _alert_pending: bool
 
-    def show_library(self) -> None:
+    def show_library(self, restore: bool = True) -> None:
+        """يبني شاشة المكتبة، ويعود إلى موضع القائمة إن غادرها المستخدم.
+
+        ``restore=False`` لتغيير ما يُعرض (مجلد آخر، بحث آخر): ذاك موضع جديد،
+        لا عودة إلى موضع قديم.
+        """
         self.current = None
 
         self.search_field = ft.TextField(
@@ -188,8 +193,10 @@ class LibraryScreen(ScreenBase):
                 vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         )
-        self._refresh_list(update=False)
+        self._refresh_list(update=False, keep_position=restore)
         self.page.update()
+        if restore:
+            self._restore_scroll()
 
     def _build_alerts(self, summary: dict[str, int] | None = None) -> list[ft.Control]:
         """تحذيرات البيانات: مجلد غير متاح، ملفات مفقودة، أو نتيجة ترقية."""
@@ -564,7 +571,7 @@ class LibraryScreen(ScreenBase):
 
     def _select_category(self, category: str | None) -> None:
         self.active_category = category
-        self.show_library()
+        self.show_library(restore=False)
 
     def _scope_label(self) -> str:
         if self.active_category is None:
@@ -627,22 +634,31 @@ class LibraryScreen(ScreenBase):
 
     def _refresh_after_search(self) -> None:
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-            self._refresh_list(update=True)
+            self._refresh_list(update=True, keep_position=False)
 
     def _clear_search(self) -> None:
         """يمسح خانة البحث ويعيد القائمة كاملة."""
         self.query = ""
         self.search_field.value = ""
-        self._refresh_list()
+        self._refresh_list(keep_position=False)
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.search_field.update()
 
     def _on_toggle_duplicates(self, event) -> None:
         self.hide_duplicates = bool(event.control.value)
-        self._refresh_list(update=True)
+        self._refresh_list(update=True, keep_position=False)
 
-    def _refresh_list(self, update: bool = True) -> None:
-        """يعيد ضبط النتائج ويبني الصفحة الأولى فقط."""
+    def _refresh_list(self, update: bool = True, keep_position: bool = True) -> None:
+        """يعيد بناء الشبكة من موضعها، أو من أولها إذا تغيّر ما يُعرض.
+
+        العودة من التفاصيل كانت تبني الصفحة الأولى دائماً: من فتح الصورة رقم
+        400 وضغط «رجوع» وجد نفسه عند أول صفحة، وكل ما حمّله قبلها ضاع، فكل
+        صورة يفتحها من عمق المجلد تكلّفه تمريراً من جديد. و``keep_position``
+        False لما يتغيّر فيه العرض نفسه: بحث آخر، أو مجلد آخر، أو «إخفاء المكرر».
+        """
+        wanted = getattr(self, "_loaded", 0) if keep_position else 0
+        if not keep_position:
+            self._scroll_offset = 0.0
         self._exclude = self.library.dedupe_excluded() if self.hide_duplicates else []
         self._loaded = 0
         self._card_slots.clear()
@@ -652,7 +668,7 @@ class LibraryScreen(ScreenBase):
         self._thumb_failures = self.library.thumb_failure_map()
         self.grid.controls = []
         page, total = self.library.page_with_total(
-            0, PAGE_SIZE, self.active_category, self.query, self._exclude
+            0, max(wanted, PAGE_SIZE), self.active_category, self.query, self._exclude
         )
         self._total = total
         if page:
@@ -776,7 +792,7 @@ class LibraryScreen(ScreenBase):
         with contextlib.suppress(Exception):  # pragma: no cover - حقل غير مبني
             self.search_field.value = ""
             self.search_field.update()
-        self._refresh_list()
+        self._refresh_list(keep_position=False)
 
     def _selection_bar(self) -> ft.Control:
         count = len(self.selected)
@@ -1100,13 +1116,22 @@ class LibraryScreen(ScreenBase):
         self._append_page(update=True)
 
     def _on_grid_scroll(self, event) -> None:
-        """يحمّل الصفحة التالية عند الاقتراب من آخر الشبكة."""
+        """يحمّل الصفحة التالية عند الاقتراب من آخر الشبكة، ويتذكّر الموضع."""
+        pixels = getattr(event, "pixels", 0) or 0
+        self._scroll_offset = pixels
         if self._loaded >= self._total:
             return
-        pixels = getattr(event, "pixels", 0) or 0
         max_extent = getattr(event, "max_scroll_extent", 0) or 0
         if max_extent and max_extent - pixels <= 600:
             self._append_page(update=True)
+
+    def _restore_scroll(self) -> None:
+        """يعيد الشبكة إلى موضع التمرير الذي غادره المستخدم."""
+        offset = getattr(self, "_scroll_offset", 0.0)
+        if not offset:
+            return
+        with contextlib.suppress(Exception):  # pragma: no cover - صفحة بلا حلقة
+            self.grid.scroll_to(offset=offset)
 
     def _empty_state(self) -> ft.Control:
         """يقول سبب الفراغ الحقيقي، لا أشهر سبب.

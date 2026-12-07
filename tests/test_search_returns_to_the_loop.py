@@ -46,7 +46,7 @@ def test_the_search_refresh_reaches_the_ui_through_the_loop(tmp_path: Path) -> N
     try:
         # نراقب العمل نفسه: من ينفّذ بناء القائمة، لا مجرد استدعاء page.update
         calls: list[str] = []
-        instance._refresh_list = lambda update=True: calls.append(
+        instance._refresh_list = lambda update=True, keep_position=True: calls.append(
             threading.current_thread().name
         )
 
