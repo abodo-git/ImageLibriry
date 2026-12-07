@@ -10,6 +10,7 @@ import core
 from core import (
     Entry,
     format_date_ltr,
+    photo_count,
 )
 from ui.base import ScreenBase
 from ui.theme import (
@@ -264,6 +265,7 @@ class DetailScreen(ScreenBase):
             self.page.pop_dialog()
             self.library.rename(entry, name)
             self.show_detail(entry)
+            self._toast(f"سُمّيت الصورة «{name}»")
 
         dialog = ft.AlertDialog(
             modal=True,
@@ -291,7 +293,7 @@ class DetailScreen(ScreenBase):
             if purge.value:
                 self.library.purge(entry)
                 self.show_library()
-                self._toast("حُذفت الصورة نهائياً")
+                self._toast(f"حُذفت «{entry.name}» نهائياً")
                 return
             self.library.trash(entry)
             self.show_library()
@@ -347,7 +349,12 @@ class DetailScreen(ScreenBase):
             self.page.pop_dialog()
             self.library.move_to_category(entry, target)
             self.show_detail(entry)
-            self._toast("تم نقل الصورة إلى التصنيف الجديد")
+            # الهدف بالاسم: "التصنيف الجديد" لا تقول أين ذهبت الصورة، وقد يكون
+            # اختيار القائمة قد انزلق إلى تصنيف آخر.
+            if target:
+                self._toast(f"نُقلت الصورة إلى «{target}»")
+            else:
+                self._toast("نُقلت الصورة إلى الجذر، بلا تصنيف")
 
         dialog = ft.AlertDialog(
             modal=True,
@@ -499,7 +506,9 @@ class DetailScreen(ScreenBase):
                 return
             self.page.pop_dialog()
             self.show_detail(entry)
-            self._toast("تم ربط الصور كتكرارات")
+            self._toast(
+                f"تم ربط {photo_count(len(members), accusative=True)} كتكرارات"
+            )
 
         self.page.show_dialog(
             ft.AlertDialog(

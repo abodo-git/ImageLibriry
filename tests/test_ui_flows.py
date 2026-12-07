@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 import flet as ft
@@ -1172,3 +1173,100 @@ def test_the_search_index_is_built_once_and_says_how_many_photos(tmp_path: Path)
     assert len(page.dialogs) == before
     instance.thumbs.stop()
     library.close()
+
+
+def _find(control, kind):
+    """أول عنصر من النوع المطلوب داخل شجرة عناصر الحوار."""
+    if isinstance(control, kind):
+        return control
+    for child in getattr(control, "controls", None) or []:
+        found = _find(child, kind)
+        if found is not None:
+            return found
+    content = getattr(control, "content", None)
+    return _find(content, kind) if content is not None else None
+
+
+def _confirm(dialog) -> None:
+    """يضغط الزر الأساسي في الحوار، كما يفعل المستخدم."""
+    button = [item for item in dialog.actions if isinstance(item, ft.FilledButton)][0]
+    button.on_click(None)
+
+
+def test_a_move_names_the_category_the_photo_went_to(app) -> None:
+    """بعد النقل: الاسم، لا "التصنيف الجديد"؛ القائمة قد تنزلق إلى غيره."""
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    category = library.create_category("طبيعة")
+    instance._move_dialog(entry)
+    dropdown = _find(page.dialogs[-1].content, ft.Dropdown)
+    dropdown.value = category
+    _confirm(page.dialogs[-1])
+
+    assert library.folder_of(entry.rel_path) == category
+    assert page.dialogs[-1].content.value == f"نُقلت الصورة إلى «{category}»"
+
+
+def test_a_rename_says_the_new_name(app) -> None:
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    instance._rename_dialog(entry)
+    field = _find(page.dialogs[-1].content, ft.TextField)
+    field.value = "بحر-2026.jpg"
+    _confirm(page.dialogs[-1])
+
+    assert entry.name == "بحر-2026.jpg"
+    assert page.dialogs[-1].content.value == "سُمّيت الصورة «بحر-2026.jpg»"
+
+
+def test_linking_says_how_many_photos_were_linked(app) -> None:
+    instance, page, library = app
+    entries = library.all_entries()
+    instance._open_link_dialog(entries[0])
+    box = _find(page.dialogs[-1].content, ft.Checkbox)
+    box.value = True
+    box.on_change(type("E", (), {"control": box})())
+    _confirm(page.dialogs[-1])
+
+    assert library.duplicate_group_of(entries[0].rel_path)
+    assert page.dialogs[-1].content.value == f"تم ربط {photo_count(2, accusative=True)} كتكرارات"
+
+
+def test_a_permanent_delete_names_the_photo(app) -> None:
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    instance._delete_dialog(entry)
+    purge = _find(page.dialogs[-1].content, ft.Checkbox)
+    purge.value = True
+    _confirm(page.dialogs[-1])
+
+    assert not entry.path.exists()
+    assert page.dialogs[-1].content.value == f"حُذفت «{entry.name}» نهائياً"
+
+
+def test_a_refresh_with_nothing_new_says_so(app) -> None:
+    instance, page, library = app
+    instance._on_refresh(None)
+    assert page.dialogs[-1].content.value == "تم الفحص: لا صور جديدة"
+
+
+def test_the_rescan_offers_a_stop_and_says_where_it_stopped(app) -> None:
+    """القراءة الكاملة تفتح حواراً بزر إيقاف، والإيقاف يقول كم قرأ."""
+    instance, page, library = app
+    stop = threading.Event()
+    stop.set()
+    status = ft.Text("جارٍ إعادة قراءة كل الصور من القرص…")
+    instance._stop_rescan(stop, status)
+    assert stop.is_set()
+    assert "الإيقاف" in status.value
+
+    instance._rescan_now(stop, status)
+    message = page.dialogs[-1].content.value
+    assert message.startswith("أُوقفت إعادة القراءة بعد")
+
+
+def test_a_rescan_that_finishes_says_what_changed(app) -> None:
+    instance, page, library = app
+    instance._rescan_now()
+    message = page.dialogs[-1].content.value
+    assert message.startswith("أُعيدت القراءة")

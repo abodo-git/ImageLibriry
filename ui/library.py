@@ -1203,10 +1203,14 @@ class LibraryScreen(ScreenBase):
     def _on_refresh(self, _event) -> None:
         added = self.library.scan()
         self.show_library()
-        if added:
+        report = self.library.last_scan
+        if report is not None and report.trouble:
+            # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
+            self._toast(report.trouble)
+        elif added:
             self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
         else:
-            self._toast("تم تحديث المكتبة")
+            self._toast("تم الفحص: لا صور جديدة")
 
     # ------------------------------------------------------------------
     # إضافة صورة

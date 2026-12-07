@@ -820,6 +820,9 @@ class ScanReport:
     # وتُعدّ، ولا تُسقط الفحص كله.
     vanished: int = 0
     lost_dirs: list[str] = field(default_factory=list)
+    # كم صورة في المجلد كله، وهل أُوقف الفحص في منتصفه.
+    planned: int = 0
+    cancelled: bool = False
     # نص واحد يصف ما تُخطّي أثناء الفحص، أو "" إن لم يُتخطَّ شيء. يُعرض في
     # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
     trouble: str = ""
@@ -856,6 +859,9 @@ class ImportReport:
     failed: int = 0
     # سبب أول فشل، بلغة المستخدم: الرسالة العددية وحدها لا تقول ما يفعل.
     failure: str = ""
+    # كم صورة في المجلد كله، ليُقال بعد الإيقاف "بعد 3 من 40" لا "أُوقف" فقط.
+    # صفر يعني أن العدد غير معروف، لأن المشي نفسه أُلغي.
+    planned: int = 0
     cancelled: bool = False
     target: str = ""
 
@@ -983,6 +989,7 @@ class Library:
             )
         }
         total = len(files)
+        report.planned = 0 if report.cancelled else total
         for index, (path, rel) in enumerate(files):
             if should_stop is not None and should_stop():
                 report.cancelled = True
@@ -1466,17 +1473,22 @@ class Library:
         """
         return self._scan(force=False).added
 
-    def rescan_from_disk(self) -> ScanReport:
+    def rescan_from_disk(
+        self, should_stop: Callable[[], bool] | None = None
+    ) -> ScanReport:
         """يقرأ كل صورة من جديد، متجاهلاً الحجم والطابع الزمني المحفوظين.
 
         الفحص العادي يعرف أن الصورة تغيّرت من حجمها أو طابعها الزمني: قياس
         رخيص يكفي في العادة، ويكذب حين يتغيّر المحتوى ويبقى الحجم والطابع
         كما هما (نسخ فوق الملف داخل نبضة ساعة واحدة، أو أداة تحفظ الطابع).
-        هذا الإجراء يسأل المحتوى نفسه، فيقرأ أول 128 كيلوبايت من كل صورة.
+        هذا الإجراء يسأل المحتوى نفسه، فيقرأ أول 128 كيلوبايت من كل صورة،
+        فمئة ألف صورة تعني قراءة جيجابايتات: لذلك يقبل الإيقاف بين صورة وأخرى.
         """
-        return self._scan(force=True)
+        return self._scan(force=True, should_stop=should_stop)
 
-    def _scan(self, force: bool) -> ScanReport:
+    def _scan(
+        self, force: bool, should_stop: Callable[[], bool] | None = None
+    ) -> ScanReport:
         report = ScanReport()
         self.data_available = self.data_dir.is_dir()
         if not self.data_available:
@@ -1505,8 +1517,14 @@ class Library:
                 orphans.setdefault(row["content_hash"], rel_path)
 
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        report.planned = len(found)
         with self.conn:
             for rel_path, path in found.items():
+                if should_stop is not None and should_stop():
+                    # الإيقاف بين صورتين: ما فُحص حُفظ، وما بقي يُقرأ في
+                    # التشغيل التالي. لا شيء نصف مكتوب.
+                    report.cancelled = True
+                    break
                 row = rows.get(rel_path)
                 # الحجم والطابع ثم البصمة: الملف قد يختفي بين سرده وقراءته،
                 # وقراءته هي أول ما يكشف ذلك. تخطّيه وعدّه أصدق من إسقاط
@@ -1621,11 +1639,16 @@ class Library:
 
             # فقط الصور الحاضرة تصبح "مفقودة" عند غياب ملفها. المخفية ملفها
             # موجود، والمعلّبة (trashed) ملفها في السلة عن قصد.
-            gone = [
-                rel_path
-                for rel_path, row in rows.items()
-                if rel_path not in found and row["status"] == "ok"
-            ]
+            # فحص أُوقف في منتصفه لا يعرف بقية الملفات، فلا يعلّم شيئاً مفقوداً.
+            gone = (
+                []
+                if report.cancelled
+                else [
+                    rel_path
+                    for rel_path, row in rows.items()
+                    if rel_path not in found and row["status"] == "ok"
+                ]
+            )
             if gone:
                 self.conn.executemany(
                     "UPDATE items SET status = 'missing', updated_at = ? WHERE rel_path = ?",

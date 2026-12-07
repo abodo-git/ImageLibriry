@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
+import threading
 from pathlib import Path
 
 import flet as ft
@@ -167,17 +169,59 @@ class SettingsScreen(ScreenBase):
             self._rescan_now()
             return
         self.page.pop_dialog()
-        self._toast("جارٍ إعادة قراءة كل الصور من القرص…")
-        runner(self._rescan_now)
+        # مئة ألف صورة تعني قراءة جيجابايتات: العمل يمشي في خيط، والإيقاف
+        # متاح بين صورة وأخرى، وما فُحص يُحفظ.
+        stop = threading.Event()
+        status = ft.Text("جارٍ إعادة قراءة كل الصور من القرص…", size=12, color=MUTED)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("إعادة القراءة من القرص"),
+                content=ft.Column(
+                    [
+                        status,
+                        ft.Text(
+                            "تُقرأ الصور واحدة بعد الأخرى، ويُحفظ ما فُحص منها. "
+                            "الإيقاف لا يفقد شيئاً، والباقي يُقرأ في المرة التالية.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                    ],
+                    tight=True,
+                    spacing=8,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إيقاف",
+                        on_click=lambda _event: self._stop_rescan(stop, status),
+                    )
+                ],
+            )
+        )
+        runner(self._rescan_now, stop, status)
 
-    def _rescan_now(self) -> None:
+    def _stop_rescan(self, stop: threading.Event, status: ft.Text) -> None:
+        stop.set()
+        status.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
+
+    def _rescan_now(self, stop=None, status=None) -> None:
         try:
-            report = self.library.rescan_from_disk()
+            report = self.library.rescan_from_disk(
+                should_stop=stop.is_set if stop is not None else None
+            )
         except Exception as exc:  # pragma: no cover - خيط خلفي
+            self.page.pop_dialog()
             self._error(f"تعذرت إعادة القراءة من القرص: {exc}")
             return
+        self.page.pop_dialog()
         self.show_library()
-        if report.changed:
+        if report.cancelled:
+            self._toast(
+                f"أُوقفت إعادة القراءة بعد {photo_count(report.checked)}"
+                f" من {photo_count(report.planned)}. أعدها لإكمال الباقي"
+            )
+        elif report.changed:
             self._toast(
                 f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}، "
                 "وتُبنى مصغراتها من جديد"
