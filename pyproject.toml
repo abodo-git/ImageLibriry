@@ -1,0 +1,26 @@
+[project]
+name = "imagelib"
+version = "0.1.0"
+description = "مكتبة صور بسيطة للبحث والاستعراض مع صور مصغرة مخصّصة"
+readme = "README.md"
+authors = [
+    { name = "abodo-git", email = "agamilwork4@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "flet>=1.1.4",
+    "flet-desktop>=1.1.4",
+    "pillow>=13.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
