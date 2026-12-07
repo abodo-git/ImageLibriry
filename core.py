@@ -1681,7 +1681,9 @@ class Library:
         return self._scan(force=False, should_stop=should_stop, progress=progress).added
 
     def rescan_from_disk(
-        self, should_stop: Callable[[], bool] | None = None
+        self,
+        should_stop: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> ScanReport:
         """يقرأ كل صورة من جديد، متجاهلاً الحجم والطابع الزمني المحفوظين.
 
@@ -1691,7 +1693,7 @@ class Library:
         هذا الإجراء يسأل المحتوى نفسه، فيقرأ أول 128 كيلوبايت من كل صورة،
         فمئة ألف صورة تعني قراءة جيجابايتات: لذلك يقبل الإيقاف بين صورة وأخرى.
         """
-        return self._scan(force=True, should_stop=should_stop)
+        return self._scan(force=True, should_stop=should_stop, progress=progress)
 
     def _scan(
         self,

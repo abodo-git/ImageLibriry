@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 import flet as ft
@@ -29,6 +30,9 @@ from thumbs import ThumbWorker
 from ui.base import ScreenBase, failure_text
 from ui.labels import size_label
 from ui.theme import ACCENT, MUTED, TEXT
+
+# أقل مدة بين تحديثي عدد إعادة القراءة: العدد يتغيّر مع كل صورة
+RESCAN_STATUS_MS = 150
 
 
 class SettingsScreen(ScreenBase):
@@ -186,6 +190,11 @@ class SettingsScreen(ScreenBase):
                             size=11,
                             color=MUTED,
                         ),
+                        ft.Text(
+                            "العدد يعني ما قُرئ من صور الفهرس، لا ما سيبقى بعد الانتهاء.",
+                            size=11,
+                            color=MUTED,
+                        ),
                     ],
                     tight=True,
                     spacing=8,
@@ -207,15 +216,35 @@ class SettingsScreen(ScreenBase):
             self.page.update()
 
     def _rescan_now(self, stop=None, status=None) -> None:
+        progress_cb = None
+        if status is not None:
+            last = [0.0]
+
+            def progress(done: int, total: int, _name: str) -> None:
+                # تحديث العدد مقيَّد: مئة ألف تحديث تزحم الحلقة بلا فائدة
+                now = time.monotonic()
+                if done < total and now - last[0] < RESCAN_STATUS_MS / 1000:
+                    return
+                last[0] = now
+                self.on_ui_thread(lambda: self._set_rescan_status(status, done, total))
+
+            progress_cb = progress
         try:
             report = self.library.rescan_from_disk(
-                should_stop=stop.is_set if stop is not None else None
+                should_stop=stop.is_set if stop is not None else None,
+                progress=progress_cb,
             )
         except Exception as exc:  # pragma: no cover - خيط خلفي
             message = failure_text("إعادة القراءة من القرص", exc)
             self.on_ui_thread(lambda: self._finish_rescan(None, message))
             return
         self.on_ui_thread(lambda: self._finish_rescan(report, ""))
+
+    def _set_rescan_status(self, status, done: int, total: int) -> None:
+        """العدد يقول ما يعنيه: صور قُرئت من صور الفهرس، لا وعداً بما سيبقى."""
+        status.value = f"قُرئت {photo_count(done)} من {photo_count(total)} في الفهرس"
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
 
     def _finish_rescan(self, report, error: str) -> None:
         """إغلاق حوار القراءة وقول نتيجتها على خيط الواجهة."""
