@@ -139,17 +139,43 @@ class ScreenBase:
             ),
         }
 
-    def _page_shell(self, *controls: ft.Control, scroll: bool = False) -> ft.Container:
-        """إطار موحّد لكل شاشة، مع تمرير اختياري عند ضيق النافذة."""
-        return ft.Container(
-            expand=True,
-            padding=ft.Padding.all(22),
-            content=ft.Column(
+    def _page_shell(
+        self,
+        *controls: ft.Control,
+        scroll: bool = False,
+        footer: ft.Control | None = None,
+    ) -> ft.Container:
+        """إطار موحّد لكل شاشة، مع تمرير اختياري عند ضيق النافذة.
+
+        ``footer`` يُثبَّت في أسفل الشاشة خارج منطقة التمرير، فلا تستطيع أي
+        إضافة إلى المحتوى أن تدفع أزرار الإنهاء خارج النافذة. هذا ما حدث في
+        شاشة القص: شريط التسوية أضاف ارتفاعاً فاختفى زر الحفظ أسفل الشاشة.
+        """
+        if footer is None:
+            body: ft.Control = ft.Column(
                 list(controls),
                 expand=True,
                 spacing=16,
                 scroll=ft.ScrollMode.AUTO if scroll else None,
-            ),
+            )
+        else:
+            body = ft.Column(
+                [
+                    ft.Column(
+                        list(controls),
+                        expand=True,
+                        spacing=16,
+                        scroll=ft.ScrollMode.AUTO,
+                    ),
+                    footer,
+                ],
+                expand=True,
+                spacing=12,
+            )
+        return ft.Container(
+            expand=True,
+            padding=ft.Padding.all(22),
+            content=body,
         )
 
     def _scrolling_shell(self, *controls: ft.Control) -> ft.Container:

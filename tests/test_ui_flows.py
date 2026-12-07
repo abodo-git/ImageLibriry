@@ -35,6 +35,9 @@ class FakePage:
 
     def __init__(self) -> None:
         self.title = ""
+        # مقاس نافذة افتراضي، وتغيّره الاختبارات لفحص التخطيط
+        self.width = 1200
+        self.height = 850
         self.rtl = False
         self.padding = None
         self.bgcolor = None
@@ -591,6 +594,95 @@ def test_batch_crop_walks_through_the_selection(tmp_path: Path) -> None:
         instance._advance_crop_queue()
         assert instance.crop_queue == []
         assert instance.current is None  # عاد إلى المكتبة
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def _texts_in(control) -> list[str]:
+    """كل النصوص داخل عنصر تحكم، لفحص ما يظهر على الشاشة."""
+    found: list[str] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        text = getattr(node, "text", None)
+        if isinstance(text, str):
+            found.append(text)
+        # زر Flet يحمل نصه في content، إما نصاً أو عنصر Text
+        content = getattr(node, "content", None)
+        if isinstance(content, str):
+            found.append(content)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+@pytest.mark.parametrize(("width", "height"), [(1488, 787), (1280, 700), (1024, 560)])
+def test_the_crop_actions_stay_inside_the_window(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    """شريط التسوية دفع زر الحفظ خارج الشاشة عند المستخدم؛ هذا يفحص الهندسة."""
+    make_image(tmp_path / "Data" / "d" / "2026-12-07_090000.jpg", size=(1600, 1200))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    page.width, page.height = width, height
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_crop(entry, return_to_detail=False)
+
+        body = instance.root.content.content
+        assert isinstance(body, ft.Column)
+        content = body.controls[0]
+        footer = body.controls[-1]
+        # الأزرار مثبّتة خارج منطقة التمرير: صف جديد لا يدفعها خارج الشاشة
+        assert isinstance(content, ft.Column)
+        assert content.scroll is not None
+        assert all(control is not footer for control in content.controls)
+        labels = _texts_in(footer)
+        assert "حفظ المصغرة" in labels
+        assert "تخطي" in labels
+
+        # والمعاينة مع الصفوف المحجوزة تبقى داخل ارتفاع النافذة
+        preview_height = instance._crop_dims[1]
+        assert preview_height >= instance.CROP_MIN_PREVIEW
+        assert preview_height + instance.CROP_RESERVED_HEIGHT <= height
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_no_expanding_child_inside_a_wrapping_row(tmp_path: Path) -> None:
+    """عنصر متمدد داخل صف يلتف مدّ الصف إلى الفراغ المتبقي وظهر كتلة رمادية."""
+    make_image(tmp_path / "Data" / "d" / "2026-12-08_090000.jpg", size=(1600, 1200))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_crop(entry, return_to_detail=False)
+
+        offenders: list[str] = []
+        stack = [instance.root.content]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ft.Row) and node.wrap:
+                offenders.extend(
+                    type(child).__name__
+                    for child in node.controls
+                    if getattr(child, "expand", None)
+                )
+            for attr in ("content", "controls"):
+                child = getattr(node, attr, None)
+                if isinstance(child, list):
+                    stack.extend(child)
+                elif child is not None:
+                    stack.append(child)
+        assert offenders == []
     finally:
         instance.thumbs.stop()
         library.close()

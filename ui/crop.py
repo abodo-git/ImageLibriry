@@ -24,6 +24,12 @@ class CropScreen(ScreenBase):
     _aspect: float | None = None
     _aspect_name: str = "حر"
 
+    # ارتفاع الصفوف الثابتة حول المعاينة: العنوان، شريط التسوية، سطر التحديد
+    # والنسب، صف الأدوات، وصف الأزرار المثبّت في الأسفل. المعاينة تأخذ ما بقي
+    # من النافذة، فلا يمكن أن يدفع صف جديد أزرار الحفظ خارجها.
+    CROP_RESERVED_HEIGHT = 420
+    CROP_MIN_PREVIEW = 120
+
     def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
         self.current = entry
         self.return_to_detail = return_to_detail
@@ -42,7 +48,7 @@ class CropScreen(ScreenBase):
         page_width = getattr(self.page, "width", None) or 1200
         page_height = getattr(self.page, "height", None) or 850
         max_width = min(CROP_MAX_WIDTH, max(320, page_width - 100))
-        max_height = min(520, max(240, page_height - 340))
+        max_height = min(520, max(self.CROP_MIN_PREVIEW, page_height - self.CROP_RESERVED_HEIGHT))
         scale = min(
             max_width / preview_width,
             max_height / preview_height,
@@ -150,22 +156,27 @@ class CropScreen(ScreenBase):
                     self.selection_label,
                     ft.Container(expand=True),
                     ft.Text("النسبة:", size=12, color=MUTED),
-                    *[
-                        ft.TextButton(
-                            name,
-                            on_click=lambda _event, value=aspect, label=name: self._set_aspect(
-                                value, label
-                            ),
-                        )
-                        for name, aspect in (
-                            ("حر", None),
-                            ("1:1", 1.0),
-                            ("4:3", 4 / 3),
-                            ("3:2", 3 / 2),
-                            ("16:9", 16 / 9),
-                            ("9:16", 9 / 16),
-                        )
-                    ],
+                ],
+                spacing=8,
+            ),
+            # صف النسب بلا عنصر يتمدد: عنصر متمدد داخل صف يلتف كان يمدّ الصف
+            # إلى ارتفاع الفراغ المتبقي ويظهر كتلة رمادية تحجب ما تحته.
+            ft.Row(
+                [
+                    ft.TextButton(
+                        name,
+                        on_click=lambda _event, value=aspect, label=name: self._set_aspect(
+                            value, label
+                        ),
+                    )
+                    for name, aspect in (
+                        ("حر", None),
+                        ("1:1", 1.0),
+                        ("4:3", 4 / 3),
+                        ("3:2", 3 / 2),
+                        ("16:9", 16 / 9),
+                        ("9:16", 9 / 16),
+                    )
                 ],
                 wrap=True,
                 spacing=4,
@@ -194,7 +205,7 @@ class CropScreen(ScreenBase):
                     ),
                 ]
             ),
-            ft.Row(
+            footer=ft.Row(
                 [
                     ft.Container(expand=True),
                     ft.OutlinedButton(
