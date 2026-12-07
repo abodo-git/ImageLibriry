@@ -155,7 +155,11 @@ class BulkImportScreen(ScreenBase):
         else:
             parts.append("لم تُضف صور")
         if report.skipped:
-            parts.append(f"تُخطّيت {report.skipped} موجودة بالفعل")
+            # المثنى يخالف غيره في آخر الصفة، فلا يصلح له قالب واحد
+            if report.skipped == 2:
+                parts.append("تُخطّيت صورتان موجودتان بالفعل")
+            else:
+                parts.append(f"تُخطّيت {photo_count(report.skipped)} موجودة بالفعل")
         if report.failed:
-            parts.append(f"تعذر استيراد {report.failed}")
+            parts.append(f"تعذّر استيراد {photo_count(report.failed)}")
         return "، ".join(parts)

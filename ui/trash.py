@@ -6,6 +6,7 @@ import flet as ft
 
 from core import (
     Entry,
+    photo_count,
 )
 from ui.base import ScreenBase
 from ui.theme import (
@@ -54,7 +55,7 @@ class TrashScreen(ScreenBase):
             count = self.library.empty_trash()
             self.page.pop_dialog()
             self.show_library()
-            self._toast(f"حُذف نهائياً: {count} صورة")
+            self._toast(f"حُذف نهائياً: {photo_count(count)}")
 
         def cancel_empty(_event) -> None:
             self.page.pop_dialog()
@@ -70,7 +71,7 @@ class TrashScreen(ScreenBase):
                     modal=True,
                     title=ft.Text("حذف نهائي"),
                     content=ft.Text(
-                        f"سيُحذف نهائياً: {len(entries)} صورة، ولا يمكن التراجع. "
+                        f"سيُحذف نهائياً: {photo_count(len(entries))}، ولا يمكن التراجع. "
                         "هل تريد المتابعة؟",
                         size=12,
                         color=MUTED,

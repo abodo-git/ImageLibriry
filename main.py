@@ -12,7 +12,7 @@ from pathlib import Path
 
 import flet as ft
 
-from core import BASE_DIR, Entry, Library, SingleInstance, load_library_root
+from core import BASE_DIR, Entry, Library, SingleInstance, load_library_root, photo_count
 from thumbs import ThumbWorker
 from ui.add import AddScreen
 from ui.bulk import BulkImportScreen
@@ -189,7 +189,7 @@ class ImageLibraryApp(
         if self.current is None:
             self.show_library()
         if added:
-            self._toast(f"تم التحديث: أضيفت {added} صورة جديدة")
+            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
 
     # ------------------------------------------------------------------
     # إعداد الصفحة

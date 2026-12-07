@@ -305,8 +305,22 @@ def day_folder(date: datetime) -> str:
     return f"{date.day:02d}-{_MONTH_NAMES[date.month - 1]}-{date.year}"
 
 
-def _arabic_count(count: int, one: str, two: str, few: str, many: str) -> str:
-    """صيغة العدد العربية: مفرد واثنان وجمع قلة وجمع كثرة."""
+def arabic_count(
+    count: int,
+    *,
+    one: str,
+    two: str,
+    few: str,
+    many: str,
+    zero: str | None = None,
+) -> str:
+    """صيغة العدد العربية: صفر، ثم مفرد، واثنان، وجمع قلة، وجمع كثرة.
+
+    كل معدود يمر من هنا. رقم بجانب مفرد ("1 صورة"، "3 معاينة"، "2 ملفات")
+    ليس عربياً، وأي شاشة تكتب العدد بنفسها تخطئ في أحد الأربعة.
+    """
+    if count == 0:
+        return zero if zero is not None else f"لا {few}"
     if count == 1:
         return one
     if count == 2:
@@ -319,7 +333,9 @@ def _arabic_count(count: int, one: str, two: str, few: str, many: str) -> str:
 
 def result_count(count: int) -> str:
     """عدد نتائج البحث بالعربية: نتيجة واحدة، نتيجتان، 3 نتائج، 11 نتيجة."""
-    return _arabic_count(count, "نتيجة واحدة", "نتيجتان", "نتائج", "نتيجة")
+    return arabic_count(
+        count, one="نتيجة واحدة", two="نتيجتان", few="نتائج", many="نتيجة", zero="لا نتائج"
+    )
 
 
 def photo_count(count: int, *, accusative: bool = False) -> str:
@@ -328,12 +344,33 @@ def photo_count(count: int, *, accusative: bool = False) -> str:
     ``1 صورة`` خطأ، والصواب "صورة واحدة"، و"صورتان" للاثنتين، و"3 صور" إلى
     العشرة، ثم "11 صورة" لما بعدها.
     """
-    if count == 0:
-        return "لا صور"
     if accusative and count == 2:
         # بعد فعل متعدٍّ: "حذف صورتين" لا "حذف صورتان"
         return "صورتين"
-    return _arabic_count(count, "صورة واحدة", "صورتان", "صور", "صورة")
+    return arabic_count(
+        count, one="صورة واحدة", two="صورتان", few="صور", many="صورة", zero="لا صور"
+    )
+
+
+def file_count(count: int) -> str:
+    """عدد الملفات: ملف واحد، ملفان، 3 ملفات، 11 ملفاً."""
+    return arabic_count(
+        count, one="ملف واحد", two="ملفان", few="ملفات", many="ملفاً", zero="لا ملفات"
+    )
+
+
+def preview_count(count: int) -> str:
+    """عدد المعاينات المؤقتة: معاينة واحدة، معاينتان، 3 معاينات، 11 معاينة."""
+    return arabic_count(
+        count, one="معاينة واحدة", two="معاينتان", few="معاينات", many="معاينة", zero="لا معاينات"
+    )
+
+
+def group_count(count: int) -> str:
+    """عدد مجموعات التكرار: مجموعة واحدة، مجموعتان، 3 مجموعات، 11 مجموعة."""
+    return arabic_count(
+        count, one="مجموعة واحدة", two="مجموعتان", few="مجموعات", many="مجموعة", zero="لا مجموعات"
+    )
 
 
 def format_date(date: datetime, time_known: bool = True) -> str:
@@ -1018,7 +1055,7 @@ class Library:
         with contextlib.suppress(OSError):
             legacy.replace(legacy.with_name("library.json.migrated"))
         self.notices.append(
-            f"تم نقل بيانات {imported} صورة من library.json إلى الفهرس، "
+            f"تم نقل بيانات {photo_count(imported)} من library.json إلى الفهرس، "
             f"ونُسخت نسخة احتياطية في {backup.name}."
         )
 
@@ -2124,13 +2161,13 @@ class Library:
         key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
         rotation = entry.rotate % 4
         tilt = entry.angle
-        prefix = f"{key}-r{rotation}-a{tilt:.1f}"
-        try:
-            source_mtime = entry.path.stat().st_mtime
-        except OSError:
-            source_mtime = 0
+        # بصمة محتوى الأصل بدل طابعه الزمني: كتابتان داخل نبضة ساعة واحدة
+        # تحملان الطابع نفسه، فمقارنة "أحدث من" تعيد معاينة قديمة لصورة
+        # تغيّرت. البصمة تقول ما إذا كان المحتوى نفسه، وهو السؤال.
+        source = file_hash(entry.path) or "unknown"
+        prefix = f"{key}-r{rotation}-a{tilt:.1f}-{source}"
         for existing in self.preview_dir.glob(f"{prefix}-*.jpg"):
-            if existing.stat().st_mtime >= source_mtime and existing.stat().st_size > 0:
+            if existing.stat().st_size > 0:
                 return existing
 
         with Image.open(entry.path) as image:

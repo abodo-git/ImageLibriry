@@ -16,13 +16,15 @@ import flet as ft
 
 from core import (
     Library,
+    photo_count,
+    preview_count,
     resolve_library_root,
     save_library_root,
     settings_file,
 )
 from thumbs import ThumbWorker
 from ui.base import ScreenBase
-from ui.labels import files_label, size_label
+from ui.labels import size_label
 from ui.theme import ACCENT, MUTED, TEXT
 
 
@@ -62,7 +64,7 @@ class SettingsScreen(ScreenBase):
             # التنظيف هنا لأنه سؤال عن حجم مجلد المكتبة، والمكان الذي يقرأ
             # فيه المستخدم الحجم هو المكان الذي يجب أن يجد فيه الحل.
             summary = (
-                f"معاينات مؤقتة: {files_label(previews)}، "
+                f"معاينات مؤقتة: {preview_count(previews)}، "
                 f"{size_label(preview_bytes)}"
             )
             lines.append(
@@ -132,7 +134,7 @@ class SettingsScreen(ScreenBase):
         count, size = self.library.clear_previews()
         self.page.pop_dialog()
         self.open_library_dialog()
-        self._toast(f"حُذفت {count} معاينة مؤقتة وتحرّر {size_label(size)}")
+        self._toast(f"حُذفت {preview_count(count)} وتحرّر {size_label(size)}")
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""
@@ -178,7 +180,7 @@ class SettingsScreen(ScreenBase):
                 # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
                 self.open_library_dialog()
             elif added:
-                self._toast(f"تم التحديث: أضيفت {added} صورة جديدة")
+                self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
             return
 
         try:

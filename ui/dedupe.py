@@ -11,7 +11,7 @@ from typing import Any
 
 import flet as ft
 
-from core import format_date_ltr, photo_count
+from core import format_date_ltr, group_count, photo_count
 from hashing import DedupeScanner
 from ui.base import ScreenBase
 from ui.theme import BORDER, CARD, DANGER, MUTED, TEXT
@@ -28,7 +28,7 @@ class DedupeScreen(ScreenBase):
             self._toast("لا توجد مجموعات تكرار مسجّلة")
             return
 
-        progress = ft.Text(f"جارٍ التحقق من {len(groups)} مجموعة…", size=12, color=MUTED)
+        progress = ft.Text(f"جارٍ التحقق من {group_count(len(groups))}…", size=12, color=MUTED)
         self.page.show_dialog(
             ft.AlertDialog(
                 modal=True,
@@ -38,7 +38,7 @@ class DedupeScreen(ScreenBase):
         )
 
         def on_progress(done: int, total: int) -> None:
-            progress.value = f"تحقّق {done} من {total} مجموعة…"
+            progress.value = f"تحقّق {done} من {group_count(total)}…"
             with contextlib.suppress(Exception):
                 self.page.update()
 
@@ -111,7 +111,8 @@ class DedupeScreen(ScreenBase):
         if refused:
             rows.append(
                 ft.Text(
-                    f"مجموعات لم تتطابق بصمتها الكاملة، ولن يُنقل منها شيء: {len(refused)}",
+                    "مجموعات لم تتطابق بصمتها الكاملة، ولن يُنقل منها شيء: "
+                    f"{group_count(len(refused))}",
                     size=11,
                     color=DANGER,
                 )
@@ -131,7 +132,7 @@ class DedupeScreen(ScreenBase):
         self.page.show_dialog(
             ft.AlertDialog(
                 modal=True,
-                title=ft.Text(f"نسخ متطابقة ({len(verified)} مجموعة)"),
+                title=ft.Text(f"نسخ متطابقة ({group_count(len(verified))})"),
                 content=ft.Container(
                     width=560,
                     content=ft.Column(

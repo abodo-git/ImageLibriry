@@ -849,7 +849,7 @@ class LibraryScreen(ScreenBase):
         if remaining:
             controls.append(
                 ft.TextButton(
-                    f"عرض {min(PAGE_SIZE, remaining)} أخرى",
+                    f"عرض المزيد ({min(PAGE_SIZE, remaining)})",
                     icon=ft.Icons.EXPAND_MORE,
                     on_click=lambda _event: self._load_more(),
                 )
@@ -1204,7 +1204,7 @@ class LibraryScreen(ScreenBase):
         added = self.library.scan()
         self.show_library()
         if added:
-            self._toast(f"تم التحديث: أضيفت {added} صورة جديدة")
+            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
         else:
             self._toast("تم تحديث المكتبة")
 

@@ -12,7 +12,7 @@ from PIL import Image
 
 import core
 import main as app_module
-from core import Library
+from core import Library, photo_count
 from ui import library as library_module
 from ui import settings as settings_module
 
@@ -243,7 +243,7 @@ def test_emptying_the_trash_states_the_count_and_asks_twice(tmp_path: Path) -> N
         empty_button.on_click(None)
         confirm_dialog = page.dialogs[-1]
         assert confirm_dialog.title.value == "حذف نهائي"
-        assert "2" in confirm_dialog.content.value
+        assert photo_count(2) in confirm_dialog.content.value
         assert "لا يمكن التراجع" in confirm_dialog.content.value
 
         # الإلغاء يعيد السلة كما هي
@@ -305,6 +305,129 @@ def test_cropping_changes_the_card_the_grid_holds(tmp_path: Path) -> None:
         assert before_card is not None and not before_card.exists()
     finally:
         instance.thumbs.stop()
+        library.close()
+
+
+def test_the_card_name_follows_the_content_not_the_clock(tmp_path: Path) -> None:
+    """اسم البطاقة من المحتوى: طابع زمني واحد لا يجعل قصّين صورة واحدة.
+
+    على ويندوز تُكتب مصغرتان داخل نبضة ساعة واحدة، فاسم مشتق من الوقت يعطي
+    الاسم نفسه ويبقى القص القديم في الشبكة. هنا يُثبَّت الطابع الزمني عمداً
+    قبل القص وبعده، والاسم يجب أن يتغيّر مع المحتوى وحده.
+    """
+    import os
+
+    make_image(tmp_path / "Data" / "d" / "2026-08-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        thumb = library.ensure_thumbnail(entry)
+        assert thumb is not None
+        pinned = 1_700_000_000
+        os.utime(thumb, (pinned, pinned))
+        before = entry.card_path
+        assert before is not None
+
+        library.make_thumbnail(entry, (0.25, 0.25, 0.75, 0.75))
+
+        assert entry.thumb_path is not None
+        os.utime(entry.thumb_path, (pinned, pinned))
+        assert entry.card_path is not None
+        assert str(entry.card_path) != str(before)
+        assert not before.exists()
+    finally:
+        library.close()
+
+
+def test_the_card_is_built_from_the_picture_in_hand_not_from_the_file(tmp_path: Path) -> None:
+    """البطاقة من المصغرة التي في الذاكرة، لا من قراءة الملف بعد كتابته.
+
+    على ويندوز أعادت قراءة الملف محتوى المصغرة السابقة، فاشتُقّت بطاقة قديمة
+    من مصغرة جديدة. الاختبار يجعل ما في القرص وما في الذاكرة مختلفين عمداً.
+    """
+    make_image(tmp_path / "Data" / "d" / "2026-08-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        thumb = library.ensure_thumbnail(entry)
+        assert thumb is not None
+        Image.new("RGB", (600, 600), (200, 30, 30)).save(thumb, "JPEG")
+        in_hand = Image.new("RGB", (400, 300), (30, 30, 200))
+        card = library._write_card(entry, thumb, in_hand)
+        assert card is not None
+        with Image.open(card) as image:
+            picture = image.convert("RGB")
+            assert picture.size == (320, 240)
+            red, _green, blue = picture.getpixel((160, 120))
+        assert blue > 150
+        assert red < 100
+    finally:
+        library.close()
+
+
+def test_two_pictures_on_one_timestamp_still_get_two_card_names(tmp_path: Path) -> None:
+    """مصغرتان مختلفتان في الطابع الزمني نفسه: اسمان، لا اسم واحد.
+
+    ويندوز يعطي كتابتين داخل نبضة ساعة واحدة الطابع نفسه، فاسم مشتق من الوقت
+    يجعل قصّين صورة واحدة وتبقى الشبكة على القص القديم. هنا الطابع مثبَّت
+    عمداً على القيمة نفسها في المرتين، والمحتوى وحده يفترق.
+    """
+    import os
+
+    make_image(tmp_path / "Data" / "d" / "2026-08-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        thumb = library.ensure_thumbnail(entry)
+        assert thumb is not None
+        pinned = 1_700_000_000
+
+        os.utime(thumb, (pinned, pinned))
+        first = library._write_card(entry, thumb, Image.new("RGB", (400, 300), (30, 30, 200)))
+        assert first is not None
+        with Image.open(first) as image:
+            assert image.size == (320, 240)
+
+        os.utime(thumb, (pinned, pinned))
+        second = library._write_card(entry, thumb, Image.new("RGB", (300, 300), (30, 200, 30)))
+        assert second is not None
+        assert first.name != second.name
+        with Image.open(second) as image:
+            # البطاقة لا تكبّر: 300×300 تبقى 300×300
+            assert image.size == (300, 300)
+    finally:
+        library.close()
+
+
+def test_the_preview_follows_the_content_the_clock_cannot_see(tmp_path: Path) -> None:
+    """الأصل تغيّر وطابعه الزمني لم يتغيّر: المعاينة تتبع المحتوى لا الوقت.
+
+    قياس "المعاينة أحدث من الأصل" يعيد معاينة قديمة لصورة تغيّرت داخل نبضة
+    ساعة واحدة، وهو ما يحدث على ويندوز عند الكتابة السريعة.
+    """
+    import os
+
+    path = tmp_path / "Data" / "d" / "2026-08-03_101010.jpg"
+    make_image(path, size=(800, 600), color=(200, 20, 20))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        first = library.preview_path(entry)
+        with Image.open(first) as image:
+            assert image.size == (800, 600)
+
+        pinned = 1_700_000_000
+        make_image(path, size=(400, 900), color=(10, 90, 200))
+        os.utime(path, (pinned, pinned))
+        # المعاينة الأولى طابعها أحدث من الأصل، وهو ما كان يخفي التغيير
+        os.utime(first, (pinned + 60, pinned + 60))
+
+        second = library.preview_path(entry)
+        assert second != first
+        with Image.open(second) as image:
+            assert image.size == (400, 900)
+        assert not first.exists()
+    finally:
         library.close()
 
 
@@ -924,7 +1047,7 @@ def test_importing_a_folder_says_what_it_added_and_what_it_skipped(
     instance._start_import(source)
     snack = page.dialogs[-1]
     assert "لم تُضف صور" in snack.content.value
-    assert "تُخطّيت 2 موجودة بالفعل" in snack.content.value
+    assert "تُخطّيت صورتان موجودتان بالفعل" in snack.content.value
     instance.thumbs.stop()
     library.close()
 
