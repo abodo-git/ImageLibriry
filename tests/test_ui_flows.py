@@ -13,6 +13,7 @@ from PIL import Image
 import core
 import main as app_module
 from core import Library
+from ui import library as library_module
 from ui import settings as settings_module
 
 
@@ -855,3 +856,81 @@ def test_the_folder_dialog_offers_to_clear_the_preview_cache(app) -> None:
 
     instance._clear_previews(None)
     assert library.preview_stats() == (0, 0)
+
+
+def test_a_card_keeps_room_for_both_caption_lines(app) -> None:
+    """البطاقة: المصغرة تتمدد والشرح بارتفاعه الكامل، فلا يُقص السطر الثاني.
+
+    خلية الشبكة ثابتة الارتفاع، فلو كان للمصغرة ارتفاع ثابت لدفع الشرح خارج
+    البطاقة عند أي مقاس نافذة أصغر. القاعدة: الشرح هو الذي يحتفظ بارتفاعه،
+    والمصغرة هي التي تتنازل.
+    """
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    card = instance._card(entry)
+    column = card.content
+    assert isinstance(column, ft.Column)
+    media, caption = column.controls[0], column.controls[1]
+
+    # الشارة والوسوم تُغلِّف المصغرة في Stack، والمهم أن يتمدد الغلاف أيضاً
+    assert media.expand is True, "المصغرة يجب أن تتمدد، لا أن تحمل ارتفاعاً ثابتاً"
+    if isinstance(media, ft.Stack):
+        assert media.controls[0].expand is True
+    assert caption.height == library_module.CARD_CAPTION_HEIGHT
+    lines = caption.content.controls
+    assert len(lines) == 2
+    padding = caption.padding
+    # ارتفاع سطر سخي (1.3 من حجم الخط) حتى لا يمرّ التقدير على الحد
+    needed = (
+        padding.top
+        + padding.bottom
+        + lines[0].size * 1.3
+        + caption.content.spacing
+        + lines[1].size * 1.3
+    )
+    assert caption.height >= needed, f"الشرح يحتاج {needed:.0f} والمحجوز {caption.height}"
+
+
+def test_the_header_offers_a_folder_import(app) -> None:
+    instance, page, library = app
+    header = instance._build_header()
+    labels = [
+        control.content
+        for control in header.content.controls
+        if isinstance(control, ft.OutlinedButton)
+    ]
+    assert "إضافة مجلد" in labels
+
+
+def test_importing_a_folder_says_what_it_added_and_what_it_skipped(
+    tmp_path: Path,
+) -> None:
+    """الاستيراد في الخلفية ينتهي برسالة تقول المُضاف والمُتخطّى، لا صمت."""
+    (tmp_path / "lib").mkdir()
+    library = Library(root=tmp_path / "lib")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    source = tmp_path / "خارج" / "مجلد"
+    make_image(source / "أ.jpg", color=(200, 10, 10))
+    make_image(source / "ب.jpg", color=(10, 200, 10))
+
+    instance._start_import(source)
+    snack = page.dialogs[-1]
+    assert isinstance(snack, ft.SnackBar)
+    assert "أُضيفت 2 صورة" in snack.content.value
+
+    # التشغيل الثاني: لا يضيف شيئاً ويقول كم تُخطّي
+    instance._start_import(source)
+    snack = page.dialogs[-1]
+    assert "أُضيفت 0" in snack.content.value
+    assert "تُخطّيت 2 موجودة بالفعل" in snack.content.value
+    instance.thumbs.stop()
+    library.close()
+
+
+def test_importing_a_folder_inside_the_library_is_refused_with_a_reason(app) -> None:
+    instance, page, library = app
+    instance._start_import(library.data_dir)
+    snack = page.dialogs[-1]
+    assert isinstance(snack, ft.SnackBar)
+    assert "داخل مكتبتك" in snack.content.value

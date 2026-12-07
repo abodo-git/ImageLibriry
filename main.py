@@ -15,6 +15,7 @@ import flet as ft
 from core import BASE_DIR, Entry, Library, SingleInstance, load_library_root
 from thumbs import ThumbWorker
 from ui.add import AddScreen
+from ui.bulk import BulkImportScreen
 from ui.crop import CropScreen
 from ui.dedupe import DedupeScreen
 from ui.detail import DetailScreen
@@ -68,6 +69,7 @@ class ImageLibraryApp(
     CropScreen,
     DedupeScreen,
     SettingsScreen,
+    BulkImportScreen,
 ):
     """يجمع الشاشات: المكتبة، التفاصيل، الإضافة، السلة، والقص."""
 

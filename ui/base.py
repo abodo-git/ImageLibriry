@@ -35,7 +35,11 @@ class ScreenBase:
     _loaded: Any
     _on_add: Any
     _failed_root: Any
+    _import_bar: Any
+    _import_status: Any
+    _import_stop: Any
     _startup_error: Any
+    open_import_dialog: Any
     open_library_dialog: Any
     _refresh_after_background: Any
     _search_timer: Any

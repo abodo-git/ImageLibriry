@@ -39,6 +39,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -578,6 +579,21 @@ class _EntryMap(dict):
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class ImportReport:
+    """نتيجة استيراد مجلد: ما أُضيف، وما تُخطّي لأنه موجود، وما فشل."""
+
+    added: int = 0
+    skipped: int = 0
+    failed: int = 0
+    cancelled: bool = False
+    target: str = ""
+
+    @property
+    def total(self) -> int:
+        return self.added + self.skipped + self.failed
+
+
 class Library:
     """تدير صور مجلد Data وفهرسها في library.db."""
 
@@ -627,6 +643,112 @@ class Library:
             )
         if scan_now:
             self.scan()
+
+    # -- استيراد مجلد ------------------------------------------------------
+
+    def import_folder(
+        self,
+        source: Path,
+        *,
+        category: str | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> ImportReport:
+        """يستورد مجلداً كاملاً بمجلداته الفرعية إلى المكتبة.
+
+        القواعد، وكلها من عطل حقيقي متوقع:
+        - الشجرة تُنسخ كما هي: مجلد المصدر يصبح تصنيفاً، وما تحته يحتفظ بمساره،
+          فلا يسأل المستخدم عن كل مجلد فرعي على حدة.
+        - لا تُستورد صورة موجودة: البصمة تُقارن بالفهرس قبل النسخ، فالتشغيل
+          الثاني يضيف الجديد فقط ويقول كم تُخطّي.
+        - مجلد المكتبة نفسه لا يُستورد أبداً، ولو اختار المستخدم مجلداً أعلى
+          يحتويه: Data وThumbnails وEdited وTrash تُستثنى ملفاً ملفاً.
+        - فشل صورة واحدة يُسجَّل ولا يوقف الباقي، والإلغاء يقع بين ملفين.
+        """
+        source = Path(source).resolve()
+        root = self.root.resolve()
+        data_root = self.data_dir.resolve()
+        if source == root or source.is_relative_to(data_root):
+            raise ValueError("هذا المجلد داخل مكتبتك بالفعل، فلا يُستورد مرة ثانية.")
+        for folder in (self.thumbs_dir, self.edited_dir, self.trash_dir):
+            if source.is_relative_to(folder.resolve()) or source == folder.resolve():
+                raise ValueError("هذا مجلد يكتبه البرنامج بنفسه، لا مجلد صور.")
+
+        base = (category or source.name).strip("/")
+        report = ImportReport(target=base)
+
+        files: list[tuple[Path, Path]] = []
+        for path in sorted(source.rglob("*")):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
+                continue
+            if path.resolve().is_relative_to(root):
+                # مكتبة البرنامج نفسها داخل المجلد المختار: لا تُستورد
+                continue
+            files.append((path, path.relative_to(source)))
+
+        known = {
+            row["content_hash"]
+            for row in self.conn.execute(
+                "SELECT content_hash FROM items WHERE content_hash IS NOT NULL"
+            )
+        }
+        total = len(files)
+        for index, (path, rel) in enumerate(files):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, total, path.name)
+            digest = file_hash(path)
+            if digest is not None and digest in known:
+                report.skipped += 1
+                continue
+
+            destination = self.data_dir / base / rel
+            counter = 2
+            while destination.exists():
+                destination = destination.with_name(
+                    f"{destination.stem}_{counter}{destination.suffix}"
+                )
+                counter += 1
+            try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, destination)
+                stat = destination.stat()
+                date = parse_timestamp(destination.stem)
+                if date is None:
+                    date = datetime.fromtimestamp(stat.st_mtime)
+                rel_path = destination.relative_to(self.data_dir).as_posix()
+                self._insert_entry(
+                    rel_path,
+                    default_name(destination, date),
+                    date,
+                    content_hash=digest or file_hash(destination),
+                    size=stat.st_size,
+                    mtime=stat.st_mtime,
+                )
+                self.conn.commit()
+            except (OSError, ValueError, sqlite3.Error):
+                # نسخة نصف مكتوبة لا تُترك في Data: ملف بلا سجل في الفهرس
+                # يظهر لاحقاً كصورة تالفة بلا سبب معروف.
+                with contextlib.suppress(OSError):
+                    destination.unlink(missing_ok=True)
+                report.failed += 1
+                continue
+
+            if digest is not None:
+                known.add(digest)
+            folder_key = folder_of(rel_path)
+            if folder_key and folder_key not in self._dirs:
+                self._dirs = sorted([*self._dirs, folder_key])
+            report.added += 1
+
+        if progress is not None:
+            progress(total, total, "")
+        return report
 
     # -- الفهرس -----------------------------------------------------------
 

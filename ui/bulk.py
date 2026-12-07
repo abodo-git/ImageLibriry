@@ -1,0 +1,143 @@
+"""استيراد مجلد كامل: اختيار، تأكيد، تقدّم، وإلغاء.
+
+الاستيراد نفسه في ``core.Library.import_folder``: هذه الطبقة تعرضه فقط.
+القاعدة التي تحكمها: مجلد من آلاف الصور نسخ طويل، ونافذة تتجمد أثناءه هي
+نفس عطل الإقلاع الذي أُصلح. لذلك النسخ في خيط، والتقدّم يظهر، والإلغاء يقع
+بين صورة وأخرى.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from pathlib import Path
+
+import flet as ft
+
+from core import ImportReport
+from ui.base import ScreenBase
+from ui.theme import ACCENT, MUTED, PRIMARY, TEXT
+
+
+class BulkImportScreen(ScreenBase):
+    """حوار استيراد مجلد، وشريط تقدّم، وإلغاء."""
+
+    def open_import_dialog(self, _event=None) -> None:
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("استيراد مجلد"),
+                content=ft.Text(
+                    "اختر مجلداً، وسيُستورد كل ما فيه من صور، مع مجلداته الفرعية، "
+                    "داخل تصنيف يحمل اسم المجلد. الصور الموجودة بالفعل تُتخطّى.",
+                    size=12,
+                ),
+                actions=[
+                    ft.FilledButton(
+                        "اختيار مجلد",
+                        icon=ft.Icons.FOLDER_OPEN,
+                        on_click=self._pick_import_folder,
+                        style=self._button_style(ACCENT, text_color="#1F2937"),
+                    ),
+                    ft.TextButton(
+                        "إلغاء",
+                        on_click=lambda _event: self.page.pop_dialog(),
+                    ),
+                ],
+            )
+        )
+
+    async def _pick_import_folder(self, _event) -> None:
+        try:
+            folder = await self.file_picker.get_directory_path(
+                dialog_title="اختر مجلد الصور"
+            )
+        except Exception as exc:  # pragma: no cover - يعتمد على البيئة
+            self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+            return
+        if not folder:
+            return
+        self.page.pop_dialog()
+        self._start_import(Path(folder))
+
+    def _start_import(self, source: Path) -> None:
+        """يفتح حوار التقدّم ثم ينسخ في خيط منفصل، فلا تتجمد النافذة."""
+        self._import_stop = threading.Event()
+        self._import_bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
+        self._import_status = ft.Text("جارٍ فحص المجلد …", size=12, color=MUTED)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("استيراد مجلد"),
+                content=ft.Column(
+                    [
+                        ft.Text(str(source), size=12, color=TEXT, selectable=True),
+                        self._import_bar,
+                        self._import_status,
+                    ],
+                    tight=True,
+                    spacing=12,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء",
+                        icon=ft.Icons.STOP_CIRCLE_OUTLINED,
+                        on_click=lambda _event: self._cancel_import(),
+                    )
+                ],
+            )
+        )
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            self._run_import(source)
+        else:
+            runner(self._run_import, source)
+
+    def _cancel_import(self) -> None:
+        if self._import_stop is not None:
+            self._import_stop.set()
+        if self._import_status is not None:
+            self._import_status.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+            with contextlib.suppress(Exception):
+                self.page.update()
+
+    def _import_progress(self, done: int, total: int, name: str) -> None:
+        """يُنادى من خيط النسخ: الشريط يتقدّم، والنص يقول ما يجري الآن."""
+        if self._import_bar is None or self._import_status is None:
+            return
+        self._import_bar.value = (done / total) if total else None
+        self._import_status.value = f"{done} من {total}" + (f" — {name}" if name else "")
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
+
+    def _run_import(self, source: Path) -> None:
+        stop = self._import_stop
+        try:
+            report = self.library.import_folder(
+                source,
+                progress=self._import_progress,
+                should_stop=stop.is_set if stop is not None else None,
+            )
+        except ValueError as exc:
+            self.page.pop_dialog()
+            self._error(str(exc))
+            return
+        except Exception as exc:  # pragma: no cover - خطأ غير متوقع في خيط
+            self.page.pop_dialog()
+            self._error(f"تعذر الاستيراد: {exc}")
+            return
+        self.page.pop_dialog()
+        self.show_library()
+        self._toast(self._import_summary(report))
+
+    @staticmethod
+    def _import_summary(report: ImportReport) -> str:
+        """ملخّص الاستيراد: المُضاف، والمُتخطّى الموجود، والفاشل، والإلغاء."""
+        parts: list[str] = []
+        if report.cancelled:
+            parts.append("أُوقف الاستيراد")
+        parts.append(f"أُضيفت {report.added} صورة")
+        if report.skipped:
+            parts.append(f"تُخطّيت {report.skipped} موجودة بالفعل")
+        if report.failed:
+            parts.append(f"تعذر استيراد {report.failed}")
+        return "، ".join(parts)

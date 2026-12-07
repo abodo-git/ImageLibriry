@@ -29,6 +29,11 @@ from ui.theme import (
     TEXT,
 )
 
+# ارتفاع شرح البطاقة: سطران (الاسم والتاريخ) مع الحشو والفراغ بينهما.
+# ثابت لأن خلية الشبكة ثابتة الارتفاع، والمصغرة هي التي تتمدد لتملأ الباقي،
+# فلا يدفع الشرحُ الحدَّ السفلي للبطاقة ولا يُقص سطره الثاني.
+CARD_CAPTION_HEIGHT = 62
+
 
 class LibraryScreen(ScreenBase):
     """شاشة المكتبة: الشبكة المترقّمة، البحث، الشريط الجانبي، والبطاقات."""
@@ -208,6 +213,12 @@ class LibraryScreen(ScreenBase):
                         "تحديد",
                         icon=ft.Icons.CHECKLIST,
                         on_click=self._on_toggle_select_mode,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.OutlinedButton(
+                        "إضافة مجلد",
+                        icon=ft.Icons.FOLDER_OPEN_OUTLINED,
+                        on_click=self.open_import_dialog,
                         style=ft.ButtonStyle(color="#FFFFFF"),
                     ),
                     ft.FilledButton(
@@ -737,7 +748,9 @@ class LibraryScreen(ScreenBase):
         else:
             source = str(entry.path)
         base_media = ft.Container(
-            height=140,
+            # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها مهما
+            # كان مقاس النافذة، ولا يُقص نصها.
+            expand=True,
             image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
         )
         media: ft.Control = base_media
@@ -795,7 +808,8 @@ class LibraryScreen(ScreenBase):
             self._paint_badge(badge_control, entry.rel_path in self.selected)
             overlays.append(badge_control)
         if overlays:
-            media = ft.Stack([media, *overlays])
+            # Stack بلا expand يقيس نفسه بأطفاله، فيضيع تمدد المصغرة تحته.
+            media = ft.Stack([media, *overlays], expand=True)
 
         # البطاقة تُسجّل نفسها حتى يبدّل العامل صورتها حين تصبح المصغرة جاهزة
         self._card_slots[entry.rel_path] = (entry, base_media, badge)
@@ -817,6 +831,7 @@ class LibraryScreen(ScreenBase):
                 [
                     media,
                     ft.Container(
+                        height=CARD_CAPTION_HEIGHT,
                         padding=ft.Padding.symmetric(horizontal=12, vertical=10),
                         content=ft.Column(
                             [
