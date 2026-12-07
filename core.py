@@ -406,6 +406,60 @@ def folder_of(rel_path: str) -> str:
     return "" if parent == "." else parent
 
 
+# محارف يمنعها ويندوز في اسم الملف، وأسماء أجهزة محجوزة عنده
+UNSAFE_NAME_CHARS = '<>:"/\\|?*'
+RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
+NAME_LIMIT = 120
+
+
+def is_safe_file_name(name: str) -> bool:
+    """هل يصلح هذا الاسم ملفاً على كل الأنظمة، لا على هذا وحده؟
+
+    لا يصلح إن حمل محرفاً يمنعه ويندوز (``:`` و``*`` وأخواتها)، أو محرف
+    تحكم، أو انتهى بنقطة أو مسافة، أو كان اسماً محجوزاً لجهاز (CON, NUL,
+    COM1…)، أو كان فارغاً أو ``.`` أو ``..``، أو تجاوز الطول المعقول.
+    """
+    if not name or name in (".", ".."):
+        return False
+    if len(name) > NAME_LIMIT:
+        return False
+    if any(ch in UNSAFE_NAME_CHARS or ord(ch) < 32 for ch in name):
+        return False
+    if name != name.strip() or name.endswith("."):
+        return False
+    return name.split(".")[0].strip().upper() not in RESERVED_NAMES
+
+
+def safe_file_name(name: str, fallback: str = "ملف") -> str:
+    """اسم ملف صالح على كل الأنظمة، مشتقاً من اسم قد لا يصلح.
+
+    كل اسم يكتبه التطبيق يمر من هنا: مفتاح المعاينة، واسم البطاقة،
+    والمصغرة، واسم التصدير. المحرف الممنوع يصير شرطة، بدل أن يُكتب ملف
+    لا يستطيع ويندوز فتحه أصلاً.
+    """
+    cleaned = "".join(
+        "-" if ch in UNSAFE_NAME_CHARS or ord(ch) < 32 else ch for ch in name
+    )
+    cleaned = cleaned.strip().rstrip(".").strip()
+    if len(cleaned) > NAME_LIMIT:
+        stem, dot, suffix = cleaned.rpartition(".")
+        if dot and 0 < len(suffix) <= 10:
+            cleaned = f"{stem[: NAME_LIMIT - len(suffix) - 1]}.{suffix}"
+        else:
+            cleaned = cleaned[:NAME_LIMIT]
+        cleaned = cleaned.rstrip(".").strip()
+    if not cleaned:
+        return fallback
+    if cleaned.split(".")[0].strip().upper() in RESERVED_NAMES:
+        # "CON.jpg-" جذره ما زال CON، فالمحجوز هو الجذر: نغيّره هو
+        cleaned = f"_{cleaned}"
+    return cleaned
+
+
 def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
     """بصمة المحتوى: الحجم + SHA-256 لأول ``sample`` بايت، أو None عند الفشل."""
     digest = hashlib.sha256()
@@ -671,6 +725,16 @@ class _EntryMap(dict):
 # ---------------------------------------------------------------------------
 # المكتبة
 # ---------------------------------------------------------------------------
+
+
+@dataclass
+class ScanReport:
+    """نتيجة فحص Data: ما فُحص، وما أُضيف، وما تغيّر محتواه، وما فقد مصغرته."""
+
+    checked: int = 0
+    added: int = 0
+    changed: int = 0
+    invalidated: int = 0
 
 
 @dataclass
@@ -981,7 +1045,7 @@ class Library:
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.backups_dir.mkdir(parents=True, exist_ok=True)
-        backup = self.backups_dir / f"library-{stamp}.json"
+        backup = self.backups_dir / safe_file_name(f"library-{stamp}.json")
         with contextlib.suppress(OSError):
             shutil.copy2(legacy, backup)
 
@@ -992,7 +1056,7 @@ class Library:
             if not isinstance(items, dict):
                 raise ValueError("items ليس قاموساً")
         except (OSError, json.JSONDecodeError, ValueError, AttributeError):
-            target = legacy.with_name(f"library.json.corrupt-{stamp}")
+            target = legacy.with_name(safe_file_name(f"library.json.corrupt-{stamp}"))
             try:
                 legacy.replace(target)
                 self.notices.append(
@@ -1220,14 +1284,28 @@ class Library:
         لا يحذف شيئاً: الملفات التي اختفت تُعلَّم ``missing`` فقط، وإذا كان
         مجلد Data غير متاح لا يُلمس الفهرس إطلاقاً. ولا يغيّر تاريخاً محفوظاً.
         """
+        return self._scan(force=False).added
+
+    def rescan_from_disk(self) -> ScanReport:
+        """يقرأ كل صورة من جديد، متجاهلاً الحجم والطابع الزمني المحفوظين.
+
+        الفحص العادي يعرف أن الصورة تغيّرت من حجمها أو طابعها الزمني: قياس
+        رخيص يكفي في العادة، ويكذب حين يتغيّر المحتوى ويبقى الحجم والطابع
+        كما هما (نسخ فوق الملف داخل نبضة ساعة واحدة، أو أداة تحفظ الطابع).
+        هذا الإجراء يسأل المحتوى نفسه، فيقرأ أول 128 كيلوبايت من كل صورة.
+        """
+        return self._scan(force=True)
+
+    def _scan(self, force: bool) -> ScanReport:
+        report = ScanReport()
         self.data_available = self.data_dir.is_dir()
         if not self.data_available:
-            return 0
+            return report
         try:
             found = self._walk()
         except OSError:
             self.data_available = False
-            return 0
+            return report
 
         rows = {
             row["rel_path"]: row
@@ -1245,7 +1323,6 @@ class Library:
             if row["content_hash"]:
                 orphans.setdefault(row["content_hash"], rel_path)
 
-        added = 0
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         with self.conn:
             for rel_path, path in found.items():
@@ -1253,6 +1330,7 @@ class Library:
                     stat = path.stat()
                 except OSError:
                     continue
+                report.checked += 1
                 row = rows.get(rel_path)
                 if row is None:
                     # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
@@ -1313,14 +1391,24 @@ class Library:
                             mtime=stat.st_mtime,
                         ),
                     )
-                    added += 1
+                    report.added += 1
                     continue
 
                 entry = self.entries.get(rel_path)
-                if row["size"] != stat.st_size or abs(row["mtime"] - stat.st_mtime) > 1e-6:
+                stat_changed = row["size"] != stat.st_size or abs(
+                    row["mtime"] - stat.st_mtime
+                ) > 1e-6
+                # في إعادة القراءة اليدوية يُسأل المحتوى نفسه، لا الحجم والطابع.
+                digest = file_hash(path) if (stat_changed or force) else None
+                # بصمة مفقودة (ترقية من library.json) ليست تغيّراً: لا شيء نقارنه
+                content_changed = (
+                    digest is not None
+                    and row["content_hash"] is not None
+                    and digest != row["content_hash"]
+                )
+                if stat_changed or content_changed:
                     # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' فقط إذا كان
                     # مفقوداً؛ الصورة المخفية تبقى مخفية حتى يسترجعها المستخدم.
-                    digest = file_hash(path)
                     status = "ok" if row["status"] == "missing" else row["status"]
                     self.conn.execute(
                         "UPDATE items SET size = ?, mtime = ?, content_hash = ?,"
@@ -1332,6 +1420,11 @@ class Library:
                         entry.mtime = stat.st_mtime
                         entry.content_hash = digest
                         entry.status = status
+                    report.changed += 1
+                    if content_changed:
+                        # المصغرة والبطاقة تصفان الصورة السابقة، لا هذه.
+                        self._drop_thumbs(rel_path, entry)
+                        report.invalidated += 1
                 elif row["status"] == "missing":
                     self.conn.execute(
                         "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
@@ -1392,7 +1485,7 @@ class Library:
                     if entry is not None:
                         entry.card_thumb = None
 
-        return added
+        return report
 
     # -- الاستعلام --------------------------------------------------------
 
@@ -1725,8 +1818,14 @@ class Library:
         if not parts:
             raise ValueError("اكتب اسماً للتصنيف")
         for part in parts:
-            if part in (".", "..") or re.search(r'[<>:"|?*]', part):
-                raise ValueError("اسم التصنيف يحتوي على رموز غير مسموحة")
+            # اسم التصنيف يصير مجلداً على القرص، فقواعده قواعد اسم ملف:
+            # ما يصلح مفتاحاً في الفهرس قد لا يصلح مجلداً.
+            if not is_safe_file_name(part):
+                raise ValueError(
+                    "اسم التصنيف لا يصلح مجلداً: لا يُستخدم فيه : أو * أو ? أو < "
+                    "أو > أو |، ولا ينتهي بنقطة أو مسافة، ولا يكون اسماً محجوزاً "
+                    "مثل CON أو NUL."
+                )
         rel_path = "/".join(parts)
         (self.data_dir / Path(rel_path)).mkdir(parents=True, exist_ok=True)
         if rel_path not in self._dirs:
@@ -2164,8 +2263,10 @@ class Library:
         # بصمة محتوى الأصل بدل طابعه الزمني: كتابتان داخل نبضة ساعة واحدة
         # تحملان الطابع نفسه، فمقارنة "أحدث من" تعيد معاينة قديمة لصورة
         # تغيّرت. البصمة تقول ما إذا كان المحتوى نفسه، وهو السؤال.
+        # البصمة نفسها تحمل ":" (حجم:تجزئة)، وهو محرف يمنع ويندوز، فتمر من
+        # الدالة الواحدة التي تجعل كل اسم يكتبه التطبيق صالحاً على كل نظام.
         source = file_hash(entry.path) or "unknown"
-        prefix = f"{key}-r{rotation}-a{tilt:.1f}-{source}"
+        prefix = safe_file_name(f"{key}-r{rotation}-a{tilt:.1f}-{source}")
         for existing in self.preview_dir.glob(f"{prefix}-*.jpg"):
             if existing.stat().st_size > 0:
                 return existing
@@ -2179,7 +2280,7 @@ class Library:
             picture.save(buffer, "JPEG", quality=PREVIEW_QUALITY, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
-        output = self.preview_dir / f"{prefix}-{digest}.jpg"
+        output = self.preview_dir / safe_file_name(f"{prefix}-{digest}.jpg")
         if not output.exists():
             output.write_bytes(data)
         for stale in self._preview_files(entry):
@@ -2214,7 +2315,7 @@ class Library:
         منهما بقص الآخر. الآن يحمل اسم الملف بصمة قصيرة من مساره الكامل.
         """
         key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
-        return self.thumbs_dir / Path(rel_path).parent / f"{key}.jpg"
+        return self.thumbs_dir / Path(rel_path).parent / safe_file_name(f"{key}.jpg")
 
     def _write_card(
         self,
@@ -2243,7 +2344,7 @@ class Library:
         card_picture.save(buffer, "JPEG", quality=82, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
-        card = thumb.with_name(f"{thumb.stem}.card-{digest}{thumb.suffix}")
+        card = thumb.with_name(safe_file_name(f"{thumb.stem}.card-{digest}{thumb.suffix}"))
         card.parent.mkdir(parents=True, exist_ok=True)
         if not card.exists():
             card.write_bytes(data)
@@ -2255,6 +2356,28 @@ class Library:
         if previous is not None and previous != card and previous.exists():
             previous.unlink(missing_ok=True)
         return card
+
+    def _drop_thumbs(self, rel_path: str, entry: Entry | None = None) -> None:
+        """يسقط مصغرة الصورة وبطاقتها بعد أن تغيّر محتوى الأصل.
+
+        مصغرة مشتقة من صورة أخرى أسوأ من غيابها: تُعرض مكان الصورة الجديدة
+        وتبقى حتى يُعاد القص. إسقاطها يجعل العامل يبنيها من الملف الجديد.
+        """
+        thumb = self.thumbnail_path_for(rel_path)
+        candidates = [
+            thumb,
+            thumb.with_name(f"{thumb.stem}.card{thumb.suffix}"),
+            *thumb.parent.glob(f"{thumb.stem}.card-*{thumb.suffix}"),
+        ]
+        for path in candidates:
+            path.unlink(missing_ok=True)
+        self.conn.execute(
+            "UPDATE items SET thumb = NULL, card = NULL WHERE rel_path = ?",
+            (rel_path,),
+        )
+        if entry is not None:
+            entry.thumb_path = None
+            entry.card_thumb = None
 
     def ensure_thumbnail(self, entry: Entry) -> Path | None:
         """يضمن وجود مصغرة للصورة ومصغرة بطاقة مشتقة منها.
@@ -2422,10 +2545,11 @@ class Library:
         directory = Path(folder) if folder is not None else self.edited_dir
         directory.mkdir(parents=True, exist_ok=True)
         original = source.resolve()
-        candidate = directory / f"{source.stem}-edited{suffix}"
+        base = safe_file_name(f"{source.stem}-edited")
+        candidate = directory / f"{base}{suffix}"
         counter = 2
         while candidate.resolve() == original or candidate.exists():
-            candidate = directory / f"{source.stem}-edited-{counter}{suffix}"
+            candidate = directory / f"{base}-{counter}{suffix}"
             counter += 1
         return candidate
 

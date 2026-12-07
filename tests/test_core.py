@@ -995,3 +995,45 @@ def test_clearing_the_preview_cache_frees_space_and_spares_the_photos(
     # ويُعاد بناؤها عند الطلب
     assert library.preview_path(entry).exists()
     library.close()
+
+
+def test_a_rescan_reads_the_content_the_stat_cannot_see(tmp_path: Path) -> None:
+    """ملف تغيّر محتواه وبقي حجمه وطابعه: الفحص العادي لا يراه، وإعادة القراءة تراه.
+
+    الحجم والطابع الزمني قياس رخيص يكذب حين تُنسخ صورة فوق أخرى داخل نبضة
+    ساعة واحدة، وهو ما يحدث على ويندوز. هذا هو المخرج اليدوي منه.
+    """
+    import os
+
+    path = tmp_path / "Data" / "d" / "2026-08-05_101010.bmp"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 64), (200, 20, 20)).save(path)
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        thumb = library.ensure_thumbnail(entry)
+        assert thumb is not None and thumb.exists()
+        before_hash = entry.content_hash
+        before_size = path.stat().st_size
+        before_mtime = path.stat().st_mtime
+
+        Image.new("RGB", (64, 64), (20, 20, 200)).save(path)
+        assert path.stat().st_size == before_size
+        os.utime(path, (before_mtime, before_mtime))
+
+        # التحديث العادي: لا جديد، والبصمة كما هي، والصورة في الحقيقة أخرى
+        assert library.scan() == 0
+        assert entry.content_hash == before_hash
+
+        report = library.rescan_from_disk()
+        assert report.changed == 1
+        assert report.invalidated == 1
+        # السجل المقروء من الفهرس الآن هو ما يراه التطبيق بعد إعادة القراءة
+        fresh = library.all_entries()[0]
+        assert fresh.content_hash is not None
+        assert fresh.content_hash != before_hash
+        # المصغرة القديمة كانت تصف صورة أخرى: أُسقطت لتُبنى من الجديد
+        assert fresh.thumb_path is None
+        assert not thumb.exists()
+    finally:
+        library.close()

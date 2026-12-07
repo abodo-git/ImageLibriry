@@ -431,6 +431,63 @@ def test_the_preview_follows_the_content_the_clock_cannot_see(tmp_path: Path) ->
         library.close()
 
 
+def test_the_disk_reread_action_is_visible_and_says_what_it_found(tmp_path: Path) -> None:
+    """المخرج اليدوي من الحجم والتاريخ: زر بشرحه، ونتيجة تقول ما وجده.
+
+    القياس الرخيص يكذب حين يتغيّر المحتوى ويبقى الحجم والطابع، فلابد أن يكون
+    في الشريط طريق لا يفترض، وأن يقول ما وجده.
+    """
+    import os
+
+    path = make_image(
+        tmp_path / "Data" / "d" / "2026-08-06_101010.bmp",
+        size=(64, 64),
+        color=(200, 20, 20),
+    )
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_library()
+
+        stack: list[object] = [instance.root]
+        controls: list[object] = []
+        while stack:
+            current = stack.pop()
+            controls.append(current)
+            content = getattr(current, "content", None)
+            if content is not None and not isinstance(content, str):
+                stack.append(content)
+            stack.extend(getattr(current, "controls", None) or [])
+
+        button = next(
+            item
+            for item in controls
+            if isinstance(item, ft.IconButton)
+            and (item.tooltip or "").startswith("إعادة القراءة من القرص")
+        )
+        assert "يتجاهل حجمها وتاريخها" in button.tooltip
+
+        before = entry.content_hash
+        before_size = path.stat().st_size
+        before_mtime = path.stat().st_mtime
+        Image.new("RGB", (64, 64), (20, 20, 200)).save(path)
+        assert path.stat().st_size == before_size
+        os.utime(path, (before_mtime, before_mtime))
+        assert library.scan() == 0
+
+        button.on_click(None)
+
+        assert library.all_entries()[0].content_hash != before
+        snack = page.dialogs[-1]
+        assert isinstance(snack, ft.SnackBar)
+        assert "تغيّر محتوى صورة واحدة" in snack.content.value
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
 def test_the_preview_name_changes_with_the_image(tmp_path: Path) -> None:
     import os
     import time
