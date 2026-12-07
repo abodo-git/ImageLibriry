@@ -576,8 +576,17 @@ class _EntryMap(dict):
 class Library:
     """تدير صور مجلد Data وفهرسها في library.db."""
 
-    def __init__(self, root: Path = BASE_DIR, *, scan_now: bool = True) -> None:
+    def __init__(
+        self,
+        root: Path = BASE_DIR,
+        *,
+        scan_now: bool = True,
+        timeout: float = 10.0,
+    ) -> None:
         self.root = Path(root)
+        # مهلة قفل الفهرس: 10 ثوانٍ مناسبة للكتابة أثناء العمل، لكن الإقلاع
+        # يحتاج مهلة قصيرة حتى لا تتجمد النافذة قبل أن تقول ما حدث.
+        self.timeout = timeout
         self.data_dir = self.root / "Data"
         # النسخ المصدَّرة تُكتب خارج Data، بجوارها لا داخلها، حتى لا تصير صورة
         # جديدة في المكتبة كلما صدّر المستخدم صورة.
@@ -618,7 +627,7 @@ class Library:
 
     def _connect(self) -> sqlite3.Connection:
         """اتصال جديد لنفس الملف، بإعدادات WAL نفسها، مسجّل حتى يُغلق معنا."""
-        conn = sqlite3.connect(self.db_file, timeout=10)
+        conn = sqlite3.connect(self.db_file, timeout=self.timeout)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -2121,8 +2130,14 @@ class Library:
         return int(row["total"]) if row else 0
 
     def count_missing_thumbs(self) -> int:
+        """الصور التي ما زالت تنتظر مصغرة، لا التي فشل صنعها نهائياً.
+
+        بلا استثناء ``thumb_failures`` تبقى صورة تالفة واحدة في العدّ للأبد،
+        فيظل شريط "جاري تجهيز المصغرات" معروضاً على مكتبة منتهية.
+        """
         row = self.conn.execute(
             "SELECT COUNT(*) AS total FROM items WHERE status = 'ok' AND thumb IS NULL"
+            " AND rel_path NOT IN (SELECT rel_path FROM thumb_failures)"
         ).fetchone()
         return int(row["total"]) if row else 0
 

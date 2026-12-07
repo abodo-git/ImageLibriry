@@ -35,6 +35,10 @@ class SettingsScreen(ScreenBase):
         lines: list[ft.Control] = [
             ft.Text(f"مجلد البيانات: {data_dir}", size=13, color=TEXT, selectable=True),
         ]
+        if self._startup_error:
+            # سبب الفشل يُعرض هنا أيضاً: زر "إعادة المحاولة" بلا سبب مكتوب
+            # بجانبه يترك المستخدم يضغط بلا أن يعرف ما الذي فشل.
+            lines.insert(0, ft.Text(self._startup_error, size=12, color="#991B1B"))
         if missing:
             lines.append(
                 ft.Text(
@@ -57,6 +61,17 @@ class SettingsScreen(ScreenBase):
         )
 
         actions: list[ft.Control] = []
+        failed = self._failed_root
+        if self._startup_error and failed is not None:
+            # مكتبة فشل فتحها (فهرس مقفل، أو قرص لم يكن جاهزاً): المحاولة
+            # تُعرض هنا حتى لا يضطر المستخدم إلى إغلاق البرنامج وفتحه.
+            actions.append(
+                ft.FilledButton(
+                    "إعادة المحاولة",
+                    icon=ft.Icons.REFRESH,
+                    on_click=lambda _event: self._retry_library(failed),
+                )
+            )
         if missing:
             actions.append(
                 ft.FilledButton(
@@ -89,6 +104,11 @@ class SettingsScreen(ScreenBase):
             )
         )
 
+    def _retry_library(self, root: Path) -> None:
+        """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""
+        self.page.pop_dialog()
+        self._reload_library(root)
+
     def _create_library_folder(self, _event) -> None:
         """ينشئ Data في المسار المتوقع ثم يعيد فحص المكتبة."""
         target = self.library.data_dir
@@ -120,6 +140,9 @@ class SettingsScreen(ScreenBase):
         root = Path(root)
         if root == self.library.root:
             added = self.library.scan()
+            if self.library.data_available:
+                self._startup_error = None
+                self._failed_root = None
             self.show_library()
             if not self.library.data_available:
                 # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
@@ -148,6 +171,8 @@ class SettingsScreen(ScreenBase):
         self.thumbs.start()
         previous.close()
         self._forget_library_state()
+        self._startup_error = None
+        self._failed_root = None
 
         note = ""
         try:

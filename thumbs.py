@@ -122,9 +122,13 @@ class ThumbWorker:
                             # الواجهة قد تكون أُغلقت في منتصف الدفعة
                             with contextlib.suppress(Exception):  # pragma: no cover
                                 self.on_ready(entry)
-                except (OSError, ValueError) as exc:
-                    self.library.record_thumb_failure(rel_path, str(exc))
+                except Exception as exc:
+                    # أي فشل في صورة واحدة يُسجَّل ويُتجاوز: عامل واحد يخدم
+                    # المكتبة كلها، فاستثناء غير متوقع (صورة قنبلة فك ضغط،
+                    # أو خطأ من مكتبة الصور) يوقفه عن كل الصور بعده للأبد.
                     self.failed += 1
+                    with contextlib.suppress(Exception):
+                        self.library.record_thumb_failure(rel_path, str(exc))
             finally:
                 with self._lock:
                     self._queued.discard(rel_path)

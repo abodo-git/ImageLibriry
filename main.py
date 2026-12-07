@@ -82,6 +82,7 @@ class ImageLibraryApp(
         # لا نفحص القرص قبل رسم الشاشة الأولى: الفهرس يكفي للصفحة الأولى،
         # والفحص يجري بعد الظهور في خيط خلفي.
         self._startup_error: str | None = None
+        self._failed_root: Path | None = None
         # مجلد المكتبة يُقرأ من إعدادات المستخدم أولاً، ثم مجلد البرنامج.
         self.library = library or self._open_library()
         self.instance_lock: SingleInstance | None = None
@@ -141,12 +142,18 @@ class ImageLibraryApp(
         """
         root = load_library_root(BASE_DIR)
         try:
-            return Library(root=root, scan_now=False)
+            # مهلة قصيرة عند الإقلاع: فهرس مقفل من برنامج آخر لا يجوز أن يجمّد
+            # النافذة عشر ثوانٍ قبل أن تقول شيئاً.
+            return Library(root=root, scan_now=False, timeout=2)
         except (OSError, sqlite3.Error) as exc:
+            if Path(root) == Path(BASE_DIR):
+                raise
             self._startup_error = f"تعذر فتح المكتبة في {root}: {exc}"
-            library = Library(root=BASE_DIR, scan_now=False)
+            self._failed_root = Path(root)
+            library = Library(root=BASE_DIR, scan_now=False, timeout=2)
             library.notices.append(
-                self._startup_error + " — اختر مجلد المكتبة من زر الإعدادات."
+                f"{self._startup_error} — تُعرض الآن مكتبة مجلد البرنامج "
+                f"({library.data_dir}). أعد المحاولة أو اختر مجلداً من الإعدادات."
             )
             return library
 

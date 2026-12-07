@@ -34,6 +34,7 @@ class ScreenBase:
     _exclude: Any
     _loaded: Any
     _on_add: Any
+    _failed_root: Any
     _startup_error: Any
     open_library_dialog: Any
     _refresh_after_background: Any
