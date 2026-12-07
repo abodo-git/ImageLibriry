@@ -617,7 +617,16 @@ class LibraryScreen(ScreenBase):
         self._search_timer.start()
 
     def _apply_search(self) -> None:
-        with contextlib.suppress(Exception):  # pragma: no cover - خيط خلفي
+        """ينفّذ البحث بعد توقف الكتابة، ويعود إلى حلقة الواجهة قبل لمسها.
+
+        كان يُحدَّث من خيط المؤقّت مباشرةً: تعديل يصل من خيط ليس الخيط الذي
+        يرسم، فيُسقطه العميل («dropped a patch») ويبقى ما على الشاشة لا يطابق
+        ما في التطبيق، بلا رسالة تشرح ذلك.
+        """
+        self.on_ui_thread(self._refresh_after_search)
+
+    def _refresh_after_search(self) -> None:
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self._refresh_list(update=True)
 
     def _clear_search(self) -> None:
@@ -1042,6 +1051,11 @@ class LibraryScreen(ScreenBase):
             title = "لا توجد صور في هذا التصنيف"
             subtitle = "أضف صورة إلى هذا التصنيف أو اختر تصنيفاً آخر."
             show_add = True
+        elif not self.library.count() and getattr(self, "scanning", False):
+            # فهرس فارغ والفحص جارٍ: «لا توجد صور بعد» كذب يدفع إلى الإضافة
+            title = "جاري فحص المجلد"
+            subtitle = "تُقرأ الصور الآن، وتظهر هنا فور الانتهاء. لا حاجة لفعل شيء."
+            show_add = False
         elif not self.library.count():
             title = "لا توجد صور بعد"
             subtitle = "أضف أول صورة إلى مكتبتك، وستظهر هنا."

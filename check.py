@@ -13,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STEPS: tuple[tuple[str, list[str]], ...] = (
-    ("pytest", [sys.executable, "-m", "pytest", "-q"]),
+    # -rs: سجل التشغيل يسمّي ما تخطّاه وسببه، فلا يُعاد بناء الحكم بالحساب
+    ("pytest", [sys.executable, "-m", "pytest", "-q", "-rs"]),
     ("ruff", [sys.executable, "-m", "ruff", "check", "."]),
     ("mypy", [sys.executable, "-m", "mypy"]),
     # نفس الفحص بعيون ويندوز: mypy يحلّل فرع المنصة التي يفحص لها، فما يمرّ على

@@ -725,12 +725,17 @@ def test_straightening_keeps_the_original_and_clears_the_crop(tmp_path: Path) ->
         library.close()
 
 
-def _move_out_of_library(tmp_path: Path, path: Path) -> Path:
-    """يجعل ملفاً غائباً عن مساره دون حذفه: الحذف يفشل على ويندوز لملف مفتوح."""
-    gone = tmp_path / "gone" / path.name
-    gone.parent.mkdir(parents=True, exist_ok=True)
-    path.rename(gone)
-    return gone
+def _mark_missing_in_index(library, rel_path: str) -> None:
+    """يجعل الفهرس يقول إن هذه الصورة لم تعد على القرص.
+
+    الحالة تُكتب في الفهرس مباشرة لأن التحذير يقرأ الفهرس، ولا يُلمس أي ملف:
+    نقل ملف مفتوح كان يفشل على ويندوز (WinError 32) مرة ويمرّ مرة أخرى بحسب
+    ما إذا كان العامل يقرأ الصورة في تلك اللحظة. هذا لا يسبق أحداً.
+    """
+    library.conn.execute(
+        "UPDATE items SET status = 'missing' WHERE rel_path = ?", (rel_path,)
+    )
+    library.conn.commit()
 
 
 def _all_controls(control) -> list:
@@ -1609,10 +1614,10 @@ def test_exporting_a_photo_that_vanished_names_it_and_the_way_out(
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         entry = library.all_entries()[0]
-        # نقل بدل حذف: ويندوز لا يحذف ملفاً مفتوحاً (WinError 32)، والنقل لا
-        # يحتاج إغلاق مقبض. الملف غائب عن المسار الذي يعرفه التطبيق، وهو
-        # المقصود؛ الاختبار لا يقيس انضباط المقابض في التطبيق.
-        _move_out_of_library(tmp_path, path)
+        # المسار الذي يعرفه الفهرس لم يوجد قط، كما لو أُعيد تسمية الملف في
+        # المستكشف: لا نلمس ملفاً مفتوحاً ولا نسبق عاملاً يقرأ، فالاختبار يقيس
+        # رسالة الاختفاء لا سباقاً مع نظام الملفات.
+        entry.path = path.with_name("2026-11-04_090000-غائبة.jpg")
 
         report = library.export_entries([entry])
         assert report.failed == 1
@@ -1628,14 +1633,11 @@ def test_exporting_a_photo_that_vanished_names_it_and_the_way_out(
         instance.thumbs.stop()
         library.close()
 
-def test_the_missing_photos_alert_offers_the_refresh_it_needs(
-    app, tmp_path: Path
-) -> None:
+def test_the_missing_photos_alert_offers_the_refresh_it_needs(app) -> None:
     """«ملفاتها مفقودة» بلا مخرج تترك المستخدم يبحث عن زر التحديث."""
     instance, _page, library = app
     entry = library.all_entries()[0]
-    _move_out_of_library(tmp_path, Path(entry.path))
-    library.rescan_from_disk()
+    _mark_missing_in_index(library, entry.rel_path)
     instance.show_library()
 
     said = " ".join(_all_texts(instance.root.content))

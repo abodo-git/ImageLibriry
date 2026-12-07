@@ -8,6 +8,7 @@ from PIL import Image
 from core import (
     Entry,
     adjusted_picture,
+    open_photo,
 )
 from ui.base import ScreenBase, failure_text
 from ui.theme import (
@@ -39,7 +40,7 @@ class CropScreen(ScreenBase):
         preview = self.library.preview_path(entry)
         with Image.open(preview) as image:
             preview_width, preview_height = image.size
-        with Image.open(entry.path) as image:
+        with open_photo(entry.path) as handle, Image.open(handle) as image:
             # نفس التحويل الذي تستخدمه المصغرة والتصدير، فالإحداثيات متطابقة
             source = adjusted_picture(image, entry.rotate, entry.angle)
             self._crop_source = source.size

@@ -139,6 +139,8 @@ class ImageLibraryApp(
 
         self.file_picker = ft.FilePicker()
 
+        # الفحص الأول على مكتبة فارغة: الشاشة تقول ذلك بدل «لا توجد صور بعد»
+        self.scanning = auto_scan
         self.root = ft.Container(expand=True, bgcolor=BG)
         self.page.add(self.root)
         self.show_library()
@@ -181,6 +183,7 @@ class ImageLibraryApp(
 
     def _start_background_scan(self) -> None:
         """يفحص Data بعد ظهور الشاشة، بدل تعطيل الإقلاع على آلاف الملفات."""
+        self.scanning = True
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
             self.library.scan()
@@ -202,6 +205,7 @@ class ImageLibraryApp(
 
     def _finish_background_scan(self, added: int, built: int | None, report) -> None:
         """ما يلمس الشاشة بعد الفحص، على خيط الواجهة."""
+        self.scanning = False
         self._refresh_after_background(added)
         if report is not None and report.trouble:
             self._toast(report.trouble)

@@ -29,8 +29,10 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -585,6 +587,48 @@ def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
     except OSError:
         return None
     return f"{size}:{digest.hexdigest()}"
+
+
+FILE_SHARE_READ = 0x00000001
+FILE_SHARE_WRITE = 0x00000002
+FILE_SHARE_DELETE = 0x00000004
+GENERIC_READ = 0x80000000
+OPEN_EXISTING = 3
+FILE_ATTRIBUTE_NORMAL = 0x80
+
+
+def open_photo(path: Path) -> BinaryIO:
+    """يفتح صورة للقراءة دون أن يمنع حذفها أو نقلها من خارج التطبيق.
+
+    على ويندوز يفتح CPython الملف عبر دالة وقت التشغيل، ومفردات المشاركة فيها
+    قراءة وكتابة فقط ولا تعرف مشاركة الحذف (‎_SH_DENYNO‎ تسمح بالقراءة
+    والكتابة). فما دامت الصورة مفتوحة يفشل حذفها أو نقلها من المستكشف
+    (WinError 32)، وهو ما يراه المستخدم «التطبيق لا يتركني أحذف صورتي».
+
+    هنا يُفتح المقبض بمشاركة الحذف أيضاً: التطبيق قارئ لا حاجز. الفتح يبقى
+    قصيراً كما هو؛ الذي يتغير أن القراءة لم تعد تمنع المستخدم من التصرف في
+    ملفه.
+    """
+    if os.name != "nt":
+        return path.open("rb")
+    kernel32 = getattr(ctypes, "windll").kernel32  # noqa: B009 - موجود على ويندوز فقط
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel32.CreateFileW(
+        str(path),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        None,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        None,
+    )
+    if not handle or handle == ctypes.c_void_p(-1).value:
+        # نفس خطأ النظام الذي كان يُرفع قبل التغيير، فيبقى وصف السبب كما هو
+        last_error = getattr(ctypes, "get_last_error")()  # noqa: B009
+        raise getattr(ctypes, "WinError")(last_error)  # noqa: B009
+    msvcrt = importlib.import_module("msvcrt")
+    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    return os.fdopen(fd, "rb")
 
 
 def file_stamp(path: Path) -> tuple[int, int] | None:
@@ -2809,7 +2853,7 @@ class Library:
             if existing.stat().st_size > 0:
                 return existing
 
-        with Image.open(entry.path) as image:
+        with open_photo(entry.path) as handle, Image.open(handle) as image:
             picture = adjusted_picture(image, rotation, tilt)
             picture.thumbnail((max_side, max_side))
             # JPEG لا يحمل شفافية: الشفافية تُسطَّح على أبيض كما في المصغرة.
@@ -2934,7 +2978,7 @@ class Library:
         if not entry.path.exists():
             return None
 
-        with Image.open(entry.path) as image:
+        with open_photo(entry.path) as handle, Image.open(handle) as image:
             # draft يجعل libjpeg يفكّ ترميز JPEG بمقاس أصغر مباشرةً (1/2 أو 1/4)
             # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
             with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
@@ -3059,7 +3103,7 @@ class Library:
                 errno.ENOENT, "الصورة غير موجودة", str(source)
             )
         target = self._export_target(entry, folder)
-        with Image.open(source) as image:
+        with open_photo(source) as handle, Image.open(handle) as image:
             picture = adjusted_picture(image, entry.rotate, entry.angle)
             if entry.crop:
                 left, top, right, bottom = entry.crop
@@ -3298,7 +3342,7 @@ class Library:
 
         rotation = entry.rotate if rotate is None else rotate % 4
         tilt = entry.angle if angle is None else float(angle)
-        with Image.open(entry.path) as image:
+        with open_photo(entry.path) as handle, Image.open(handle) as image:
             picture = adjusted_picture(image, rotation, tilt)
             width, height = picture.size
             pixels = (

@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
 
-from core import Library
+from core import Library, format_date_ltr, photo_count
+from ui import bulk as bulk_module
 
 
 def make_png(path: Path, color=(20, 40, 60), size=(64, 40)) -> Path:
@@ -182,5 +184,74 @@ def test_the_search_total_is_the_matches_among_the_photos(tmp_path: Path) -> Non
         expected = [entry for entry in library.all_entries() if "طريق" in entry.name]
         assert len(expected) == 2
         assert total == len(page) == len(expected)
+    finally:
+        library.close()
+
+def test_the_date_shown_is_the_stored_one_not_the_name_or_the_clock(
+    tmp_path: Path,
+) -> None:
+    """التاريخ المعروض هو المحفوظ: تغيير طابع الملف أو اسمه لا يغيّره."""
+    path = make_png(tmp_path / "Data" / "d" / "2026-05-01_101010.png")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        stored = datetime(2026, 5, 1, 10, 10, 10)
+        assert entry.date == stored
+        shown = format_date_ltr(entry.date, entry.time_known)
+        assert shown == format_date_ltr(stored, True)
+
+        # طابع زمني أحدث بكثير: التاريخ المحفوظ هو المرجع لا ساعة الملف
+        os.utime(path, (1893456000, 1893456000))  # 2030
+        library.scan()
+        assert library.all_entries()[0].date == stored
+
+        # اسم يقول تاريخاً آخر: البصمة تعرّف الصورة، فالبيانات تبقى معها
+        renamed = path.with_name("2030-01-01_090000.png")
+        path.rename(renamed)
+        library.scan()
+        entry = library.entry_for_path(renamed)
+        assert entry is not None, "الصورة لم تُتبنَّ بعد إعادة التسمية"
+        assert entry.date == stored, "اسم الملف غلب التاريخ المحفوظ"
+    finally:
+        library.close()
+
+
+def test_a_date_only_name_does_not_invent_a_time(tmp_path: Path) -> None:
+    """اسم بتاريخ بلا ساعة: «بلا وقت معروف»، لا منتصف ليل مُختلق."""
+    path = tmp_path / "Data" / "d" / "2026-05-01.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 40), (20, 40, 60)).save(path, "PNG")
+    stamp = datetime(2026, 5, 1, 14, 30, 0).timestamp()
+    os.utime(path, (stamp, stamp))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        assert entry.date.date() == datetime(2026, 5, 1).date()
+        assert entry.time_known is False, "اسم بلا ساعة لا يخترع ساعة"
+        assert format_date_ltr(entry.date, entry.time_known) == format_date_ltr(
+            entry.date, False
+        )
+    finally:
+        library.close()
+
+
+def test_the_skipped_count_is_the_photos_already_there(tmp_path: Path) -> None:
+    """«تُخطّيت 5 موجودة بالفعل»: خمسة ملفات في Data، لا عشرة."""
+    (tmp_path / "lib").mkdir()
+    library = Library(root=(tmp_path / "lib"), scan_now=False)
+    source = tmp_path / "خارج" / "مجلد"
+    for index in range(5):
+        make_png(source / f"{index + 1}.png", (index * 30, 20, 30))
+    try:
+        first = library.import_folder(source)
+        second = library.import_folder(source)
+
+        assert first.added == 5
+        assert second.added == 0
+        assert second.skipped == 5
+        assert len(files_under(library.data_dir)) == 5, "نسخ مكررة في Data"
+        summary = bulk_module.BulkImportScreen._import_summary(second)
+        assert f"تُخطّيت {photo_count(5)}" in summary
+        assert "موجودة بالفعل" in summary
     finally:
         library.close()
