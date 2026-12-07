@@ -107,7 +107,12 @@ class ImageLibraryApp(
             self.library,
             on_ready=self._on_thumb_ready,
             entry_for=self._entry_for_thumb,
+            on_failed=self._on_thumb_failed,
         )
+        self._thumb_failures: dict[str, str] = {}
+        self._alert_lock = threading.Lock()
+        self._alert_last = 0.0
+        self._alert_pending = False
         self._loaded = 0
         self._total = 0
         self._exclude: list[str] = []

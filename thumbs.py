@@ -28,9 +28,11 @@ class ThumbWorker:
         on_ready: Callable[[Entry], None] | None = None,
         entry_for: Callable[[str], Entry | None] | None = None,
         batch: int = 50,
+        on_failed: Callable[[str, str], None] | None = None,
     ) -> None:
         self.library = library
         self.on_ready = on_ready
+        self.on_failed = on_failed
         self.entry_for = entry_for or (lambda rel: library.entries.get(rel))
         self.batch = batch
 
@@ -70,6 +72,26 @@ class ThumbWorker:
             self._queue.appendleft(entry.rel_path)
         self.start()
         self._event.set()
+
+    def retry_failed(self) -> int:
+        """يمسح سجل الفشل ويعيد فحص تلك الصور من جديد.
+
+        الإعادة تكرار صادق: صورة تالفة تفشل مرة أخرى ويُقال ذلك، وصورة فشلت
+        لسبب عابر (ملف مقفول، ذاكرة ممتلئة) تنجح.
+        """
+        cleared = self.library.clear_thumb_failures()
+        self.start()
+        self._event.set()
+        return cleared
+
+    def _report_failure(self, rel_path: str, error: str) -> None:
+        """يسجّل الفشل ويبلّغ الواجهة، فلا تبقى صورة فاشلة بلا سبب ظاهر."""
+        self.failed += 1
+        with contextlib.suppress(Exception):
+            self.library.record_thumb_failure(rel_path, error)
+        if self.on_failed is not None:
+            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+                self.on_failed(rel_path, error)
 
     def pending(self) -> int:
         with self._lock:
@@ -114,8 +136,7 @@ class ThumbWorker:
                     continue
                 try:
                     if self.library.ensure_thumbnail(entry) is None:
-                        self.library.record_thumb_failure(rel_path, "لم تُصنع المصغرة")
-                        self.failed += 1
+                        self._report_failure(rel_path, "لم تُصنع المصغرة")
                     else:
                         self.made += 1
                         if self.on_ready is not None:
@@ -126,9 +147,7 @@ class ThumbWorker:
                     # أي فشل في صورة واحدة يُسجَّل ويُتجاوز: عامل واحد يخدم
                     # المكتبة كلها، فاستثناء غير متوقع (صورة قنبلة فك ضغط،
                     # أو خطأ من مكتبة الصور) يوقفه عن كل الصور بعده للأبد.
-                    self.failed += 1
-                    with contextlib.suppress(Exception):
-                        self.library.record_thumb_failure(rel_path, str(exc))
+                    self._report_failure(rel_path, str(exc))
             finally:
                 with self._lock:
                     self._queued.discard(rel_path)

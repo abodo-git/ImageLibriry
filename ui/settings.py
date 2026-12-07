@@ -193,6 +193,8 @@ class SettingsScreen(ScreenBase):
         self.thumbs.stop()
         previous = self.library
         self.library = library
+        # بلا on_failed هنا: الفشل يُسجَّل في الفهرس، والرسمة التالية لهذه
+        # المكتبة تقرأ الخريطة وتعرض التحذير، فلا حاجة إلى بلاغ من هذه الشاشة.
         self.thumbs = ThumbWorker(
             library,
             on_ready=self._on_thumb_ready,
@@ -226,6 +228,7 @@ class SettingsScreen(ScreenBase):
         self.crop_queue.clear()
         self._badges.clear()
         self._card_slots.clear()
+        self._thumb_failures: dict[str, str] = {}
         self.select_mode = False
         self.active_category = None
         self.current = None

@@ -288,6 +288,37 @@ def day_folder(date: datetime) -> str:
     return f"{date.day:02d}-{_MONTH_NAMES[date.month - 1]}-{date.year}"
 
 
+def _arabic_count(count: int, one: str, two: str, few: str, many: str) -> str:
+    """صيغة العدد العربية: مفرد واثنان وجمع قلة وجمع كثرة."""
+    if count == 1:
+        return one
+    if count == 2:
+        return two
+    remainder = count % 100
+    if 3 <= remainder <= 10:
+        return f"{count} {few}"
+    return f"{count} {many}"
+
+
+def result_count(count: int) -> str:
+    """عدد نتائج البحث بالعربية: نتيجة واحدة، نتيجتان، 3 نتائج، 11 نتيجة."""
+    return _arabic_count(count, "نتيجة واحدة", "نتيجتان", "نتائج", "نتيجة")
+
+
+def photo_count(count: int, *, accusative: bool = False) -> str:
+    """عدد الصور بالعربية: رقم بجانب مفرد ليس عربياً.
+
+    ``1 صورة`` خطأ، والصواب "صورة واحدة"، و"صورتان" للاثنتين، و"3 صور" إلى
+    العشرة، ثم "11 صورة" لما بعدها.
+    """
+    if count == 0:
+        return "لا صور"
+    if accusative and count == 2:
+        # بعد فعل متعدٍّ: "حذف صورتين" لا "حذف صورتان"
+        return "صورتين"
+    return _arabic_count(count, "صورة واحدة", "صورتان", "صور", "صورة")
+
+
 def format_date(date: datetime) -> str:
     """عرض مختصر للتاريخ، مثال: 2026-12-07 · 02:26."""
     return f"{date:%Y-%m-%d} · {date:%H:%M}"
@@ -2357,6 +2388,21 @@ class Library:
                 " VALUES(?, ?, ?)",
                 (rel_path, error[:300], datetime.now().isoformat(sep=" ", timespec="seconds")),
             )
+
+    def thumb_failure_map(self) -> dict[str, str]:
+        """كل صورة تعذّرت مصغرتها مع سبب الفشل كما سجّله العامل.
+
+        القارئ يحتاج السبب لا العدد فقط: بطاقة تقول "تعذّرت" بلا سبب تترك
+        المستخدم بلا خطوة تالية.
+        """
+        return {
+            row["rel_path"]: row["error"]
+            for row in self.conn.execute("SELECT rel_path, error FROM thumb_failures")
+        }
+
+    def count_thumb_failures(self) -> int:
+        """عدد الصور التي تعذّرت مصغرتها، وهو ما يعرضه التحذير."""
+        return int(self.conn.execute("SELECT COUNT(*) FROM thumb_failures").fetchone()[0])
 
     def clear_thumb_failures(self) -> int:
         row = self.conn.execute("SELECT COUNT(*) AS total FROM thumb_failures").fetchone()

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import flet as ft
 
-from core import ImportReport
+from core import ImportReport, photo_count
 from ui.base import ScreenBase
 from ui.labels import files_label
 from ui.theme import ACCENT, MUTED, PRIMARY, TEXT
@@ -150,7 +150,10 @@ class BulkImportScreen(ScreenBase):
         parts: list[str] = []
         if report.cancelled:
             parts.append("أُوقف الاستيراد")
-        parts.append(f"أُضيفت {report.added} صورة")
+        if report.added:
+            parts.append(f"أُضيفت {photo_count(report.added)}")
+        else:
+            parts.append("لم تُضف صور")
         if report.skipped:
             parts.append(f"تُخطّيت {report.skipped} موجودة بالفعل")
         if report.failed:

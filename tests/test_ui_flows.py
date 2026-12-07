@@ -566,7 +566,8 @@ def test_batch_delete_states_the_count_then_trashes_them(tmp_path: Path) -> None
         instance._batch_delete(None)
         dialog = page.dialogs[-1]
         assert isinstance(dialog, ft.AlertDialog)
-        assert "2" in dialog.content.value
+        # العدد مذكور بالكلمات: "صورتين" لا رقم بجانب مفرد
+        assert "صورتين" in dialog.content.value
         dialog.actions[1].on_click(None)
 
         assert library.count() == 1
@@ -917,12 +918,12 @@ def test_importing_a_folder_says_what_it_added_and_what_it_skipped(
     instance._start_import(source)
     snack = page.dialogs[-1]
     assert isinstance(snack, ft.SnackBar)
-    assert "أُضيفت 2 صورة" in snack.content.value
+    assert "أُضيفت صورتان" in snack.content.value
 
     # التشغيل الثاني: لا يضيف شيئاً ويقول كم تُخطّي
     instance._start_import(source)
     snack = page.dialogs[-1]
-    assert "أُضيفت 0" in snack.content.value
+    assert "لم تُضف صور" in snack.content.value
     assert "تُخطّيت 2 موجودة بالفعل" in snack.content.value
     instance.thumbs.stop()
     library.close()

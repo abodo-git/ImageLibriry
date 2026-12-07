@@ -220,7 +220,15 @@ class ScreenBase:
         raise NotImplementedError
 
     @staticmethod
-    def _alert(message: str, *, bgcolor: str, color: str, icon: ft.IconData) -> ft.Control:
+    def _alert(
+        message: str,
+        *,
+        bgcolor: str,
+        color: str,
+        icon: ft.IconData,
+        action: ft.Control | None = None,
+        detail: str | None = None,
+    ) -> ft.Control:
         raise NotImplementedError
 
     def _build_header(self) -> ft.Control:

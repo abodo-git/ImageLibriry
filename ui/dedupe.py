@@ -11,7 +11,7 @@ from typing import Any
 
 import flet as ft
 
-from core import format_date_ltr
+from core import format_date_ltr, photo_count
 from hashing import DedupeScanner
 from ui.base import ScreenBase
 from ui.theme import BORDER, CARD, DANGER, MUTED, TEXT
@@ -125,7 +125,7 @@ class DedupeScreen(ScreenBase):
                 except ValueError:
                     continue
             self.show_library()
-            self._toast(f"نُقل إلى السلة: {moved} صورة")
+            self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
 
         self.page.show_dialog(
             ft.AlertDialog(

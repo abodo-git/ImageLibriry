@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from core import (
     Entry,
     format_date_ltr,
     parse_timestamp,
+    photo_count,
+    result_count,
 )
 from ui.base import ScreenBase
 from ui.theme import (
@@ -34,9 +37,69 @@ from ui.theme import (
 # فلا يدفع الشرحُ الحدَّ السفلي للبطاقة ولا يُقص سطره الثاني.
 CARD_CAPTION_HEIGHT = 62
 
+# أقل مدة بين تحديثين لشريط التحذيرات أثناء تجهيز المصغرات: كل دفعة تغيّر
+# الرقم، وإعادة البناء مع كل صورة تُثقل الواجهة بلا فائدة.
+ALERT_REFRESH_SECONDS = 2.0
+
+
+# أسباب الفشل التي ترفعها PIL والمكتبة القياسية على مسار فك ترميز صورة.
+# ما ليس هنا يبقى غير معروف في الجملة، ونصه الخام يظهر في تلميح البطاقة.
+REASONS = (
+    ("cannot identify image file", "الملف ليس صورة يمكن قراءتها"),
+    ("image file is truncated", "الملف ناقص أو تالف"),
+    ("Truncated File", "الملف ناقص أو تالف"),
+    ("decoder error", "الملف تالف ولا يمكن فك ترميزه"),
+    ("cannot write mode", "صيغة الصورة غير مدعومة"),
+    ("Permission denied", "لا صلاحية لقراءة الملف"),
+    ("No space left", "لا مساحة على القرص"),
+    ("No such file", "الملف غير موجود في مكانه"),
+    ("Is a directory", "المسار مجلد لا ملف"),
+    ("Too many open files", "عدد الملفات المفتوحة بلغ الحد"),
+    ("Input/output error", "خطأ في قراءة القرص"),
+    ("Unable to allocate", "ذاكرة غير كافية لقراءة الصورة"),
+    ("لم تُصنع المصغرة", "لم تُصنع المصغرة"),
+)
+
+
+def ltr(text: str) -> str:
+    """نص لاتيني معزول بعلامتي اتجاه، فلا يقلب ترتيب جملة عربية حوله.
+
+    المسار أو المعرّف في منتصف جملة عربية يعيد ترتيب الكلمات حوله، فتبدو
+    الجملة مبعثرة. العلامة تجعله مقطعاً مستقلاً.
+    """
+    return f"\u2066{text}\u2069"
+
+
+def elide_middle(text: str, limit: int = 72) -> str:
+    """يختصر طويل المسارات من وسطه، فيبقى الجذر واسم الملف ظاهرين.
+
+    مسار بلا أوله لا يدل على شيء، ومسار بلا اسم ملفه كذلك. القطع من الوسط
+    يحفظ الطرفين، والنقاط تقول إن شيئاً حُذف.
+    """
+    if len(text) <= limit:
+        return text
+    name = text.rsplit("/", 1)[-1]
+    head = max(limit - len(name) - 1, 8)
+    return f"{text[:head]}\u2026{name}"
+
+
+def reason_text(error: str) -> str | None:
+    """سبب فشل المصغرة بالعربية، أو None إذا لم يكن من الأسباب المعروفة."""
+    for needle, arabic in REASONS:
+        if needle in error:
+            return arabic
+    return None
+
 
 class LibraryScreen(ScreenBase):
     """شاشة المكتبة: الشبكة المترقّمة، البحث، الشريط الجانبي، والبطاقات."""
+
+    # حالة يضبطها التطبيق عند الإنشاء: أسباب فشل المصغرات، وتهدئة تحديث
+    # شريط التحذيرات أثناء عمل العامل في الخلفية.
+    _thumb_failures: dict[str, str]
+    _alert_lock: threading.Lock
+    _alert_last: float
+    _alert_pending: bool
 
     def show_library(self) -> None:
         self.current = None
@@ -67,9 +130,14 @@ class LibraryScreen(ScreenBase):
         self.list_area = ft.Column(expand=True, spacing=0)
 
         summary = self.library.summary_counts()
+        # قبل بناء التحذيرات: تحذير الفشل يقرأ هذه الخريطة، وإلا ظهر متأخراً
+        # برسمة واحدة عند فتح مكتبة فيها صور تعذّرت.
+        self._thumb_failures = self.library.thumb_failure_map()
+        self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
+        self._alerts_area.visible = bool(self._alerts_area.controls)
         self.root.content = self._page_shell(
             self._build_header(),
-            *self._build_alerts(summary),
+            self._alerts_area,
             ft.Row(
                 [
                     self._build_sidebar(summary),
@@ -129,7 +197,8 @@ class LibraryScreen(ScreenBase):
             if missing:
                 alerts.append(
                     self._alert(
-                        f"{missing} صورة ملفاتها مفقودة من Data، واسمها وتاريخها وقصّتها محفوظة.",
+                        f"ملفاتها مفقودة من Data: {photo_count(missing)}، "
+                        "واسمها وتاريخها وقصّتها محفوظة.",
                         bgcolor="#FFFBEB",
                         color="#92400E",
                         icon=ft.Icons.FILE_PRESENT_OUTLINED,
@@ -139,10 +208,39 @@ class LibraryScreen(ScreenBase):
         if pending_thumbs and summary["ok"]:
             alerts.append(
                 self._alert(
-                    f"جاري تجهيز المصغرات: بقي {pending_thumbs} صورة.",
+                    f"جاري تجهيز المصغرات: بقي {photo_count(pending_thumbs)}.",
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.AUTO_AWESOME_OUTLINED,
+                )
+            )
+        failures = getattr(self, "_thumb_failures", {})
+        if failures:
+            first_path, raw_error = next(iter(failures.items()))
+            reason = reason_text(raw_error)
+            if reason is None:
+                message = (
+                    f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. "
+                    "السبب غير معروف، وتفاصيله في تلميح البطاقة."
+                )
+            else:
+                message = (
+                    f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. "
+                    f"أول سبب: {reason}."
+                )
+            alerts.append(
+                self._alert(
+                    message + " الصور نفسها سليمة في مكانها ولم تُحذف.",
+                    bgcolor="#FEF2F2",
+                    color="#991B1B",
+                    icon=ft.Icons.BROKEN_IMAGE_OUTLINED,
+                    detail=str(self.library.data_dir / first_path),
+                    action=ft.TextButton(
+                        "إعادة المحاولة",
+                        icon=ft.Icons.REFRESH,
+                        on_click=lambda _event: self._retry_failed_thumbs(),
+                        style=ft.ButtonStyle(color="#991B1B"),
+                    ),
                 )
             )
         for notice in self.library.notices:
@@ -165,6 +263,7 @@ class LibraryScreen(ScreenBase):
         color: str,
         icon: ft.IconData,
         action: ft.Control | None = None,
+        detail: str | None = None,
     ) -> ft.Control:
         row: list[ft.Control] = [
             ft.Icon(icon, size=18, color=color),
@@ -172,15 +271,38 @@ class LibraryScreen(ScreenBase):
         ]
         if action is not None:
             row.append(action)
+        content: ft.Control = ft.Row(
+            row,
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        if detail is not None:
+            # المسار سطر مستقل باتجاه LTR. داخل جملة عربية يعيد ترتيب الكلمات
+            # حوله، فلا تبقى الجملة ولا المسار مقروءين.
+            content = ft.Column(
+                [
+                    content,
+                    ft.Container(
+                        alignment=ft.Alignment.CENTER_LEFT,
+                        content=ft.Text(
+                            ltr(elide_middle(detail)),
+                        size=11,
+                        color=color,
+                        text_align=ft.TextAlign.LEFT,
+                            no_wrap=True,
+                            overflow=ft.TextOverflow.CLIP,
+                            tooltip=detail,
+                        ),
+                    ),
+                ],
+                spacing=4,
+                tight=True,
+            )
         return ft.Container(
             bgcolor=bgcolor,
             border_radius=12,
             padding=ft.Padding.symmetric(horizontal=14, vertical=10),
-            content=ft.Row(
-                row,
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            content=content,
         )
 
     def _build_header(self) -> ft.Control:
@@ -478,6 +600,7 @@ class LibraryScreen(ScreenBase):
         self._card_slots.clear()
         self._badges.clear()
         self.selected.clear()
+        self._thumb_failures = self.library.thumb_failure_map()
         self.grid.controls = []
         page, total = self.library.page_with_total(
             0, PAGE_SIZE, self.active_category, self.query, self._exclude
@@ -490,9 +613,9 @@ class LibraryScreen(ScreenBase):
         scope = self._scope_label()
         suffix = " · بدون المكرر" if self.hide_duplicates else ""
         if self.query.strip():
-            self.count_text.value = f"{self._total} نتيجة في «{scope}»{suffix}"
+            self.count_text.value = f"{result_count(self._total)} في «{scope}»{suffix}"
         else:
-            self.count_text.value = f"{self._total} صورة في «{scope}»{suffix}"
+            self.count_text.value = f"{photo_count(self._total)} في «{scope}»{suffix}"
         if update:
             self.list_area.update()
             self.count_text.update()
@@ -626,7 +749,7 @@ class LibraryScreen(ScreenBase):
             self.library.rotate_entry(entry, 1)
         self._exit_select_mode()
         self._refresh_list()
-        self._toast(f"تم تدوير {len(entries)} صورة")
+        self._toast(f"تم تدوير {photo_count(len(entries), accusative=True)}")
 
     def _batch_crop(self, _event) -> None:
         entries = self._batch_entries()
@@ -653,9 +776,12 @@ class LibraryScreen(ScreenBase):
         self._exit_select_mode()
         self._refresh_list()
         if failed:
-            self._error(f"صُدّرت {written} صورة، وتعذر {len(failed)}: {failed[0]}")
+            self._error(
+                f"صُدّرت {photo_count(written)}، وتعذّر {photo_count(len(failed))}: "
+                f"{failed[0]}"
+            )
         else:
-            self._toast(f"صُدّرت {written} صورة إلى مجلد Edited")
+            self._toast(f"صُدّرت {photo_count(written)} إلى مجلد Edited")
 
     def _batch_delete(self, _event) -> None:
         entries = self._batch_entries()
@@ -669,7 +795,7 @@ class LibraryScreen(ScreenBase):
             self._exit_select_mode()
             self._refresh_list()
             self._toast_undo(
-                f"نُقلت {len(entries)} صورة إلى السلة",
+                f"نُقلت {photo_count(len(entries))} إلى السلة",
                 lambda: self._undo_batch_trash(entries),
             )
 
@@ -677,7 +803,7 @@ class LibraryScreen(ScreenBase):
             modal=True,
             title=ft.Text("حذف الصور"),
             content=ft.Text(
-                f"هل تريد حذف {len(entries)} صورة؟ ستُنقل إلى سلة البرنامج "
+                f"هل تريد حذف {photo_count(len(entries), accusative=True)}؟ ستُنقل إلى سلة البرنامج "
                 "ويمكن استرجاعها من الشريط الجانبي."
             ),
             actions=[
@@ -786,12 +912,25 @@ class LibraryScreen(ScreenBase):
             source = str(entry.thumb_path)
         else:
             source = str(entry.path)
-        base_media = ft.Container(
-            # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها مهما
-            # كان مقاس النافذة، ولا يُقص نصها.
-            expand=True,
-            image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
-        )
+        failure = getattr(self, "_thumb_failures", {}).get(entry.rel_path)
+        if failure is not None:
+            # صورة تعذّرت مصغرتها تُظهر إطاراً محايداً بعلامة صورة تالفة،
+            # لا مستطيلاً أبيض يبدو كصورة بيضاء.
+            base_media = ft.Container(
+                expand=True,
+                bgcolor="#F1F5F9",
+                alignment=ft.Alignment.CENTER,
+                content=ft.Icon(
+                    ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8"
+                ),
+            )
+        else:
+            base_media = ft.Container(
+                # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها
+                # مهما كان مقاس النافذة، ولا يُقص نصها.
+                expand=True,
+                image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
+            )
         media: ft.Control = base_media
         overlays: list[ft.Control] = []
         group = self.library.duplicate_group_of(entry.rel_path)
@@ -819,21 +958,43 @@ class LibraryScreen(ScreenBase):
             )
         badge: ft.Control | None = None
         if not entry.has_thumbnail:
-            badge = ft.Container(
-                right=8,
-                bottom=8,
-                bgcolor="#FEF3C7",
-                border_radius=8,
-                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                content=ft.Row(
-                    [
-                        ft.Icon(ft.Icons.CROP, size=12, color="#92400E"),
-                        ft.Text("بدون مصغرة", size=10, color="#92400E"),
-                    ],
-                    spacing=4,
-                    tight=True,
-                ),
-            )
+            if failure is None:
+                badge = ft.Container(
+                    right=8,
+                    bottom=8,
+                    bgcolor="#FEF3C7",
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.CROP, size=12, color="#92400E"),
+                            ft.Text("بدون مصغرة", size=10, color="#92400E"),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                )
+            else:
+                # صورة تعذّرت مصغرتها ليست صورة قيد التجهيز: تقول ذلك،
+                # وتضع السبب في التلميح حتى لا يبقى الفشل بلا تفسير.
+                badge = ft.Container(
+                    right=8,
+                    bottom=8,
+                    bgcolor="#FEE2E2",
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                    tooltip=failure,
+                    content=ft.Row(
+                        [
+                            ft.Icon(
+                                ft.Icons.BROKEN_IMAGE_OUTLINED, size=12, color="#991B1B"
+                            ),
+                            ft.Text("المصغرة تعذّرت", size=10, color="#991B1B"),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                )
             overlays.append(badge)
         if self.select_mode:
             badge_control = ft.Container(
@@ -907,6 +1068,7 @@ class LibraryScreen(ScreenBase):
 
     def _on_thumb_ready(self, entry: Entry) -> None:
         """يستبدل صورة البطاقة حين تصبح مصغرتها جاهزة، من خيط العامل."""
+        self._queue_alerts_refresh()
         slot = self._card_slots.get(entry.rel_path)
         if slot is None:
             return
@@ -922,6 +1084,106 @@ class LibraryScreen(ScreenBase):
                 badge.update()
         except Exception:  # pragma: no cover - نافذة أُغلقت
             pass
+
+    def _queue_alerts_refresh(self) -> None:
+        """يحدّث شريط التحذيرات من خيط العامل، مرة كل ثانيتين على الأكثر.
+
+        الشريط يقول "بقي N صورة" و"تعذّر M"، وكلاهما يتغيّر مع كل دفعة
+        مصغرات. بلا هذا يبقى الشريط على أرقام أول رسم، فيقول "بقي 8000"
+        بعد أن تنتهي المكتبة.
+        """
+        with self._alert_lock:
+            now = time.monotonic()
+            elapsed = now - self._alert_last
+            if elapsed >= ALERT_REFRESH_SECONDS:
+                self._alert_last = now
+                self._alert_pending = False
+                refresh_now = True
+            else:
+                refresh_now = False
+                if not self._alert_pending:
+                    self._alert_pending = True
+                    timer = threading.Timer(
+                        ALERT_REFRESH_SECONDS - elapsed, self._refresh_alerts_later
+                    )
+                    timer.daemon = True
+                    timer.start()
+        if refresh_now:
+            self._refresh_alerts()
+
+    def _refresh_alerts_later(self) -> None:
+        """آخر تحديث في الدفعة: يعيد الرقم النهائي بعد انتهاء التهدئة."""
+        with self._alert_lock:
+            self._alert_pending = False
+            self._alert_last = time.monotonic()
+        self._refresh_alerts()
+
+    def _refresh_alerts(self) -> None:
+        """يعيد بناء شريط التحذيرات وحده، بلا إعادة رسم الشبكة.
+
+        يُنفَّذ على خيط الواجهة: تغيير قائمة عناصر من خيط العامل قد يُرسل
+        رقعة لا تصل، فتظل الشاشة على نصها القديم.
+        """
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.run_thread(self._rebuild_alerts)
+
+    def _rebuild_alerts(self) -> None:
+        area = getattr(self, "_alerts_area", None)
+        if area is None:
+            return
+        try:
+            area.controls = self._build_alerts()
+            area.visible = bool(area.controls)
+            area.update()
+        except Exception:  # pragma: no cover - نافذة أُغلقت
+            pass
+
+    def _on_thumb_failed(self, rel_path: str, error: str) -> None:
+        """يعلّم بطاقة الصورة أن مصغرتها تعذّرت، من خيط العامل، بسببها."""
+        failures = getattr(self, "_thumb_failures", None)
+        if failures is None:
+            return
+        failures[rel_path] = error
+        self._queue_alerts_refresh()
+        slot = self._card_slots.get(rel_path)
+        if slot is None:
+            return
+        _, media, badge = slot
+        try:
+            # الإطار نفسه يتحوّل إلى علامة صورة تالفة، فلا يبقى مستطيل أبيض
+            media.image = None
+            media.bgcolor = "#F1F5F9"
+            media.alignment = ft.Alignment.CENTER
+            media.content = ft.Icon(
+                ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8"
+            )
+            media.update()
+        except Exception:  # pragma: no cover - نافذة أُغلقت
+            pass
+        if badge is None:
+            return
+        try:
+            badge.bgcolor = "#FEE2E2"
+            badge.tooltip = error
+            row = badge.content
+            if isinstance(row, ft.Row):
+                for control in row.controls:
+                    if isinstance(control, ft.Text):
+                        control.value = "المصغرة تعذّرت"
+                        control.color = "#991B1B"
+                    elif isinstance(control, ft.Icon):
+                        control.icon = ft.Icons.BROKEN_IMAGE_OUTLINED
+                        control.color = "#991B1B"
+            badge.update()
+        except Exception:  # pragma: no cover - نافذة أُغلقت
+            pass
+
+    def _retry_failed_thumbs(self) -> None:
+        """يعيد فحص الصور التي تعذّرت مصغرتها، ويقول كم صورة أُعيد فحصها."""
+        cleared = self.thumbs.retry_failed()
+        self._thumb_failures = {}
+        self.show_library()
+        self._toast(f"أُعيد فحص {photo_count(cleared)} تعذّرت مصغرتها")
 
     def _on_refresh(self, _event) -> None:
         added = self.library.scan()
