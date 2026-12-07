@@ -20,6 +20,7 @@ from core import (
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
+from ui.labels import photo_verb
 from ui.theme import (
     ACCENT,
     BORDER,
@@ -225,7 +226,7 @@ class LibraryScreen(ScreenBase):
         if pending_thumbs and summary["ok"]:
             alerts.append(
                 self._alert(
-                    f"جاري تجهيز المصغرات: بقي {photo_count(pending_thumbs)}.",
+                    f"جاري تجهيز المصغرات: {photo_verb('بقي')} {photo_count(pending_thumbs)}.",
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.AUTO_AWESOME_OUTLINED,
@@ -811,8 +812,9 @@ class LibraryScreen(ScreenBase):
                 )
             elif report.failed:
                 self._error(
-                    f"صُدّرت {photo_count(report.written)}، وتعذّر"
-                    f" {photo_count(report.failed)}: {_failed_name(report)}"
+                    f"صُدّرت {photo_count(report.written)}،"
+                    f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
+                    f" {_failed_name(report)}"
                     f" — {report.failure}"
                 )
             else:
@@ -860,7 +862,7 @@ class LibraryScreen(ScreenBase):
                 elif report.failed:
                     message = (
                         f"نُقلت {photo_count(report.trashed)} إلى السلة،"
-                        f" وتعذّر {photo_count(report.failed)}:"
+                        f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
                         f" {_failed_name(report)} — {report.failure}"
                     )
                 else:

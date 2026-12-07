@@ -90,7 +90,7 @@ def test_the_move_reports_what_it_moved(tmp_path: Path) -> None:
         texts = [
             item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
         ]
-        assert any("نُقل إلى السلة" in text and "واحدة" in text for text in texts)
+        assert any("نُقلت إلى السلة" in text and "واحدة" in text for text in texts)
         assert library.count("trashed") == 1
     finally:
         instance.thumbs.stop()

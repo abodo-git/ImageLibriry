@@ -9,6 +9,7 @@ from core import (
     photo_count,
 )
 from ui.base import ScreenBase, failed_name
+from ui.labels import photo_verb
 from ui.theme import (
     DANGER,
     MUTED,
@@ -66,12 +67,13 @@ class TrashScreen(ScreenBase):
                     )
                 elif report.failed:
                     self._error(
-                        f"حُذف نهائياً {photo_count(report.deleted)}، وتعذّر"
-                        f" {photo_count(report.failed)}: {failed_name(report)}"
+                        f"{photo_verb('حُذف')} نهائياً {photo_count(report.deleted)}،"
+                        f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
+                        f" {failed_name(report)}"
                         f" — {report.failure}"
                     )
                 else:
-                    self._toast(f"حُذف نهائياً: {photo_count(report.deleted)}")
+                    self._toast(f"{photo_verb('حُذف')} نهائياً: {photo_count(report.deleted)}")
 
             def work() -> None:
                 report = self.library.empty_trash(
@@ -100,7 +102,7 @@ class TrashScreen(ScreenBase):
                     modal=True,
                     title=ft.Text("حذف نهائي"),
                     content=ft.Text(
-                        f"سيُحذف نهائياً: {photo_count(len(entries))}، ولا يمكن التراجع. "
+                        f"ستُحذف نهائياً: {photo_count(len(entries))}، ولا يمكن التراجع. "
                         "هل تريد المتابعة؟",
                         size=12,
                         color=MUTED,

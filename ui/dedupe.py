@@ -20,6 +20,7 @@ from core import (
 )
 from hashing import DedupeScanner
 from ui.base import ScreenBase
+from ui.labels import photo_verb, verb_for
 from ui.theme import BORDER, CARD, DANGER, MUTED, TEXT
 
 
@@ -36,7 +37,7 @@ class DedupeScreen(ScreenBase):
         self.show_library()
         if done < total_groups:
             tail = (
-                f"ونُقل {photo_count(moved)} إلى السلة. الباقي لم يُمسّ؛"
+                f"و{photo_verb('نُقل')} {photo_count(moved)} إلى السلة. الباقي لم يُمسّ؛"
                 if moved
                 else "ولم يُنقل شيء. الباقي لم يُمسّ؛"
             )
@@ -50,11 +51,11 @@ class DedupeScreen(ScreenBase):
             if len(refused) > 3:
                 shown += f"؛ و{group_count(len(refused) - 3)} غيرها"
             self._error(
-                f"نُقل إلى السلة: {photo_count(moved)}، وتعذّر"
-                f" {group_count(len(refused))}: {shown}"
+                f"{photo_verb('نُقل')} إلى السلة: {photo_count(moved)}،"
+                f" و{verb_for('group', 'تعذّر')} {group_count(len(refused))}: {shown}"
             )
         else:
-            self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
+            self._toast(f"{photo_verb('نُقل')} إلى السلة: {photo_count(moved)}")
 
     def _dedupe_scan(self) -> None:
         groups = self.library.duplicate_groups_live_paths()

@@ -14,7 +14,15 @@ from pathlib import Path
 import pytest
 
 from core import arabic_count, file_count, group_count, photo_count, preview_count, result_count
-from ui.labels import files_label, size_label
+from ui.labels import (
+    COUNT_NOUN,
+    NOUN_GENDER,
+    VERB_GENDER,
+    files_label,
+    photo_verb,
+    size_label,
+    verb_for,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_MODULES = [ROOT / "core.py", ROOT / "main.py", *sorted((ROOT / "ui").glob("*.py"))]
@@ -99,3 +107,111 @@ def test_size_units_take_the_singular_form_too() -> None:
     assert size_label(2048) == "2 كيلوبايت"
     assert size_label(1024 * 1024) == "ميجابايت واحد"
     assert size_label(int(1.5 * 1024 * 1024)) == "1.5 ميجابايت"
+
+
+# ظروف قد تقع بين الفعل والعدد فيبقى الفعل هو الحاكم: "حُذفت نهائياً 3 صور".
+ADVERBS = {"نهائياً", "فقط", "أيضاً"}
+
+
+def _call_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name):
+            return func.id
+        if isinstance(func, ast.Attribute):
+            return func.attr
+    return None
+
+
+def _verb_before(text: str) -> str | None:
+    """الفعل الذي يحكم العدد: آخر كلمة قبله، بعد إسقاط الظرف والعطف."""
+    words = text.replace("،", " ").replace("؛", " ").replace(":", " ").split()
+    while words and words[-1] in ADVERBS:
+        words.pop()
+    if not words:
+        return None
+    word = words[-1]
+    if word.startswith("و") and word[1:] in VERB_GENDER:
+        word = word[1:]
+    return word if word in VERB_GENDER else None
+
+
+def _gender_offenders(source: str, name: str) -> list[str]:
+    """فعل لا يطابق جنس معدوده، أو فعل لُفّ على معدود آخر."""
+    offenders: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.JoinedStr):
+            continue
+        values = node.values
+        for index, value in enumerate(values):
+            if not isinstance(value, ast.FormattedValue):
+                continue
+            counted = _call_name(value.value)
+            if counted not in COUNT_NOUN:
+                continue
+            noun = COUNT_NOUN[counted]
+            gender = NOUN_GENDER[noun]
+            previous = values[index - 1] if index else None
+            if isinstance(previous, ast.FormattedValue):
+                helper = _call_name(previous.value)
+                args = getattr(previous.value, "args", [])
+                if helper in {"verb_for", "photo_verb"} and args:
+                    first = args[0]
+                    wrapped = "photo" if helper == "photo_verb" else None
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                        wrapped = first.value
+                    if wrapped is not None and wrapped != noun:
+                        offenders.append(
+                            f"{name}:{node.lineno}: فعل «{helper}» لمعدود آخر قبل {counted}"
+                        )
+                continue
+            if not isinstance(previous, ast.Constant) or not isinstance(previous.value, str):
+                continue
+            verb = _verb_before(previous.value)
+            if verb is None:
+                continue
+            if VERB_GENDER[verb] != gender:
+                offenders.append(
+                    f"{name}:{node.lineno}: «{verb}» قبل {counted} ({noun} {gender})"
+                )
+    return offenders
+
+
+@pytest.mark.parametrize("module", APP_MODULES, ids=lambda path: path.name)
+def test_every_count_takes_a_verb_of_its_nouns_gender(module: Path) -> None:
+    offenders = _gender_offenders(module.read_text(encoding="utf-8"), module.name)
+    assert not offenders, "فعل بجنس غير جنس معدوده:\n" + "\n".join(offenders)
+
+
+def test_the_gender_check_catches_a_wrong_verb() -> None:
+    """الحارس يُزرع فيه الخطأ: فعل مذكر لصورة، وفعل مؤنث لملف."""
+    planted = 'x = f"حُذف {photo_count(3)}"\ny = f"حُذفت {file_count(3)}"\n'
+    assert len(_gender_offenders(planted, "planted")) == 2
+    good = (
+        'x = f"{photo_verb(\'حُذف\')} {photo_count(3)}"\n'
+        'y = f"حُذف {file_count(3)}"\n'
+        'z = f"ستُحذف نهائياً: {photo_count(2)}"\n'
+    )
+    assert _gender_offenders(good, "planted") == []
+
+
+def test_a_photo_takes_a_feminine_verb_for_every_count() -> None:
+    """1 و2 و3 و11: الفعل مؤنث في الأربعة، لأن «صورة» مؤنثة."""
+    assert f"{photo_verb('حُذف')} نهائياً {photo_count(1)}" == "حُذفت نهائياً صورة واحدة"
+    assert f"{photo_verb('حُذف')} نهائياً {photo_count(2)}" == "حُذفت نهائياً صورتان"
+    assert f"{photo_verb('حُذف')} نهائياً {photo_count(3)}" == "حُذفت نهائياً 3 صور"
+    assert f"{photo_verb('حُذف')} نهائياً {photo_count(11)}" == "حُذفت نهائياً 11 صورة"
+    assert f"و{photo_verb('نُقل')} {photo_count(2)} إلى السلة" == "ونُقلت صورتان إلى السلة"
+
+
+def test_a_masculine_noun_keeps_the_masculine_verb() -> None:
+    """«ملف» مذكر و«مجموعة» مؤنثة، والقاعدة واحدة تتبع المعدود."""
+    assert f"{verb_for('file', 'اختفى')} {file_count(2)}" == "اختفى ملفان"
+    assert f"{verb_for('file', 'اختفى')} {file_count(3)}" == "اختفى 3 ملفات"
+    assert f"{verb_for('group', 'تعذّر')} {group_count(2)}" == "تعذّرت مجموعتان"
+    assert f"{verb_for('group', 'تعذّر')} {group_count(3)}" == "تعذّرت 3 مجموعات"
+
+
+def test_an_unknown_counted_noun_is_refused() -> None:
+    with pytest.raises(KeyError):
+        verb_for("folder_of_something", "نُقل")
