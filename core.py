@@ -44,6 +44,14 @@ from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
+# قفل الملف: واجهتان مختلفتان تماماً. الفصل هنا مرة واحدة بـ sys.platform
+# لأن mypy يحلّل فرع المنصة التي يعمل عليها فقط، فيبقى نظيفاً على ويندوز
+# ولينكس معاً بدل أن يمرّ على لينكس ويُخفي عطلاً على ويندوز.
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 
 def _app_dir() -> Path:
     """مجلد البرنامج: مجلد الملف المصدر، أو مجلد الـ exe بعد التجميد.
@@ -278,14 +286,10 @@ class SingleInstance:
         # المقبض يبقى مفتوحاً ما دام القفل مطلوباً، فمدير السياق لا يصلح هنا
         handle = open(self.path, "a+b")  # noqa: SIM115
         try:
-            if os.name == "nt":
-                import msvcrt  # noqa: PLC0415
-
+            if sys.platform == "win32":
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             else:
-                import fcntl  # noqa: PLC0415
-
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             handle.close()
@@ -301,14 +305,10 @@ class SingleInstance:
         if self._handle is None:
             return
         try:
-            if os.name == "nt":
-                import msvcrt  # noqa: PLC0415
-
+            if sys.platform == "win32":
                 self._handle.seek(0)
-                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:
-                import fcntl  # noqa: PLC0415
-
                 fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
         except OSError:
             pass

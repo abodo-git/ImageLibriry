@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,9 @@ def test_a_partial_hash_match_never_deletes(tmp_path: Path) -> None:
     assert first.exists() and second.exists()
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="chmod لا يمنع القراءة على ويندوز، فالاختبار بلا معنى هناك"
+)
 def test_an_unreadable_member_blocks_the_whole_group(tmp_path: Path) -> None:
     first = noisy_image(tmp_path / "Data" / "d" / "2026-06-01_101010.jpg")
     second = tmp_path / "Data" / "d" / "2026-06-02_101010.jpg"
@@ -100,6 +104,40 @@ def test_an_unreadable_member_blocks_the_whole_group(tmp_path: Path) -> None:
         assert problems == [other]
     finally:
         second.chmod(0o600)
+
+
+def test_a_member_that_cannot_be_hashed_blocks_the_whole_group(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """نفس القاعدة، بطريقة تعمل على كل منصة: عضو تعذّرت قراءته يوقف المجموعة."""
+    import core as core_module
+
+    first = noisy_image(tmp_path / "Data" / "d" / "2026-06-01_101010.jpg")
+    second = tmp_path / "Data" / "d" / "2026-06-02_101010.jpg"
+    second.write_bytes(first.read_bytes())
+
+    library = Library(root=tmp_path)
+    keep = "d/2026-06-01_101010.jpg"
+    other = "d/2026-06-02_101010.jpg"
+    library.link_duplicates([keep, other])
+
+    real_hash = core_module.full_hash
+
+    def failing_hash(path: Path) -> str | None:
+        if Path(path).name == "2026-06-02_101010.jpg":
+            return None
+        return real_hash(path)
+
+    monkeypatch.setattr(core_module, "full_hash", failing_hash)
+
+    same, problems = library.verify_duplicate_group([keep, other])
+    assert same is False
+    assert problems == [other]
+
+    with pytest.raises(ValueError):
+        library.dedupe_group([keep, other], keep)
+    assert library.count("trashed") == 0
+    assert first.exists() and second.exists()
 
 
 def test_duplicate_groups_live_skips_trashed_members(tmp_path: Path) -> None:
