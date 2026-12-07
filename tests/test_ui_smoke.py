@@ -101,3 +101,4 @@ def test_all_screens_build(tmp_path: Path, monkeypatch) -> None:
     app.show_library()
 
     assert len(page.dialogs) == 5  # تسمية، حذف، نقل، ربط، تصنيف جديد
+

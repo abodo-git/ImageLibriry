@@ -1,0 +1,149 @@
+"""شاشة إضافة صورة جديدة."""
+
+from __future__ import annotations
+
+import contextlib
+from datetime import datetime
+from pathlib import Path
+
+import flet as ft
+
+from core import (
+    default_name,
+    parse_datetime_text,
+)
+from ui.base import ScreenBase
+from ui.theme import (
+    BORDER,
+    CARD,
+    MUTED,
+    TEXT,
+)
+
+
+class AddScreen(ScreenBase):
+    """شاشة إضافة صورة جديدة."""
+
+    def show_add_form(self, source: Path, date: datetime) -> None:
+        self.pending_source = source
+
+        name_field = ft.TextField(
+            label="اسم الصورة",
+            value=default_name(source, date),
+            border=self._input_border(),
+            filled=True,
+            fill_color=CARD,
+        )
+        date_field = ft.TextField(
+            label="التاريخ والوقت",
+            hint_text="YYYY-MM-DD HH:MM:SS",
+            value=date.strftime("%Y-%m-%d %H:%M:%S"),
+            text_align=ft.TextAlign.LEFT,
+            border=self._input_border(),
+            filled=True,
+            fill_color=CARD,
+        )
+        category_field = ft.Dropdown(
+            label="التصنيف",
+            value=("__date__" if self.active_category is None else self.active_category),
+            options=[
+                ft.DropdownOption(key="__date__", text="مجلد التاريخ (افتراضي)"),
+                ft.DropdownOption(key="", text="بدون تصنيف (الجذر)"),
+                *[
+                    ft.DropdownOption(key=category, text=category)
+                    for category in self.library.categories()
+                    if category
+                ],
+            ],
+            border=self._input_border(),
+        )
+
+        def cancel(_event) -> None:
+            self.show_library()
+
+        def save(_event) -> None:
+            parsed = parse_datetime_text(date_field.value or "")
+            if parsed is None:
+                date_field.error = "صيغة غير صحيحة، استخدم YYYY-MM-DD HH:MM:SS"
+                date_field.update()
+                return
+            entry = self.library.add_image(
+                source,
+                name_field.value or "",
+                parsed,
+                category=(None if category_field.value == "__date__" else category_field.value),
+            )
+            # مصغرة تلقائية: الإضافة تنتهي هنا، والقص خيار من شاشة التفاصيل.
+            with contextlib.suppress(OSError, ValueError):
+                self.library.ensure_thumbnail(entry)
+            self.show_library()
+            self._toast("تمت إضافة الصورة. يمكنك قص المصغرة من شاشة التفاصيل.")
+
+        self.root.content = self._scrolling_shell(
+            self._back_row("إضافة صورة", cancel),
+            ft.Container(
+                bgcolor=CARD,
+                border_radius=18,
+                border=ft.Border.all(1, BORDER),
+                padding=ft.Padding.all(16),
+                content=ft.Row(
+                    [
+                        ft.Container(
+                            expand=3,
+                            height=340,
+                            border_radius=12,
+                            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                            bgcolor="#0B1220",
+                            content=ft.Image(
+                                src=str(source),
+                                fit=ft.BoxFit.CONTAIN,
+                                expand=True,
+                            ),
+                        ),
+                        ft.Column(
+                            [
+                                ft.Text(
+                                    "بيانات الصورة",
+                                    size=16,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=TEXT,
+                                ),
+                                name_field,
+                                date_field,
+                                category_field,
+                                ft.Text(
+                                    "يُستخرج التاريخ تلقائياً من اسم الملف إن أمكن.",
+                                    size=11,
+                                    color=MUTED,
+                                ),
+                                ft.Row(
+                                    [
+                                        ft.FilledButton(
+                                            "حفظ ومتابعة",
+                                            icon=ft.Icons.CHECK,
+                                            on_click=save,
+                                            style=self._button_style(),
+                                        ),
+                                        ft.OutlinedButton(
+                                            "إلغاء",
+                                            on_click=cancel,
+                                            style=self._outline_style(),
+                                        ),
+                                    ],
+                                    wrap=True,
+                                    spacing=10,
+                                ),
+                            ],
+                            expand=2,
+                            spacing=14,
+                        ),
+                    ],
+                    spacing=18,
+                ),
+            ),
+        )
+        self.page.update()
+
+    # ------------------------------------------------------------------
+    # شاشة التفاصيل
+    # ------------------------------------------------------------------

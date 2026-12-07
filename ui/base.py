@@ -1,0 +1,296 @@
+"""الحالة المشتركة بين الشاشات، والمساعدات التي تستخدمها كلها."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import flet as ft
+
+from core import (
+    Entry,
+    Library,
+)
+from thumbs import ThumbWorker
+from ui.theme import (
+    BG,
+    BORDER,
+    DANGER,
+    PRIMARY,
+    TEXT,
+)
+
+
+class ScreenBase:
+    """يعلن ما تتشاركه الشاشات، ويعرّف المساعدات المشتركة."""
+
+    _background_scan: Any
+    _card_slots: Any
+    _crop_dims: Any
+    _crop_source: Any
+    _crop_start: Any
+    _exclude: Any
+    _loaded: Any
+    _on_add: Any
+    _refresh_after_background: Any
+    _search_timer: Any
+    _selection: Any
+    _start_background_scan: Any
+    _total: Any
+    active_category: Any
+    count_text: Any
+    crop_rect: Any
+    current: Any
+    file_picker: Any
+    grid: Any
+    hide_duplicates: Any
+    instance_lock: Any
+    library: Library
+    list_area: Any
+    page: ft.Page
+    pending_source: Any
+    query: Any
+    return_to_detail: Any
+    root: Any
+    search_field: Any
+    selection_label: Any
+    thumbs: ThumbWorker
+
+    def _configure_page(self) -> None:
+        page = self.page
+        page.title = "مكتبة الصور"
+        page.rtl = True
+        page.padding = 0
+        page.bgcolor = BG
+        page.theme_mode = ft.ThemeMode.LIGHT
+        page.window.width = 1200
+        page.window.height = 850
+        page.window.min_width = 920
+        page.window.min_height = 640
+
+    def _toast(self, message: str, error: bool = False) -> None:
+        self.page.show_dialog(
+            ft.SnackBar(
+                content=ft.Text(message, color="#FFFFFF"),
+                bgcolor=DANGER if error else "#0F172A",
+            )
+        )
+
+    def _toast_undo(self, message: str, on_undo) -> None:
+        """رسالة قصيرة مع زر تراجع: الحذف لا يصبح نهائياً بلا رجعة."""
+        self.page.show_dialog(
+            ft.SnackBar(
+                content=ft.Text(message, color="#FFFFFF"),
+                bgcolor="#0F172A",
+                action="تراجع",
+                on_action=lambda _event: on_undo(),
+                duration=10000,
+            )
+        )
+
+    def _error(self, message: str) -> None:
+        self._toast(message, error=True)
+
+    # ------------------------------------------------------------------
+    # أدوات بناء مشتركة
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _button_style(
+        color: str = PRIMARY, radius: int = 12, text_color: str = "#FFFFFF"
+    ) -> ft.ButtonStyle:
+        return ft.ButtonStyle(
+            bgcolor=color,
+            color=text_color,
+            shape=ft.RoundedRectangleBorder(radius=radius),
+            padding=ft.Padding.symmetric(horizontal=18, vertical=14),
+        )
+
+    @staticmethod
+    def _outline_style(radius: int = 12) -> ft.ButtonStyle:
+        return ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=radius),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+        )
+
+    @staticmethod
+    def _input_border(radius: int = 12) -> dict:
+        """حدود حقول الإدخال العادية وعند التركيز (بديل الخصائص المهجورة)."""
+        return {
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                border_radius=radius, side=ft.BorderSide(1, BORDER)
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                border_radius=radius, side=ft.BorderSide(2, PRIMARY)
+            ),
+        }
+
+    def _page_shell(self, *controls: ft.Control, scroll: bool = False) -> ft.Container:
+        """إطار موحّد لكل شاشة، مع تمرير اختياري عند ضيق النافذة."""
+        return ft.Container(
+            expand=True,
+            padding=ft.Padding.all(22),
+            content=ft.Column(
+                list(controls),
+                expand=True,
+                spacing=16,
+                scroll=ft.ScrollMode.AUTO if scroll else None,
+            ),
+        )
+
+    def _scrolling_shell(self, *controls: ft.Control) -> ft.Container:
+        """إطار قابل للتمرير، مناسب للنماذج والشاشات ذات الارتفاع الثابت."""
+        return self._page_shell(*controls, scroll=True)
+
+    def _back_row(self, title: str, on_back, extra: list[ft.Control] | None = None):
+        return ft.Row(
+            [
+                ft.TextButton(
+                    "رجوع",
+                    icon=ft.Icons.ARROW_FORWARD,
+                    on_click=on_back,
+                    style=ft.ButtonStyle(color=TEXT),
+                ),
+                ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=TEXT),
+                ft.Container(expand=True),
+                *(extra or []),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    # ------------------------------------------------------------------
+    # الشاشة الرئيسية: المكتبة
+    # ------------------------------------------------------------------
+
+    # -- توقيعات الشاشات الأخرى: ينفّذها كل صنف في وحدته --
+
+    def _dedupe_scan(self) -> None:
+        raise NotImplementedError
+    def show_library(self) -> None:
+        raise NotImplementedError
+
+    def _build_alerts(self) -> list[ft.Control]:
+        raise NotImplementedError
+
+    @staticmethod
+    def _alert(message: str, *, bgcolor: str, color: str, icon: ft.IconData) -> ft.Control:
+        raise NotImplementedError
+
+    def _build_header(self) -> ft.Control:
+        raise NotImplementedError
+
+    def _build_sidebar(self) -> ft.Control:
+        raise NotImplementedError
+
+    def _category_tile(
+        self, category: str | None, label: str, count: int, icon: ft.IconData
+    ) -> ft.Control:
+        raise NotImplementedError
+
+    def _select_category(self, category: str | None) -> None:
+        raise NotImplementedError
+
+    def _scope_label(self) -> str:
+        raise NotImplementedError
+
+    def _on_create_category(self, _event) -> None:
+        raise NotImplementedError
+
+    def _on_search(self, event: ft.Event[ft.TextField]) -> None:
+        raise NotImplementedError
+
+    def _apply_search(self) -> None:
+        raise NotImplementedError
+
+    def _on_toggle_duplicates(self, event) -> None:
+        raise NotImplementedError
+
+    def _refresh_list(self, update: bool = True) -> None:
+        raise NotImplementedError
+
+    def _append_page(self, update: bool = True) -> None:
+        raise NotImplementedError
+
+    def _sync_list_area(self) -> None:
+        raise NotImplementedError
+
+    def _footer(self) -> ft.Control:
+        raise NotImplementedError
+
+    def _load_more(self) -> None:
+        raise NotImplementedError
+
+    def _on_grid_scroll(self, event) -> None:
+        raise NotImplementedError
+
+    def _empty_state(self) -> ft.Control:
+        raise NotImplementedError
+
+    def _card(self, entry: Entry) -> ft.Control:
+        raise NotImplementedError
+
+    def _entry_for_thumb(self, rel_path: str) -> Entry | None:
+        raise NotImplementedError
+
+    def _on_thumb_ready(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _on_refresh(self, _event) -> None:
+        raise NotImplementedError
+
+    def show_detail(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _rename_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _delete_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _move_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _duplicate_chip(self, other: Entry) -> ft.Control:
+        raise NotImplementedError
+
+    def _open_link_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def show_add_form(self, source: Path, date: datetime) -> None:
+        raise NotImplementedError
+
+    def _undo_trash(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _trash_dialog(self) -> None:
+        raise NotImplementedError
+
+    def _restore_from_trash_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def _purge_from_trash_dialog(self, entry: Entry) -> None:
+        raise NotImplementedError
+
+    def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
+        raise NotImplementedError
+
+    def _clamp(self, value: float, upper: int) -> float:
+        raise NotImplementedError
+
+    def _crop_pan_start(self, event: ft.DragStartEvent) -> None:
+        raise NotImplementedError
+
+    def _crop_pan_update(self, event: ft.DragUpdateEvent) -> None:
+        raise NotImplementedError
+
+    def _update_selection(
+        self, left: float, top: float, right: float, bottom: float, refresh: bool = True
+    ) -> None:
+        raise NotImplementedError
+
+    def _select_all(self, _event) -> None:
+        raise NotImplementedError
+
+    def _select_square(self, _event) -> None:
+        raise NotImplementedError
