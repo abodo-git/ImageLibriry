@@ -15,6 +15,7 @@ from core import (
     format_date_ltr,
     parse_timestamp,
     photo_count,
+    progress_count,
     result_count,
 )
 from ui.base import ScreenBase
@@ -1260,16 +1261,47 @@ class LibraryScreen(ScreenBase):
         self._toast(f"أُعيد فحص {photo_count(cleared)} تعذّرت مصغرتها")
 
     def _on_refresh(self, _event) -> None:
-        added = self.library.scan()
-        self.show_library()
-        report = self.library.last_scan
-        if report is not None and report.trouble:
-            # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
-            self._toast(report.trouble)
-        elif added:
-            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
+        """تحديث المكتبة في خيط، مع تقدّم وإيقاف.
+
+        كان الفحص يمشي على خيط الرسم: زر التحديث مع مئة ألف صورة يعني نافذة
+        متجمدة بلا كلمة. وهو الزر الذي يُضغط أكثر من غيره.
+        """
+        bar, count, name, stop = self.progress_dialog("تحديث المكتبة", 0)
+        count.value = "جارٍ سرد ملفات Data …"
+        name.value = ""
+
+        def progress(done: int, total: int, label: str) -> None:
+            bar.value = (done / total) if total else None
+            count.value = progress_count(done, total) if total else "جارٍ الفحص …"
+            name.value = label
+            name.tooltip = label or None
+            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+                self.page.update()
+
+        def work() -> None:
+            added = self.library.scan(should_stop=stop.is_set, progress=progress)
+            self.page.pop_dialog()
+            self.show_library()
+            report = self.library.last_scan
+            if report is not None and report.cancelled:
+                self._toast(
+                    f"أُوقف الفحص بعد {progress_count(report.checked, report.planned)}،"
+                    " وما فُحص محفوظ. أعد التحديث لإكمال الباقي"
+                )
+                return
+            if report is not None and report.trouble:
+                # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
+                self._toast(report.trouble)
+            elif added:
+                self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
+            else:
+                self._toast("تم الفحص: لا صور جديدة")
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            work()
         else:
-            self._toast("تم الفحص: لا صور جديدة")
+            runner(work)
 
     # ------------------------------------------------------------------
     # إضافة صورة

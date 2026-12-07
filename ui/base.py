@@ -32,6 +32,18 @@ def failed_name(report) -> str:
     return isolate_ltr(report.failure_name) if report.failure_name else "الصور"
 
 
+def rtl_progress_bar(value: float | None = 0) -> ft.ProgressBar:
+    """شريط تقدّم يمتلئ من اليمين، كما يُقرأ العربي.
+
+    Flet يملأ الشريط من اليسار ولو كانت الصفحة اتجاهها عربي: قيس على الشاشة
+    عند 50% وعند 90%، فكان الجزء الممتلئ ملتصقاً بالطرف الأيسر والفراغ على
+    اليمين، وهو عكس ما يتوقعه من يقرأ من اليمين. ``rtl=True`` على الشريط نفسه
+    يقلبه، فيصير الامتلاء من اليمين. كل شريط في التطبيق يُبنى من هنا، فإذا
+    احتاج حوار جديد شريطاً لم يعد إلى الاتجاه المعاكس سهواً.
+    """
+    return ft.ProgressBar(value=value, color=PRIMARY, bgcolor=BORDER, rtl=True)
+
+
 class ScreenBase:
     """يعلن ما تتشاركه الشاشات، ويعرّف المساعدات المشتركة."""
 
@@ -135,7 +147,7 @@ class ScreenBase:
         مستقل، من اليسار، مقطوع بعلامة، ونصه الكامل في التلميح.
         """
         stop = threading.Event()
-        bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
+        bar = rtl_progress_bar(0)
         count = ft.Text(progress_count(0, total), size=12, color=MUTED)
         name = ft.Text(
             "",

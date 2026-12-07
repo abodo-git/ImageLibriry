@@ -15,9 +15,9 @@ from pathlib import Path
 import flet as ft
 
 from core import ImportReport, photo_count, progress_count
-from ui.base import ScreenBase
+from ui.base import ScreenBase, rtl_progress_bar
 from ui.labels import files_label
-from ui.theme import ACCENT, MUTED, PRIMARY, TEXT
+from ui.theme import ACCENT, MUTED, TEXT
 
 
 class BulkImportScreen(ScreenBase):
@@ -63,7 +63,7 @@ class BulkImportScreen(ScreenBase):
     def _start_import(self, source: Path) -> None:
         """يفتح حوار التقدّم ثم ينسخ في خيط منفصل، فلا تتجمد النافذة."""
         self._import_stop = threading.Event()
-        self._import_bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
+        self._import_bar = rtl_progress_bar(0)
         self._import_status = ft.Text("جارٍ فحص المجلد …", size=12, color=MUTED)
         self.page.show_dialog(
             ft.AlertDialog(

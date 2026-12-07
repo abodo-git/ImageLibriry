@@ -587,6 +587,20 @@ def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
     return f"{size}:{digest.hexdigest()}"
 
 
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    """حالة الملف الرخيصة: الحجم وتاريخ التعديل بالنانوثانية.
+
+    تُسأل قبل قراءة كاملة وبعدها: إن تطابقت فالبصمة المحفوظة تصلح للملف نفسه
+    الذي بين أيدينا، فلا يُقرأ مرة ثانية قبل النقل. وإن اختلفت فالحفظ قديم
+    ويُعاد الحساب.
+    """
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_size, info.st_mtime_ns)
+
+
 def full_hash(path: Path) -> str | None:
     """بصمة كاملة للملف. مطلوبة قبل أي حذف بدعوى التكرار."""
     digest = hashlib.sha256()
@@ -923,10 +937,31 @@ class GroupVerdict:
     ok: bool = False
     unreadable: list[str] = field(default_factory=list)
     differing: list[str] = field(default_factory=list)
+    # البصمة الكاملة لكل مسار، وحالة الملف (الحجم والتعديل) لحظة قراءته.
+    # تُحفظ حتى لا يُعاد قراءة ملف لم يتغيّر عند النقل بعد المراجعة.
+    digests: dict[str, str] = field(default_factory=dict)
+    stamps: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     @property
     def problems(self) -> list[str]:
         return self.unreadable + self.differing
+
+
+class GroupRefused(ValueError):
+    """مجموعة رفضت النقل، ومعها الحكم الذي رفضها.
+
+    الرسالة التي تُقرأ للمستخدم تُبنى من الحكم بأسماء الصور، لا من نص استثناء
+    فيه مسارات خام داخل جملة عربية.
+    """
+
+    def __init__(self, verdict: GroupVerdict) -> None:
+        self.verdict = verdict
+        reason = (
+            "تعذّرت قراءة بعض الصور"
+            if verdict.unreadable
+            else "البصمة الكاملة لا تتطابق"
+        )
+        super().__init__(reason)
 
 
 @dataclass
@@ -1549,13 +1584,18 @@ class Library:
         self._dirs = sorted(dirs)
         return found
 
-    def scan(self) -> int:
+    def scan(
+        self,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> int:
         """يزامن الفهرس مع مجلد Data ويعيد عدد الصور الجديدة.
 
         لا يحذف شيئاً: الملفات التي اختفت تُعلَّم ``missing`` فقط، وإذا كان
         مجلد Data غير متاح لا يُلمس الفهرس إطلاقاً. ولا يغيّر تاريخاً محفوظاً.
         """
-        return self._scan(force=False).added
+        return self._scan(force=False, should_stop=should_stop, progress=progress).added
 
     def rescan_from_disk(
         self, should_stop: Callable[[], bool] | None = None
@@ -1571,7 +1611,10 @@ class Library:
         return self._scan(force=True, should_stop=should_stop)
 
     def _scan(
-        self, force: bool, should_stop: Callable[[], bool] | None = None
+        self,
+        force: bool,
+        should_stop: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> ScanReport:
         report = ScanReport()
         self.data_available = self.data_dir.is_dir()
@@ -1626,6 +1669,8 @@ class Library:
                     report.vanished += 1
                     continue
                 report.checked += 1
+                if progress is not None:
+                    progress(report.checked, report.planned, rel_path)
                 if row is None:
                     # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
                     # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
@@ -2323,24 +2368,43 @@ class Library:
             [entry.rel_path for entry in group] for group in self.duplicate_groups_live()
         ]
 
-    def verify_duplicate_group(self, group: list[str]) -> GroupVerdict:
+    def verify_duplicate_group(
+        self, group: list[str], known: GroupVerdict | None = None
+    ) -> GroupVerdict:
         """هل كل أعضاء المجموعة متطابقون فعلاً بالبصمة الكاملة؟
 
         البصمة الجزئية (الحجم وأول 128 كيلوبايت) تجمع الصور، والبصمة الكاملة
         وحدها تسمح بالحذف. صورة تعذّرت قراءتها مشكلة، لا تطابق.
+
+        ``known`` حكم سابق على المجموعة نفسها: بصمته تُقبل للملف الذي لم تتغيّر
+        حالته (الحجم وتاريخ التعديل) منذ قراءته كاملة، ويُعاد قراءة ما تغيّر
+        فقط. فالحذف يبقى على بصمة كاملة قُرئت من الملف الذي بين أيدينا الآن،
+        والقراءة الثانية لا تتكرر بلا سبب.
         """
         digests: dict[str, str] = {}
+        stamps: dict[str, tuple[int, int]] = {}
         unreadable: list[str] = []
         for rel_path in group:
             entry = self.entries.get(rel_path)
             if entry is None:
                 unreadable.append(rel_path)
                 continue
+            stamp = file_stamp(entry.path)
+            if (
+                stamp is not None
+                and known is not None
+                and known.stamps.get(rel_path) == stamp
+                and rel_path in known.digests
+            ):
+                digests[rel_path] = known.digests[rel_path]
+                stamps[rel_path] = stamp
+                continue
             digest = full_hash(entry.path)
-            if digest is None:
+            if digest is None or stamp is None:
                 unreadable.append(rel_path)
                 continue
             digests[rel_path] = digest
+            stamps[rel_path] = stamp
         if unreadable:
             return GroupVerdict(ok=False, unreadable=unreadable)
         if len(set(digests.values())) != 1:
@@ -2349,30 +2413,26 @@ class Library:
                 ok=False,
                 differing=[path for path, digest in digests.items() if digest != first],
             )
-        return GroupVerdict(ok=True)
+        return GroupVerdict(ok=True, digests=digests, stamps=stamps)
 
-    def dedupe_group(self, group: list[str], keep: str) -> int:
+    def dedupe_group(
+        self, group: list[str], keep: str, known: GroupVerdict | None = None
+    ) -> int:
         """ينقل بقية أعضاء مجموعة التكرار إلى السلة، بعد تحقق كامل أولاً.
 
         لا ينقل شيئاً إذا لم تتطابق البصمات الكاملة: بصمة جزئية قد تجمع صورتين
         مختلفتين، والحذف على بصمة جزئية غير مسموح مهما قال الفهرس. النقل إلى
-        السلة يجعل العملية قابلة للتراجع.
+        السلة يجعل العملية قابلة للتراجع. ``known`` هو حكم المراجعة السابق، فلا
+        تُقرأ الملفات التي لم تتغيّر مرة ثانية.
         """
         live = [path for path in group if self.row(path) is not None]
         if len(live) < 2:
             raise ValueError("المجموعة أقل من صورتين")
         if keep not in live:
             raise ValueError("الصورة المحفوظة ليست من المجموعة")
-        verdict = self.verify_duplicate_group(live)
+        verdict = self.verify_duplicate_group(live, known=known)
         if not verdict.ok:
-            reason = (
-                "تعذّرت قراءة بعض الصور"
-                if verdict.unreadable
-                else "البصمة الكاملة لا تتطابق"
-            )
-            raise ValueError(
-                f"{reason}، فلم يُنقل شيء: " + "، ".join(verdict.problems)
-            )
+            raise GroupRefused(verdict)
         moved = 0
         for rel_path in live:
             if rel_path == keep:
