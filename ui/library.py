@@ -70,16 +70,24 @@ def ltr(text: str) -> str:
     return f"\u2066{text}\u2069"
 
 
-def elide_middle(text: str, limit: int = 72) -> str:
+def elide_middle(text: str, limit: int = 72, keep_head: str = "") -> str:
     """يختصر طويل المسارات من وسطه، فيبقى الجذر واسم الملف ظاهرين.
 
     مسار بلا أوله لا يدل على شيء، ومسار بلا اسم ملفه كذلك. القطع من الوسط
     يحفظ الطرفين، والنقاط تقول إن شيئاً حُذف.
+
+    الفاصل يُبحث عنه بالفاصلين معاً: على ويندوز المسار بشرطة معكوسة، وقطع
+    على "/" وحده كان سيعدّ المسار كله اسماً واحداً فيقصر الرأس على ثمانية
+    أحرف ويكرّر المسار في السطر. و``keep_head`` يضمن بقاء جذر المكتبة كما
+    يسمّيه النظام، فلا يبدأ السطر من منتصف جذر طويل.
     """
     if len(text) <= limit:
         return text
-    name = text.rsplit("/", 1)[-1]
-    head = max(limit - len(name) - 1, 8)
+    separator = max(text.rfind("/"), text.rfind("\\")) + 1
+    name = text[separator:]
+    head = max(limit - len(name) - 1, len(keep_head), 8)
+    if head + len(name) + 1 >= len(text):
+        return text
     return f"{text[:head]}\u2026{name}"
 
 
@@ -235,6 +243,7 @@ class LibraryScreen(ScreenBase):
                     color="#991B1B",
                     icon=ft.Icons.BROKEN_IMAGE_OUTLINED,
                     detail=str(self.library.data_dir / first_path),
+                    detail_head=str(self.library.data_dir),
                     action=ft.TextButton(
                         "إعادة المحاولة",
                         icon=ft.Icons.REFRESH,
@@ -264,6 +273,7 @@ class LibraryScreen(ScreenBase):
         icon: ft.IconData,
         action: ft.Control | None = None,
         detail: str | None = None,
+        detail_head: str = "",
     ) -> ft.Control:
         row: list[ft.Control] = [
             ft.Icon(icon, size=18, color=color),
@@ -285,7 +295,7 @@ class LibraryScreen(ScreenBase):
                     ft.Container(
                         alignment=ft.Alignment.CENTER_LEFT,
                         content=ft.Text(
-                            ltr(elide_middle(detail)),
+                            ltr(elide_middle(detail, keep_head=detail_head)),
                         size=11,
                         color=color,
                         text_align=ft.TextAlign.LEFT,

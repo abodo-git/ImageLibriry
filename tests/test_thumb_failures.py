@@ -258,7 +258,8 @@ def test_path_line_is_left_aligned_and_carries_the_full_path(app) -> None:
     assert "\u2066" in line.value and "\u2069" in line.value
     # مسار طويل يُختصر من وسطه: يبدأ بالجذر وينتهي باسم الملف، والنقاط تقول ذلك
     assert "2026-01-01_030405.jpg" in line.value
-    assert line.value.lstrip("\u2066").startswith("/")
+    # الجذر كما يسمّيه النظام: "/tmp/..." هنا و"C:\\..." على ويندوز
+    assert line.value.lstrip("\u2066").startswith(str(library.data_dir))
     assert "…" in line.value
 
     wrappers = [
@@ -269,11 +270,16 @@ def test_path_line_is_left_aligned_and_carries_the_full_path(app) -> None:
     assert wrappers and wrappers[0].alignment == ft.Alignment.CENTER_LEFT
 
 
-def test_elide_middle_keeps_the_root_and_the_file_name() -> None:
-    path = "/tmp/" + "مجلد-طويل/" * 8 + "2026-12-07_02262.jpg"
-    short = elide_middle(path)
-    assert len(short) < len(path)
-    assert "…" in short
-    assert short.startswith("/tmp/")
-    assert short.endswith("2026-12-07_02262.jpg")
-    assert elide_middle("/a/b.jpg") == "/a/b.jpg"
+def test_elide_middle_keeps_the_root_and_the_file_name(tmp_path: Path) -> None:
+    """القص لا يفترض فاصلاً واحداً: على ويندوز المسار بشرطة معكوسة."""
+    name = "2026-12-07_02262.jpg"
+    for root, separator in (("/root/library", "/"), ("C:\\root\\library", "\\")):
+        path = root + separator + (("مجلد-طويل" + separator) * 8) + name
+        short = elide_middle(path, keep_head=root)
+        assert len(short) < len(path)
+        assert "…" in short
+        assert short.startswith(root)
+        assert short.endswith(name)
+        # الرأس المرئي بداية حقيقية للمسار لا خليط منه
+        assert path.startswith(short.split("…")[0])
+    assert elide_middle(str(tmp_path / "b.jpg")) == str(tmp_path / "b.jpg")
