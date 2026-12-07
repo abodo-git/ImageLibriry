@@ -1,8 +1,9 @@
 name: Windows build
 
+# Only a tag builds a release, and only a manual dispatch checks a candidate branch. A push to main is
+# the same tree the branch gate already passed, so it does not need a run of its own.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -12,9 +13,6 @@ permissions:
 jobs:
   gate:
     name: Tests, ruff, mypy
-    # A push to main is the same tree the branch gate already passed, so it would spend a full Windows
-    # run for nothing. Tags still build, and a manual dispatch still checks a candidate branch.
-    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +30,6 @@ jobs:
   build:
     name: Standalone exe
     needs: gate
-    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,9 +59,48 @@ jobs:
           name: ImageLibrary-windows
           path: dist/ImageLibrary.exe
           if-no-files-found: error
-      - name: Attach it to the release
+      # A published binary must not change under a link somebody already has. If the release already
+      # carries the asset, this leaves it exactly as published and writes both hashes into the run
+      # summary, so a reader of the run can tell that the asset is the older build of this commit.
+      - name: Publish the exe, or say why it was left alone
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/ImageLibrary.exe
-          generate_release_notes: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          NEW=$(sha256sum dist/ImageLibrary.exe | cut -d' ' -f1)
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'ImageLibrary.exe'; then
+            mkdir -p "$RUNNER_TEMP/published"
+            gh release download "$TAG" --pattern ImageLibrary.exe --dir "$RUNNER_TEMP/published" --clobber
+            OLD=$(sha256sum "$RUNNER_TEMP/published/ImageLibrary.exe" | cut -d' ' -f1)
+            {
+              echo "### The release asset was not replaced"
+              echo ""
+              echo "\`$TAG\` already carried \`ImageLibrary.exe\`, so the published binary was left as it is."
+              echo ""
+              echo "| binary | sha256 |"
+              echo "| --- | --- |"
+              echo "| published, kept | \`$OLD\` |"
+              echo "| built now, discarded | \`$NEW\` |"
+              echo ""
+              if [ "$OLD" = "$NEW" ]; then
+                echo "The two match: the published asset is byte for byte this build."
+              else
+                echo "The two differ: the published asset is an earlier build of this commit."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh release upload "$TAG" dist/ImageLibrary.exe
+            {
+              echo "### Published the exe"
+              echo ""
+              echo "| binary | sha256 |"
+              echo "| --- | --- |"
+              echo "| published | \`$NEW\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
