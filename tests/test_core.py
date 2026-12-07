@@ -953,3 +953,45 @@ def test_resolve_library_root_takes_a_library_a_data_folder_or_a_new_one(
     fresh = tmp_path / "fresh"
     fresh.mkdir()
     assert core.resolve_library_root(fresh) == fresh
+
+
+def test_the_preview_is_a_capped_jpeg_and_old_pngs_are_cleaned(tmp_path: Path) -> None:
+    """المعاينة صورة شاشة: JPEG بحد 1600، ونسخة PNG القديمة تُمسح معها."""
+    folder = tmp_path / "Data" / "d"
+    folder.mkdir(parents=True)
+    Image.new("RGB", (3000, 2000), (40, 80, 120)).save(folder / "صورة.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+
+    preview = library.preview_path(entry)
+    assert preview.suffix == ".jpg"
+    with Image.open(preview) as image:
+        assert max(image.size) == 1600
+
+    # ملف PNG من النسخة القديمة: يُمسح عند كتابة المعاينة الجديدة
+    legacy = library.preview_dir / f"{preview.name.split('-')[0]}-legacy.png"
+    legacy.write_bytes(b"old")
+    preview.unlink()
+    library.preview_path(entry)
+    assert not legacy.exists()
+    library.close()
+
+
+def test_clearing_the_preview_cache_frees_space_and_spares_the_photos(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "Data" / "d"
+    folder.mkdir(parents=True)
+    Image.new("RGB", (1200, 800), (10, 90, 40)).save(folder / "صورة.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.preview_path(entry)
+
+    count, size = library.preview_stats()
+    assert count == 1 and size > 0
+    assert library.clear_previews() == (count, size)
+    assert library.preview_stats() == (0, 0)
+    assert entry.path.exists()  # الأصل لم يُمسّ
+    # ويُعاد بناؤها عند الطلب
+    assert library.preview_path(entry).exists()
+    library.close()

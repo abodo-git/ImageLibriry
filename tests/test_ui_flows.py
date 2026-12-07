@@ -838,3 +838,20 @@ def test_a_folder_that_cannot_be_opened_keeps_the_current_library(
     finally:
         instance.thumbs.stop()
         instance.library.close()
+
+
+def test_the_folder_dialog_offers_to_clear_the_preview_cache(app) -> None:
+    """سؤال "لماذا مجلد المكتبة كبير" يُجاب في المكان الذي يُقرأ فيه الحجم."""
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    library.preview_path(entry)
+
+    instance.open_library_dialog()
+    dialog = page.dialogs[-1]
+    rows = [control for control in dialog.content.controls if isinstance(control, ft.Row)]
+    assert rows, "لا صف للمعاينات في حوار مجلد المكتبة"
+    buttons = [item for item in rows[0].controls if isinstance(item, ft.TextButton)]
+    assert buttons and buttons[0].content == "تنظيف"
+
+    instance._clear_previews(None)
+    assert library.preview_stats() == (0, 0)

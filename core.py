@@ -189,6 +189,11 @@ HASH_SAMPLE = 128 * 1024
 # أكبر بذلك الفرق.
 THUMB_SIZE = 600
 CARD_SIZE = 320
+# المعاينة تُعرض على الشاشة فقط: PNG كان يضاعف حجمها ثلاث مرات على صور
+# حقيقية، وJPEG عند 88 لا يُظهر فرقاً محسوساً عند هذا المقاس (قياس:
+# 47 dB عند 1600، و50 dB عند مقاس العرض).
+PREVIEW_SIZE = 1600
+PREVIEW_QUALITY = 88
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -1810,19 +1815,27 @@ class Library:
     # -- المصغرات ---------------------------------------------------------
 
     def _preview_files(self, entry: Entry) -> list[Path]:
-        """كل نسخ المعاينة لهذه الصورة، لأن الاسم يحمل بصمة المحتوى."""
+        """كل نسخ المعاينة لهذه الصورة، أياً كان امتدادها.
+
+        البحث بلا امتداد مقصود: النسخ القديمة كُتبت PNG، فلو بحثنا عن ``.jpg``
+        فقط لبقيت ملفات PNG القديمة على القرص إلى الأبد.
+        """
         key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
-        return list(self.preview_dir.glob(f"{key}*.png"))
+        return [path for path in self.preview_dir.glob(f"{key}*") if path.is_file()]
 
     def _delete_previews(self, entry: Entry) -> None:
         for path in self._preview_files(entry):
             path.unlink(missing_ok=True)
 
-    def preview_path(self, entry: Entry, max_side: int = 1600) -> Path:
+    def preview_path(self, entry: Entry, max_side: int = PREVIEW_SIZE) -> Path:
         """نسخة معاينة مصحّحة الاتجاه، باسم يحمل بصمة محتواها.
 
         نفس سبب اسم البطاقة: الواجهة تخزّن الصورة حسب مصدرها، فاسم ثابت يعني
         صورة قديمة تبقى بعد إعادة القص.
+
+        الصيغة JPEG لأن المعاينة صورة فوتوغرافية تُعرض على الشاشة: PNG صيغة
+        صحيحة لمعاينة قد تحمل شفافية، وخاطئة لصورة كاميرا، فتكبّرها ثلاث مرات
+        بلا فائدة مرئية. الحد 1600 لم يكن المشكلة قط.
         """
         self.preview_dir.mkdir(parents=True, exist_ok=True)
         key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
@@ -1833,26 +1846,45 @@ class Library:
             source_mtime = entry.path.stat().st_mtime
         except OSError:
             source_mtime = 0
-        for existing in self.preview_dir.glob(f"{prefix}-*.png"):
+        for existing in self.preview_dir.glob(f"{prefix}-*.jpg"):
             if existing.stat().st_mtime >= source_mtime and existing.stat().st_size > 0:
                 return existing
 
         with Image.open(entry.path) as image:
             picture = adjusted_picture(image, rotation, tilt)
             picture.thumbnail((max_side, max_side))
-            if picture.mode not in ("RGB", "RGBA"):
-                picture = picture.convert("RGBA")
+            # JPEG لا يحمل شفافية: الشفافية تُسطَّح على أبيض كما في المصغرة.
+            picture = self._flatten(picture)
             buffer = io.BytesIO()
-            picture.save(buffer, "PNG")
+            picture.save(buffer, "JPEG", quality=PREVIEW_QUALITY, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
-        output = self.preview_dir / f"{prefix}-{digest}.png"
+        output = self.preview_dir / f"{prefix}-{digest}.jpg"
         if not output.exists():
             output.write_bytes(data)
         for stale in self._preview_files(entry):
             if stale != output:
                 stale.unlink(missing_ok=True)
         return output
+
+    def preview_stats(self) -> tuple[int, int]:
+        """عدد ملفات المعاينة وحجمها بالبايت، لعرضهما قبل التنظيف."""
+        if not self.preview_dir.is_dir():
+            return (0, 0)
+        files = [path for path in self.preview_dir.glob("*") if path.is_file()]
+        return (len(files), sum(path.stat().st_size for path in files))
+
+    def clear_previews(self) -> tuple[int, int]:
+        """يحذف كل المعاينات المؤقتة ويعيد (العدد، البايتات المحررة).
+
+        المعاينة تُبنى عند الطلب من الأصل، فحذفها لا يفقد شيئاً: هو فقط
+        الإجابة على "مجلد المكتبة صار أكبر من صوري".
+        """
+        count, size = self.preview_stats()
+        for path in self.preview_dir.glob("*"):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+        return (count, size)
 
     def thumbnail_path_for(self, rel_path: str) -> Path:
         """مسار المصغرة لصورة، لا يتشاركه ملفان أبداً.

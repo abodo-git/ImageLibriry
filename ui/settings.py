@@ -25,6 +25,24 @@ from ui.base import ScreenBase
 from ui.theme import ACCENT, MUTED, TEXT
 
 
+def _files_label(count: int) -> str:
+    """جمع عربي سليم: ملف واحد، ثلاثة ملفات، أحد عشر ملفاً."""
+    if count == 1:
+        return "ملف واحد"
+    if 2 <= count <= 10:
+        return f"{count} ملفات"
+    return f"{count} ملفاً"
+
+
+def _size_label(size: int) -> str:
+    """حجم مقروء بالعربية: كيلوبايت أو ميجابايت."""
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} ميجابايت"
+    if size >= 1024:
+        return f"{round(size / 1024)} كيلوبايت"
+    return f"{size} بايت"
+
+
 class SettingsScreen(ScreenBase):
     """حوار مجلد المكتبة: عرض المسار، إنشاء، اختيار، وحفظ الاختيار."""
 
@@ -54,6 +72,28 @@ class SettingsScreen(ScreenBase):
                     "اختر مجلداً آخر لنقل المكتبة إلى قرص أو مجلد مختلف.",
                     size=12,
                     color=MUTED,
+                )
+            )
+        previews, preview_bytes = self.library.preview_stats()
+        if previews:
+            # التنظيف هنا لأنه سؤال عن حجم مجلد المكتبة، والمكان الذي يقرأ
+            # فيه المستخدم الحجم هو المكان الذي يجب أن يجد فيه الحل.
+            summary = (
+                f"معاينات مؤقتة: {_files_label(previews)}، "
+                f"{_size_label(preview_bytes)}"
+            )
+            lines.append(
+                ft.Row(
+                    [
+                        ft.Text(summary, size=11, color=MUTED),
+                        ft.TextButton(
+                            "تنظيف",
+                            icon=ft.Icons.CLEANING_SERVICES,
+                            on_click=self._clear_previews,
+                        ),
+                    ],
+                    spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 )
             )
         lines.append(
@@ -103,6 +143,13 @@ class SettingsScreen(ScreenBase):
                 actions=actions,
             )
         )
+
+    def _clear_previews(self, _event) -> None:
+        """يحذف المعاينات المؤقتة: تُبنى عند الطلب، فحذفها لا يفقد صورة."""
+        count, size = self.library.clear_previews()
+        self.page.pop_dialog()
+        self.open_library_dialog()
+        self._toast(f"حُذفت {count} معاينة مؤقتة وتحرّر {_size_label(size)}")
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""
