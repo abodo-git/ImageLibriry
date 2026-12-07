@@ -70,7 +70,7 @@ def ltr(text: str) -> str:
     return f"\u2066{text}\u2069"
 
 
-def elide_middle(text: str, limit: int = 72, keep_head: str = "") -> str:
+def elide_middle(text: str | None, limit: int = 72, keep_head: str = "") -> str:
     """يختصر طويل المسارات من وسطه، فيبقى الجذر واسم الملف ظاهرين.
 
     مسار بلا أوله لا يدل على شيء، ومسار بلا اسم ملفه كذلك. القطع من الوسط
@@ -81,10 +81,15 @@ def elide_middle(text: str, limit: int = 72, keep_head: str = "") -> str:
     أحرف ويكرّر المسار في السطر. و``keep_head`` يضمن بقاء جذر المكتبة كما
     يسمّيه النظام، فلا يبدأ السطر من منتصف جذر طويل.
     """
+    if not text:
+        return ""
     if len(text) <= limit:
         return text
     separator = max(text.rfind("/"), text.rfind("\\")) + 1
     name = text[separator:]
+    if not name:
+        # مسار ينتهي بفاصل: لا اسم ملف يُحفظ، فنقطعه عند الحد بنقاط
+        return f"{text[:limit]}\u2026"
     head = max(limit - len(name) - 1, len(keep_head), 8)
     if head + len(name) + 1 >= len(text):
         return text
