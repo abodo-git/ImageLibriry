@@ -78,6 +78,7 @@ jobs:
             mkdir -p "$RUNNER_TEMP/published"
             gh release download "$TAG" --pattern ImageLibrary.exe --dir "$RUNNER_TEMP/published" --clobber
             OLD=$(sha256sum "$RUNNER_TEMP/published/ImageLibrary.exe" | cut -d' ' -f1)
+            PUB="$OLD"; PUB_SIZE=$(stat -c%s "$RUNNER_TEMP/published/ImageLibrary.exe")
             {
               echo "### The release asset was not replaced"
               echo ""
@@ -96,6 +97,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           else
             gh release upload "$TAG" dist/ImageLibrary.exe
+            PUB="$NEW"; PUB_SIZE=$(stat -c%s dist/ImageLibrary.exe)
             {
               echo "### Published the exe"
               echo ""
@@ -104,3 +106,7 @@ jobs:
               echo "| published | \`$NEW\` |"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # A run has to be readable without a session. A job summary is not shown to everyone and is not
+          # in the API, so the same three facts go out as a notice annotation: the run page shows it and the
+          # API returns it to anyone. Whichever branch ran, PUB is what the release carries now.
+          echo "::notice title=ImageLibriry ${TAG} published binary::release https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG} - asset ImageLibrary.exe, ${PUB_SIZE} bytes, sha256 ${PUB}"
