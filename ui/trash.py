@@ -1,0 +1,131 @@
+"""السلة: الاسترجاع، الحذف النهائي، والإفراغ."""
+
+from __future__ import annotations
+
+import flet as ft
+
+from core import (
+    Entry,
+)
+from ui.base import ScreenBase
+from ui.theme import (
+    DANGER,
+    MUTED,
+    TEXT,
+)
+
+
+class TrashScreen(ScreenBase):
+    """السلة: الاسترجاع، الحذف النهائي، والإفراغ."""
+
+    def _undo_trash(self, entry: Entry) -> None:
+        try:
+            restored = self.library.restore_from_trash(entry)
+        except ValueError as exc:
+            self._error(str(exc))
+            return
+        self.show_library()
+        self._toast(f"تمت استعادة «{restored.name}»")
+
+    def _trash_dialog(self) -> None:
+        entries = self.library.trashed_entries()
+        rows: list[ft.Control] = []
+        for entry in entries:
+            rows.append(
+                ft.Row(
+                    [
+                        ft.Text(entry.name, size=12, color=TEXT, expand=True),
+                        ft.TextButton(
+                            "استعادة",
+                            on_click=lambda _e, item=entry: self._restore_from_trash_dialog(item),
+                        ),
+                        ft.TextButton(
+                            "حذف نهائي",
+                            on_click=lambda _event, item=entry: self._purge_from_trash_dialog(item),
+                        ),
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+        if not rows:
+            rows.append(ft.Text("السلة فارغة.", size=12, color=MUTED))
+
+        def confirm_empty(_event) -> None:
+            count = self.library.empty_trash()
+            self.page.pop_dialog()
+            self.show_library()
+            self._toast(f"حُذف نهائياً: {count} صورة")
+
+        def cancel_empty(_event) -> None:
+            self.page.pop_dialog()
+            self._trash_dialog()
+
+        def ask_empty(_event) -> None:
+            """الإفراغ هو الفعل الوحيد الذي لا رجعة فيه، فيُسأل عنه مرة ثانية."""
+            if not entries:
+                return
+            self.page.pop_dialog()
+            self.page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text("حذف نهائي"),
+                    content=ft.Text(
+                        f"سيُحذف نهائياً: {len(entries)} صورة، ولا يمكن التراجع. "
+                        "هل تريد المتابعة؟",
+                        size=12,
+                        color=MUTED,
+                    ),
+                    actions=[
+                        ft.TextButton("إلغاء", on_click=cancel_empty),
+                        ft.FilledButton(
+                            f"حذف نهائياً ({len(entries)})",
+                            on_click=confirm_empty,
+                            style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+                        ),
+                    ],
+                    actions_alignment=ft.MainAxisAlignment.END,
+                )
+            )
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text(f"السلة ({len(entries)})"),
+                content=ft.Container(
+                    width=520,
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                "الصور هنا خارج المكتبة ولم تُحذف من القرص بعد.",
+                                size=11,
+                                color=MUTED,
+                            ),
+                            ft.ListView(controls=rows, height=320, spacing=4),
+                        ],
+                        tight=True,
+                        spacing=10,
+                    ),
+                ),
+                actions=[
+                    ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.FilledButton(
+                        f"إفراغ السلة ({len(entries)})",
+                        on_click=ask_empty,
+                        style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+                    ),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def _restore_from_trash_dialog(self, entry: Entry) -> None:
+        self.page.pop_dialog()
+        self._undo_trash(entry)
+        self._trash_dialog()
+
+    def _purge_from_trash_dialog(self, entry: Entry) -> None:
+        self.page.pop_dialog()
+        self.library.purge(entry)
+        self.show_library()
+        self._toast("حُذفت الصورة نهائياً")
+        self._trash_dialog()
