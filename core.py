@@ -460,6 +460,45 @@ def safe_file_name(name: str, fallback: str = "ملف") -> str:
     return cleaned
 
 
+def thumb_file_name(rel_path: str) -> str:
+    """اسم ملف المصغرة لصورة، من مسارها وحده.
+
+    بصمة قصيرة من المسار الكامل، فلا يتشارك ملفان اسم مصغرة واحدة.
+    """
+    key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
+    return safe_file_name(f"{key}.jpg")
+
+
+def card_file_name(thumb_name: str, digest: str) -> str:
+    """اسم بطاقة مشتقة من مصغرة: بصمة محتواها في الاسم لا طابعها الزمني."""
+    path = Path(thumb_name)
+    return safe_file_name(f"{path.stem}.card-{digest}{path.suffix}")
+
+
+def preview_key(rel_path: str, rotation: int, tilt: float, source: str) -> str:
+    """بادئة اسم المعاينة: الصورة ودورانها وميلها وبصمة محتوى الأصل.
+
+    ``source`` بصمة على شكل "حجم:تجزئة"، والنقطتان تمران من الدالة الواحدة
+    التي تجعل الاسم صالحاً على كل نظام.
+    """
+    key = hashlib.md5(rel_path.encode("utf-8")).hexdigest()[:12]
+    return safe_file_name(f"{key}-r{rotation % 4}-a{tilt:.1f}-{source}")
+
+
+def preview_file_name(prefix: str, digest: str) -> str:
+    """اسم ملف المعاينة من بادئتها وبصمة محتواها."""
+    return safe_file_name(f"{prefix}-{digest}.jpg")
+
+
+def export_file_name(stem: str, suffix: str, counter: int | None = None) -> str:
+    """اسم نسخة التصدير، صالحاً على كل نظام مهما كان اسم الأصل.
+
+    الامتداد داخل الاسم قبل الفحص، فلا يخرج الاسم بالامتداد عن الحد.
+    """
+    tail = f"-{counter}" if counter is not None else ""
+    return safe_file_name(f"{stem}-edited{tail}{suffix}")
+
+
 def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
     """بصمة المحتوى: الحجم + SHA-256 لأول ``sample`` بايت، أو None عند الفشل."""
     digest = hashlib.sha256()
@@ -2257,7 +2296,6 @@ class Library:
         بلا فائدة مرئية. الحد 1600 لم يكن المشكلة قط.
         """
         self.preview_dir.mkdir(parents=True, exist_ok=True)
-        key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
         rotation = entry.rotate % 4
         tilt = entry.angle
         # بصمة محتوى الأصل بدل طابعه الزمني: كتابتان داخل نبضة ساعة واحدة
@@ -2266,7 +2304,7 @@ class Library:
         # البصمة نفسها تحمل ":" (حجم:تجزئة)، وهو محرف يمنع ويندوز، فتمر من
         # الدالة الواحدة التي تجعل كل اسم يكتبه التطبيق صالحاً على كل نظام.
         source = file_hash(entry.path) or "unknown"
-        prefix = safe_file_name(f"{key}-r{rotation}-a{tilt:.1f}-{source}")
+        prefix = preview_key(entry.rel_path, rotation, tilt, source)
         for existing in self.preview_dir.glob(f"{prefix}-*.jpg"):
             if existing.stat().st_size > 0:
                 return existing
@@ -2280,7 +2318,7 @@ class Library:
             picture.save(buffer, "JPEG", quality=PREVIEW_QUALITY, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
-        output = self.preview_dir / safe_file_name(f"{prefix}-{digest}.jpg")
+        output = self.preview_dir / preview_file_name(prefix, digest)
         if not output.exists():
             output.write_bytes(data)
         for stale in self._preview_files(entry):
@@ -2314,8 +2352,7 @@ class Library:
         photo.jpg و photo.png في المجلد نفسه يتشاركان ملفاً واحداً ويظهر كل
         منهما بقص الآخر. الآن يحمل اسم الملف بصمة قصيرة من مساره الكامل.
         """
-        key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
-        return self.thumbs_dir / Path(rel_path).parent / safe_file_name(f"{key}.jpg")
+        return self.thumbs_dir / Path(rel_path).parent / thumb_file_name(rel_path)
 
     def _write_card(
         self,
@@ -2344,7 +2381,7 @@ class Library:
         card_picture.save(buffer, "JPEG", quality=82, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
-        card = thumb.with_name(safe_file_name(f"{thumb.stem}.card-{digest}{thumb.suffix}"))
+        card = thumb.with_name(card_file_name(thumb.name, digest))
         card.parent.mkdir(parents=True, exist_ok=True)
         if not card.exists():
             card.write_bytes(data)
@@ -2545,11 +2582,10 @@ class Library:
         directory = Path(folder) if folder is not None else self.edited_dir
         directory.mkdir(parents=True, exist_ok=True)
         original = source.resolve()
-        base = safe_file_name(f"{source.stem}-edited")
-        candidate = directory / f"{base}{suffix}"
+        candidate = directory / export_file_name(source.stem, suffix)
         counter = 2
         while candidate.resolve() == original or candidate.exists():
-            candidate = directory / f"{base}-{counter}{suffix}"
+            candidate = directory / export_file_name(source.stem, suffix, counter)
             counter += 1
         return candidate
 

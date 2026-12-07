@@ -2,7 +2,11 @@
 
 مفتاح المعاينة كان يحمل ":" (حجم:تجزئة)، وهو محرف يمنع ويندوز، فكانت
 المعاينة لا تُكتب على جهازه إطلاقاً، بينما يُكتب الملف هنا ويبقى الفحص
-أخضر. الاختبار هنا يفحص الاسم نفسه، فيسقط على لينكس أيضاً.
+أخضر.
+
+مولّدات الأسماء دوال نقية على النصوص، فتُفحص كنصوص: لا مجلد مؤقت، ولا اسم
+ملف لا يستطيع هذا النظام تمثيله. وحالة الاستيراد من نظام آخر لها اختبارها
+المستقل، وتقول صراحةً إن هذا النظام لا يستطيع تمثيل الاسم بدل أن تسقط.
 """
 
 from __future__ import annotations
@@ -15,9 +19,29 @@ from PIL import Image
 from core import (
     RESERVED_NAMES,
     Library,
+    card_file_name,
+    export_file_name,
     is_safe_file_name,
+    preview_file_name,
+    preview_key,
     safe_file_name,
+    thumb_file_name,
 )
+
+HOSTILE_PATHS = [
+    "d/صورة:01*02.jpg",
+    "d/a<b>c.jpg",
+    "d/x|y?.jpg",
+    'd/quote".jpg',
+    "d/back\\slash.jpg",
+    "d/tab\tname.jpg",
+    "d/ trailing space.jpg",
+    "d/dot at end.",
+    "d/CON.jpg",
+    "d/nul",
+    "d/COM1.png",
+    "d/" + "ط" * 200 + ".jpg",
+]
 
 
 def test_the_predicate_rejects_what_windows_forbids() -> None:
@@ -64,14 +88,49 @@ def test_the_sanitizer_turns_a_stamp_into_a_name() -> None:
         assert is_safe_file_name(safe_file_name(raw)), raw
 
 
-def test_every_name_the_app_writes_is_safe(tmp_path: Path) -> None:
-    """صورة اسمها يحمل محارف يمنعها ويندوز: كل ما يولّده التطبيق منها صالح."""
+def test_every_generated_name_is_safe_without_touching_a_disk() -> None:
+    """القاعدة على النصوص وحدها: اسم الأصل لا يصلح، وكل مولَّد منه يصلح."""
+    for rel_path in HOSTILE_PATHS:
+        thumb = thumb_file_name(rel_path)
+        card = card_file_name(thumb, "deadbeef12")
+        prefix = preview_key(rel_path, 3, -12.5, "12342:97dd5bf2e167")
+        preview = preview_file_name(prefix, "00fe9937e0")
+        exported = export_file_name(Path(rel_path).stem, ".jpg")
+        for name in (thumb, card, preview, exported):
+            assert is_safe_file_name(name), (rel_path, name)
+        # بصمة فيها ":" لا تُدخل النقطتين إلى الاسم
+        assert ":" not in prefix
+        # الاسم يبقى مميّزاً: مصغرتان لمسارين مختلفين لا تتفقان
+        assert thumb != thumb_file_name(rel_path + "x")
+        # والبصمة تبقى في الاسم: بطاقة مختلفة المحتوى باسم مختلف
+        assert card != card_file_name(thumb, "cafebabe34")
+        # والتصدير يحمل امتداده، والاسم البديل عند التكرار كذلك
+        assert exported.endswith(".jpg")
+        assert is_safe_file_name(export_file_name(Path(rel_path).stem, ".jpg", 2))
+
+
+def test_a_photo_from_another_system_keeps_its_artifacts_safe(tmp_path: Path) -> None:
+    """صورة وصلت من نظام آخر باسم لا يستطيع هذا النظام تمثيله.
+
+    الاسم موجود على القرص الذي جاء منه، والتطبيق لم يخترعه؛ الذي يخصّه هو
+    الأسماء التي يولّدها منه. إن كان هذا النظام لا يستطيع تمثيل الاسم أصلاً
+    فلا شيء لاختباره هنا، ويُقال ذلك صراحةً بدل أن يسقط الاختبار.
+    """
     data = tmp_path / "Data" / "d"
     data.mkdir(parents=True)
-    Image.new("RGB", (640, 480), (30, 60, 90)).save(data / "صورة:01*02.jpg")
+    hostile = "صورة:01*02.jpg"
+    try:
+        Image.new("RGB", (640, 480), (30, 60, 90)).save(data / hostile)
+    except (OSError, ValueError):
+        pytest.skip(
+            "هذا النظام لا يستطيع تمثيل الاسم «صورة:01*02.jpg» في ملف، "
+            "فلا يمكن اختبار حالة الاستيراد من نظام آخر عليه"
+        )
     library = Library(root=tmp_path)
     try:
-        entry = library.all_entries()[0]
+        entries = library.all_entries()
+        assert entries, "الصورة لم تُفهرس مع أن الاسم صار موجوداً على القرص"
+        entry = entries[0]
         thumb = library.ensure_thumbnail(entry)
         assert thumb is not None
         card = entry.card_path
@@ -82,7 +141,6 @@ def test_every_name_the_app_writes_is_safe(tmp_path: Path) -> None:
         produced = [thumb, card, preview, exported]
         produced += [path for path in library.thumbs_dir.rglob("*") if path.is_file()]
         produced += [path for path in library.edited_dir.rglob("*") if path.is_file()]
-        assert produced
         for path in produced:
             assert is_safe_file_name(path.name), path
     finally:
