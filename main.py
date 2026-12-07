@@ -108,6 +108,7 @@ class ImageLibraryApp(
         self.selected: dict[str, Entry] = {}
         self.select_mode = False
         self.crop_queue: list[Entry] = []
+        self.crop_total = 0
 
         # حالة الترقيم
         self._card_slots: dict[str, tuple[Entry, ft.Container, ft.Control | None]] = {}

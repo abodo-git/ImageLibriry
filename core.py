@@ -959,6 +959,23 @@ def describe_io_error(error: BaseException) -> str:
     return str(error)
 
 
+def _is_corrupt_index(error: sqlite3.DatabaseError) -> bool:
+    """هل يعني الخطأ أن ملف الفهرس تالف، لا أنه مقفول أو مرفوض لسبب عارض؟
+
+    ``DatabaseError`` أبو ``OperationalError`` («database is locked»، والقرص
+    الممتلئ) و``IntegrityError``، وتلك أحوال لا تلف: نقل الملف جانباً بسببها
+    يمحو فهرساً سليماً، فيفقد المستخدم تعديلاته بلا سبب.
+    """
+    return not isinstance(
+        error,
+        (
+            sqlite3.OperationalError,
+            sqlite3.IntegrityError,
+            sqlite3.ProgrammingError,
+        ),
+    )
+
+
 @dataclass
 class ImportReport:
     """نتيجة استيراد مجلد: ما أُضيف، وما تُخطّي لأنه موجود، وما فشل."""
@@ -1264,6 +1281,8 @@ class Library:
     def _connect(self) -> sqlite3.Connection:
         """اتصال جديد لنفس الملف، بإعدادات WAL نفسها، مسجّل حتى يُغلق معنا."""
         conn = sqlite3.connect(self.db_file, timeout=self.timeout)
+        with self._conns_lock:
+            self._conns.append(conn)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -1273,13 +1292,24 @@ class Library:
         # ميت يحمل رقم الصف القديم، وSQLite يعيد استخدام الأرقام فيطابق صورة
         # أخرى لاحقاً. مفعّلة هنا حتى يبقى الفهرس مطابقاً للجدول في كل كتابة.
         conn.execute("PRAGMA recursive_triggers=ON")
-        with self._conns_lock:
-            self._conns.append(conn)
         return conn
 
     def _open(self) -> None:
         fresh = not self.db_file.exists()
-        conn = self._connect()
+        try:
+            self._prepare(self._connect())
+        except sqlite3.DatabaseError as error:
+            if not _is_corrupt_index(error):
+                self._drop_connections()
+                raise
+            self._set_aside_broken_index(error)
+            fresh = True
+            self._prepare(self._connect())
+        if fresh:
+            self._migrate_legacy()
+
+    def _prepare(self, conn: sqlite3.Connection) -> None:
+        """يهيّئ الاتصال: الجداول، والأعمدة الجديدة، وفهرس البحث."""
         self._conn = conn
         self._local.conn = conn
         conn.executescript(_SCHEMA)
@@ -1293,8 +1323,44 @@ class Library:
             (str(SCHEMA_VERSION),),
         )
         conn.commit()
-        if fresh:
-            self._migrate_legacy()
+
+    def _drop_connections(self) -> None:
+        """يغلق كل اتصال مفتوح: ويندوز لا ينقل ملفاً مفتوحاً."""
+        with self._conns_lock:
+            for conn in self._conns:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+            self._conns.clear()
+        self._conn = None
+        self._local.conn = None
+
+    def _set_aside_broken_index(self, error: sqlite3.DatabaseError) -> None:
+        """ينقل فهرساً تالفاً جانباً بدل حذفه، ويقول أين صار.
+
+        في الفهرس ما ليس في الصور: التواريخ المعدّلة، والقص، والتصنيفات، وربط
+        التكرارات، وقائمة السلة. لا يُحذف أبداً: يُنقل باسم يحمل وقته، ويُبنى
+        فهرس جديد، وتُقرأ الصور من القرص كما هي. ولو تعذّر النقل لا يُبنى فهرس
+        فوق التالف، لأن ذلك يمحو فرصة استعادته.
+        """
+        self._drop_connections()
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self.root / f"library-broken-{stamp}.db"
+        try:
+            self.db_file.replace(target)
+            for suffix in ("-wal", "-shm"):
+                side = self.db_file.with_name(self.db_file.name + suffix)
+                if side.exists():
+                    side.replace(target.with_name(target.name + suffix))
+        except OSError:
+            # لا نُكمل بفهرس جديد فوق ملف لم نستطع نقله: قد يكون سليماً لغيرنا.
+            raise error from None
+        self.notices.append(
+            f"{describe_io_error(error)}، فنُقل كما هو إلى {isolate_ltr(target.name)} "
+            "ولم يُحذف، وبُني فهرس جديد من ملفات الصور. ما كان في الفهرس وحده "
+            "لم يعد معروضاً: التواريخ المعدّلة، والقص، والتصنيفات، وربط "
+            "التكرارات، وقائمة السلة؛ وملفات ما كان في السلة باقية في مجلد "
+            "Trash. وملفات الصور نفسها لم تُمسّ."
+        )
 
     # -- فهرس البحث -------------------------------------------------------
 

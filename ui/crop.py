@@ -9,6 +9,7 @@ from core import (
     Entry,
     adjusted_picture,
     open_photo,
+    progress_count,
 )
 from ui.base import ScreenBase, failure_text
 from ui.theme import (
@@ -113,6 +114,19 @@ class CropScreen(ScreenBase):
                 self.show_library()
             self._toast("تم حفظ الصورة المصغرة")
 
+        # في قص مجموعة: يقول الشريط أي صورة من كم، فمن يقصّ عشرين لا يعدّها
+        # من ذاكرته. والعدد وحده بلا اسم معدود بجانبه.
+        position: list[ft.Control] = []
+        if self.crop_queue and getattr(self, "crop_total", 0):
+            done = self.crop_total - len(self.crop_queue)
+            position = [
+                ft.Text(
+                    f"المجموعة: {progress_count(done, self.crop_total)}",
+                    size=12,
+                    color=MUTED,
+                )
+            ]
+
         self.root.content = self._page_shell(
             self._back_row(
                 "قص الصورة المصغرة",
@@ -122,7 +136,8 @@ class CropScreen(ScreenBase):
                         "اسحب على الصورة لتحديد المنطقة",
                         size=12,
                         color=MUTED,
-                    )
+                    ),
+                    *position,
                 ],
             ),
             ft.Container(

@@ -105,6 +105,7 @@ class ScreenBase:
     active_category: Any
     count_text: Any
     crop_queue: Any
+    crop_total: Any
     crop_rect: Any
     current: Any
     file_picker: Any

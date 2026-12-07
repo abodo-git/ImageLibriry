@@ -920,6 +920,8 @@ class LibraryScreen(ScreenBase):
             return
         # القص يحتاج يداً على كل صورة: نمر عليها واحدة بعد الأخرى
         self.crop_queue = entries[1:]
+        # العدد الكلي: من يقصّ عشرين صورة لا يعرف من الشاشة كم بقي له
+        self.crop_total = len(entries)
         first = entries[0]
         self._exit_select_mode()
         self.show_crop(first, return_to_detail=False)
