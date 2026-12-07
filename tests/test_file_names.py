@@ -15,7 +15,7 @@ stream). فلا الكتابة ترفع استثناءً، ولا يوجد مل�
 
 from __future__ import annotations
 
-import contextlib
+import os
 from pathlib import Path
 
 import pytest
@@ -138,26 +138,27 @@ def test_a_name_this_system_cannot_hold_becomes_an_index_key_only(tmp_path: Path
         library.close()
 
 
+# استثناء صريح لا فحص وقت التشغيل: NTFS لا يرفض ":" بل يكتب ملفاً باسم ما
+# قبل النقطتين ويضع الباقي في تيار بديل، فكل فحص لوجوده يجيب "نعم" بطريقة
+# أخرى. النظام المعلن هنا معروف، والفحص الذي يحاول اكتشافه يُخطئ دائماً.
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="NTFS لا يرفض ':' بل يكتب ما بعده تياراً بديلاً، فلا وجود لملف بهذا الاسم",
+)
 def test_a_photo_from_another_system_keeps_its_artifacts_safe(tmp_path: Path) -> None:
     """صورة وصلت من نظام آخر باسم لا يستطيع هذا النظام تمثيله.
 
     الاسم موجود على القرص الذي جاء منه، والتطبيق لم يخترعه؛ الذي يخصّه هو
-    الأسماء التي يولّدها منه. إن كان هذا النظام لا يستطيع تمثيل الاسم أصلاً
-    فلا شيء لاختباره هنا، ويُقال ذلك صراحةً بدل أن يسقط الاختبار.
+    الأسماء التي يولّدها منه. هذا الاختبار يمشي على مسار القرص كاملاً، وهو
+    لنظام يستطيع تمثيل الاسم؛ أما ما يفعله التطبيق بالاسم نفسه فيُفحص في
+    الاختبار السابق، على كل نظام.
     """
     data = tmp_path / "Data" / "d"
     data.mkdir(parents=True)
     hostile = "صورة:01*02.jpg"
     target = data / hostile
-    with contextlib.suppress(OSError, ValueError):
-        Image.new("RGB", (640, 480), (30, 60, 90)).save(target)
-    if not target.is_file():
-        # ويندوز يقبل الكتابة ويكتب تياراً بديلاً بدل الملف، فلا استثناء هنا
-        pytest.skip(
-            "هذا النظام لا يستطيع تمثيل الاسم «صورة:01*02.jpg» في ملف "
-            "(ويندوز يكتب ما بعد النقطتين تياراً بديلاً في NTFS)، فلا يمكن "
-            "اختبار حالة الاستيراد من نظام آخر عليه"
-        )
+    Image.new("RGB", (640, 480), (30, 60, 90)).save(target)
+    assert target.is_file()
     library = Library(root=tmp_path)
     try:
         entries = library.all_entries()
