@@ -110,3 +110,17 @@ def test_the_bar_and_the_confirm_name_what_is_outside_the_view(app) -> None:
     instance._batch_delete(None)
     said = page.dialogs[-1].content.value
     assert "خارج ما تراه الآن" in said, said
+
+
+def test_the_delete_confirm_is_modal_so_its_count_cannot_go_stale(app) -> None:
+    """العدد على التحذير صحيح فقط ما دام لا شيء خلفه يتغيّر.
+
+    لو صار الحوار يُغلق بالنقر خارجه، لأمكن تغيير البحث أو التصنيف تحته، فيبقى
+    العدد كما كان حين فُتح ويصير رقماً خاطئاً بلا كلمة تشرحه.
+    """
+    instance, page, library = app
+    entry = library.all_entries()[0]
+    instance.selected = {entry.rel_path: entry}
+    instance.select_mode = True
+    instance._batch_delete(None)
+    assert page.dialogs[-1].modal is True, "حوار حذف غير حاجب: العدد قد يكذب"
