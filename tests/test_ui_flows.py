@@ -450,8 +450,25 @@ def test_the_disk_reread_action_is_visible_and_says_what_it_found(tmp_path: Path
     try:
         entry = library.all_entries()[0]
         instance.show_library()
+        # الشريط العلوي فيه سهم تحديث واحد فقط: القراءة الكاملة ليست هناك
+        header_stack: list[object] = [instance.root]
+        header: list[object] = []
+        while header_stack:
+            current = header_stack.pop()
+            header.append(current)
+            content = getattr(current, "content", None)
+            if content is not None and not isinstance(content, str):
+                header_stack.append(content)
+            header_stack.extend(getattr(current, "controls", None) or [])
+        assert not [
+            item
+            for item in header
+            if isinstance(item, ft.TextButton)
+            and (item.content or "") == "إعادة القراءة"
+        ], "القراءة الكاملة يجب أن تكون في الإعدادات لا في الشريط"
 
-        stack: list[object] = [instance.root]
+        instance.open_library_dialog()
+        stack: list[object] = [page.dialogs[-1]]
         controls: list[object] = []
         while stack:
             current = stack.pop()
@@ -464,10 +481,14 @@ def test_the_disk_reread_action_is_visible_and_says_what_it_found(tmp_path: Path
         button = next(
             item
             for item in controls
-            if isinstance(item, ft.IconButton)
-            and (item.tooltip or "").startswith("إعادة القراءة من القرص")
+            if isinstance(item, ft.TextButton) and (item.content or "") == "إعادة القراءة"
         )
-        assert "يتجاهل حجمها وتاريخها" in button.tooltip
+        assert button.tooltip == "إعادة القراءة من القرص"
+        assert any(
+            isinstance(item, ft.Text)
+            and "تتجاهل حجمها وتاريخها" in (item.value or "")
+            for item in controls
+        ), "لا شرح بجانب الزر يقول لماذا هي أبطأ"
 
         before = entry.content_hash
         before_size = path.stat().st_size

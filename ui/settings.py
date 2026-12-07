@@ -81,6 +81,30 @@ class SettingsScreen(ScreenBase):
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 )
             )
+        # صيانة نادرة وأبطأ من التحديث العادي، فمكانها هنا لا في الشريط
+        # العلوي: سهمان دائريان متجاوران يجعلان الشخص يختار الأبطأ سهواً.
+        lines.append(
+            ft.Row(
+                [
+                    ft.Text(
+                        "إعادة القراءة تقرأ كل صورة من جديد وتتجاهل حجمها "
+                        "وتاريخها، فتُلتقط صورة تغيّر محتواها ولم يتغيّر حجمها "
+                        "ولا تاريخها. أبطأ من التحديث العادي.",
+                        size=11,
+                        color=MUTED,
+                        expand=True,
+                    ),
+                    ft.TextButton(
+                        "إعادة القراءة",
+                        icon=ft.Icons.RESTART_ALT,
+                        tooltip="إعادة القراءة من القرص",
+                        on_click=self._rescan_from_disk,
+                    ),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
         lines.append(
             ft.Text(f"يُحفظ اختيارك في: {settings_file()}", size=11, color=MUTED)
         )
@@ -135,6 +159,33 @@ class SettingsScreen(ScreenBase):
         self.page.pop_dialog()
         self.open_library_dialog()
         self._toast(f"حُذفت {preview_count(count)} وتحرّر {size_label(size)}")
+
+    def _rescan_from_disk(self, _event) -> None:
+        """القراءة الكاملة: تتجاهل قياس الحجم والتاريخ، وهو قياس يكذب أحياناً."""
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            self._rescan_now()
+            return
+        self.page.pop_dialog()
+        self._toast("جارٍ إعادة قراءة كل الصور من القرص…")
+        runner(self._rescan_now)
+
+    def _rescan_now(self) -> None:
+        try:
+            report = self.library.rescan_from_disk()
+        except Exception as exc:  # pragma: no cover - خيط خلفي
+            self._error(f"تعذرت إعادة القراءة من القرص: {exc}")
+            return
+        self.show_library()
+        if report.changed:
+            self._toast(
+                f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}، "
+                "وتُبنى مصغراتها من جديد"
+            )
+        elif report.added:
+            self._toast(f"أُعيدت القراءة: أضيفت {photo_count(report.added)}")
+        else:
+            self._toast(f"أُعيدت القراءة: {photo_count(report.checked)} لم يتغيّر منها شيء")
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""

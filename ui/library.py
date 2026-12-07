@@ -379,16 +379,6 @@ class LibraryScreen(ScreenBase):
                         icon_color="#FFFFFF",
                         on_click=self._on_refresh,
                     ),
-                    ft.IconButton(
-                        ft.Icons.RESTART_ALT,
-                        tooltip=(
-                            "إعادة القراءة من القرص: يقرأ كل صورة من جديد ويتجاهل "
-                            "حجمها وتاريخها، فتُلتقط صورة تغيّر محتواها ولم يتغيّر "
-                            "حجمها ولا تاريخها. أبطأ من التحديث العادي."
-                        ),
-                        icon_color="#FFFFFF",
-                        on_click=self._on_rescan,
-                    ),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -1217,36 +1207,6 @@ class LibraryScreen(ScreenBase):
             self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
         else:
             self._toast("تم تحديث المكتبة")
-
-    def _on_rescan(self, _event) -> None:
-        """المخرج اليدوي من قياس الحجم والتاريخ: يقرأ كل صورة من القرص.
-
-        التحديث العادي يثق بالحجم والطابع الزمني، وهو قياس يكذب حين يتغيّر
-        محتوى الملف ويبقى حجمه وطابعه. هذا الإجراء هو الطريق الذي لا يفترض.
-        """
-        runner = getattr(self.page, "run_thread", None)
-        if runner is None:  # صفحة اختبار بلا خيوط
-            self._rescan_now()
-            return
-        self._toast("جارٍ إعادة قراءة كل الصور من القرص…")
-        runner(self._rescan_now)
-
-    def _rescan_now(self) -> None:
-        try:
-            report = self.library.rescan_from_disk()
-        except Exception as exc:  # pragma: no cover - خيط خلفي
-            self._error(f"تعذرت إعادة القراءة من القرص: {exc}")
-            return
-        self.show_library()
-        if report.changed:
-            self._toast(
-                f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}، "
-                "وتُبنى مصغراتها من جديد"
-            )
-        elif report.added:
-            self._toast(f"أُعيدت القراءة: أضيفت {photo_count(report.added)}")
-        else:
-            self._toast(f"أُعيدت القراءة: {photo_count(report.checked)} لم يتغيّر منها شيء")
 
     # ------------------------------------------------------------------
     # إضافة صورة
