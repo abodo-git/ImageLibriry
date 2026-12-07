@@ -58,6 +58,8 @@ class AddScreen(ScreenBase):
             border=self._input_border(),
         )
 
+        crop_now = ft.Checkbox(label="قص المصغرة الآن", value=False)
+
         def cancel(_event) -> None:
             self.show_library()
 
@@ -73,9 +75,12 @@ class AddScreen(ScreenBase):
                 parsed,
                 category=(None if category_field.value == "__date__" else category_field.value),
             )
-            # مصغرة تلقائية: الإضافة تنتهي هنا، والقص خيار من شاشة التفاصيل.
+            # مصغرة تلقائية من منتصف الصورة، ثم القص إن طلبه المستخدم الآن
             with contextlib.suppress(OSError, ValueError):
                 self.library.ensure_thumbnail(entry)
+            if crop_now.value:
+                self.show_crop(entry, return_to_detail=False)
+                return
             self.show_library()
             self._toast("تمت إضافة الصورة. يمكنك قص المصغرة من شاشة التفاصيل.")
 
@@ -111,6 +116,7 @@ class AddScreen(ScreenBase):
                                 name_field,
                                 date_field,
                                 category_field,
+                                crop_now,
                                 ft.Text(
                                     "يُستخرج التاريخ تلقائياً من اسم الملف إن أمكن.",
                                     size=11,

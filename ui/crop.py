@@ -19,9 +19,15 @@ from ui.theme import (
 class CropScreen(ScreenBase):
     """شاشة القص: السحب، التحديد، والحفظ."""
 
+    # نسبة العرض إلى الارتفاع المختارة، أو None للقص الحر
+    _aspect: float | None = None
+    _aspect_name: str = "حر"
+
     def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
         self.current = entry
         self.return_to_detail = return_to_detail
+        self._aspect = None
+        self._aspect_name = "حر"
 
         preview = self.library.preview_path(entry)
         with Image.open(preview) as image:
@@ -29,6 +35,9 @@ class CropScreen(ScreenBase):
         with Image.open(entry.path) as image:
             original = ImageOps.exif_transpose(image)
             original_width, original_height = original.size
+        if entry.rotate % 2:
+            # الصورة تدور ربع دورة، فالأبعاد التي يراها المستخدم معكوسة
+            original_width, original_height = original_height, original_width
 
         self._crop_source = (original_width, original_height)
 
@@ -121,8 +130,54 @@ class CropScreen(ScreenBase):
             ),
             ft.Row(
                 [
+                    ft.Text("التسوية:", size=12, color=MUTED),
+                    ft.Slider(
+                        min=-15,
+                        max=15,
+                        divisions=60,
+                        value=max(-15.0, min(15.0, entry.angle)),
+                        label="{value}°",
+                        expand=True,
+                        on_change_end=lambda event: self._straighten(
+                            entry, float(event.control.value)
+                        ),
+                    ),
+                    ft.Text(f"{entry.angle:.1f}°", size=12, color=MUTED),
+                    ft.TextButton(
+                        "تصفير",
+                        tooltip="إرجاع الزاوية إلى الصفر",
+                        on_click=lambda _event: self._straighten(entry, 0.0),
+                    ),
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Row(
+                [
                     self.selection_label,
                     ft.Container(expand=True),
+                    ft.Text("النسبة:", size=12, color=MUTED),
+                    *[
+                        ft.TextButton(
+                            name,
+                            on_click=lambda _event, value=aspect, label=name: self._set_aspect(
+                                value, label
+                            ),
+                        )
+                        for name, aspect in (
+                            ("حر", None),
+                            ("1:1", 1.0),
+                            ("4:3", 4 / 3),
+                            ("3:2", 3 / 2),
+                            ("16:9", 16 / 9),
+                            ("9:16", 9 / 16),
+                        )
+                    ],
+                ],
+                wrap=True,
+                spacing=4,
+            ),
+            ft.Row(
+                [
                     ft.TextButton(
                         "تحديد الكل",
                         icon=ft.Icons.SELECT_ALL,
@@ -132,6 +187,16 @@ class CropScreen(ScreenBase):
                         "مربع",
                         icon=ft.Icons.CROP_SQUARE,
                         on_click=self._select_square,
+                    ),
+                    ft.TextButton(
+                        "تدوير يمين",
+                        icon=ft.Icons.ROTATE_RIGHT,
+                        on_click=lambda _event: self._rotate(entry, 1),
+                    ),
+                    ft.TextButton(
+                        "تدوير يسار",
+                        icon=ft.Icons.ROTATE_LEFT,
+                        on_click=lambda _event: self._rotate(entry, -1),
                     ),
                 ]
             ),
@@ -147,6 +212,7 @@ class CropScreen(ScreenBase):
                         "حفظ المصغرة",
                         icon=ft.Icons.SAVE,
                         on_click=save,
+                        autofocus=True,
                         style=self._button_style(),
                     ),
                 ],
@@ -192,6 +258,7 @@ class CropScreen(ScreenBase):
     ) -> None:
         if self.crop_rect is None or self.selection_label is None:
             return
+        left, top, right, bottom = self._apply_aspect(left, top, right, bottom)
         self._selection = [left, top, right, bottom]
         self.crop_rect.left = left
         self.crop_rect.top = top
@@ -202,11 +269,77 @@ class CropScreen(ScreenBase):
         source_width, source_height = self._crop_source
         source_w = round((right - left) * source_width / display_width)
         source_h = round((bottom - top) * source_height / display_height)
-        self.selection_label.value = f"المحدد: {source_w} × {source_h} بكسل"
+        ratio = "" if self._aspect is None else f" · نسبة {self._aspect_name}"
+        self.selection_label.value = f"المحدد: {source_w} × {source_h} بكسل{ratio}"
 
         if refresh:
             self.crop_rect.update()
             self.selection_label.update()
+
+    def _straighten(self, entry: Entry, angle: float) -> None:
+        """يسوّي الأفق بزاوية صغيرة، ويعيد الشاشة على النتيجة.
+
+        القص القديم يخص زاوية أخرى، فيُعاد التحديد كاملاً كما في التدوير.
+        """
+        self.library.set_angle(entry, angle)
+        self.show_crop(entry, return_to_detail=self.return_to_detail)
+
+    def _rotate(self, entry: Entry, steps: int) -> None:
+        """يدوّر ربع دورة ويعيد الشاشة على الصورة في اتجاهها الجديد.
+
+        القص القديم يخص الاتجاه القديم، فيُعاد التحديد كاملاً بدل أن يُطبَّق على
+        صورة مدوّرة بإحداثيات قديمة.
+        """
+        self.library.rotate_entry(entry, steps)
+        self.show_crop(entry, return_to_detail=self.return_to_detail)
+
+    def _apply_aspect(
+        self, left: float, top: float, right: float, bottom: float
+    ) -> tuple[float, float, float, float]:
+        """يضبط التحديد على النسبة المختارة، مثبتاً طرفه الأعلى الأيسر.
+
+        التثبيت عند السحب يجعل الاختيار متوقعاً: ما تسحبه هو ما تحصل عليه.
+        """
+        if self._aspect is None:
+            return left, top, right, bottom
+        width, height = self._crop_dims
+        box_width = max(1.0, right - left)
+        box_height = box_width / self._aspect
+        if box_height > height:
+            box_height = height
+            box_width = box_height * self._aspect
+        right = min(float(width), left + box_width)
+        bottom = min(float(height), top + box_height)
+        box_width = right - left
+        box_height = bottom - top
+        if box_height <= 0:
+            return left, top, right, bottom
+        if abs(box_width / box_height - self._aspect) > 1e-6:
+            box_width = box_height * self._aspect
+            right = min(float(width), left + box_width)
+        return left, top, right, bottom
+
+    def _set_aspect(self, aspect: float | None, name: str) -> None:
+        """يختار نسبة، ويعيد توسيط التحديد الحالي عليها."""
+        self._aspect = aspect
+        self._aspect_name = name
+        left, top, right, bottom = self._selection
+        if aspect is None:
+            self._update_selection(left, top, right, bottom)
+            return
+        width, height = self._crop_dims
+        centre_x = (left + right) / 2
+        centre_y = (top + bottom) / 2
+        box_width = max(1.0, right - left)
+        box_height = box_width / aspect
+        if box_height > height:
+            box_height = height
+            box_width = box_height * aspect
+        box_width = min(box_width, float(width))
+        box_height = min(box_height, float(height))
+        new_left = min(max(0.0, centre_x - box_width / 2), width - box_width)
+        new_top = min(max(0.0, centre_y - box_height / 2), height - box_height)
+        self._update_selection(new_left, new_top, new_left + box_width, new_top + box_height)
 
     def _select_all(self, _event) -> None:
         width, height = self._crop_dims

@@ -66,9 +66,9 @@ def no_real_updates(monkeypatch):
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
 
 
-def make_image(path: Path, color=(30, 60, 90)) -> Path:
+def make_image(path: Path, color=(30, 60, 90), size=(640, 400)) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (640, 400), color).save(path)
+    Image.new("RGB", size, color).save(path)
     return path
 
 
@@ -252,6 +252,176 @@ def test_emptying_the_trash_states_the_count_and_asks_twice(tmp_path: Path) -> N
 
         assert library.count("trashed") == 0
         assert library.all_entries() == []
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_cropping_changes_the_card_the_grid_holds(tmp_path: Path) -> None:
+    """الخطأ الذي رآه على جهازه: القص يُحفظ ويبقى القص القديم في الشبكة."""
+    make_image(tmp_path / "Data" / "d" / "2026-08-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        instance.show_library()
+
+        before_source = instance._card_slots[entry.rel_path][1].image.src
+        before_card = entry.card_path
+        assert before_source == str(before_card)
+
+        library.make_thumbnail(entry, (0.25, 0.25, 0.75, 0.75))
+        instance.show_library()
+
+        after_source = instance._card_slots[entry.rel_path][1].image.src
+        assert after_source != before_source
+        assert Path(after_source).exists()
+        assert entry.card_path is not None
+        assert str(entry.card_path) == after_source
+        assert before_card is not None and not before_card.exists()
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_the_preview_name_changes_with_the_image(tmp_path: Path) -> None:
+    import os
+    import time
+
+    make_image(tmp_path / "Data" / "d" / "2026-08-02_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        first = library.preview_path(entry)
+        second = library.preview_path(entry)
+        assert first == second  # نفس الملف ما دام الأصل لم يتغيّر
+
+        time.sleep(0.01)
+        make_image(entry.path, size=(500, 700), color=(10, 90, 10))
+        os.utime(entry.path, None)
+        third = library.preview_path(entry)
+        assert third != first
+        assert third.exists() and not first.exists()
+    finally:
+        library.close()
+
+
+def test_a_crop_ratio_keeps_the_selection_in_that_shape(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "d" / "2026-09-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_crop(entry, return_to_detail=False)
+
+        instance._set_aspect(1.0, "1:1")
+        left, top, right, bottom = instance._selection
+        assert abs((right - left) - (bottom - top)) < 0.5
+        assert "1:1" in instance.selection_label.value
+
+        # السحب بعد اختيار النسبة يبقى عليها
+        instance._set_aspect(16 / 9, "16:9")
+        instance._update_selection(10, 10, 210, 40)
+        left, top, right, bottom = instance._selection
+        assert abs((right - left) / (bottom - top) - 16 / 9) < 0.01
+
+        instance._set_aspect(None, "حر")
+        instance._update_selection(10, 10, 210, 40)
+        left, top, right, bottom = instance._selection
+        assert abs((right - left) - 200) < 0.5
+        assert abs((bottom - top) - 30) < 0.5
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_the_add_form_can_go_straight_to_the_crop(tmp_path: Path) -> None:
+    source = make_image(tmp_path / "outside" / "new.jpg", size=(700, 500))
+    library = Library(root=tmp_path, scan_now=False)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_add_form(source, __import__("datetime").datetime(2026, 9, 2, 10, 10, 10))
+        controls = instance.root.content.content.controls
+        column = controls[1].content.controls[1]
+        checkbox = [c for c in column.controls if isinstance(c, ft.Checkbox)][0]
+        assert checkbox.label == "قص المصغرة الآن"
+        assert checkbox.value is False  # اختياري، لا خطوة إلزامية
+
+        checkbox.value = True
+        save_button = [
+            c
+            for c in column.controls
+            if isinstance(c, ft.Row)
+            for c in c.controls
+            if isinstance(c, ft.FilledButton)
+        ][0]
+        save_button.on_click(None)
+
+        assert instance.current is not None
+        assert instance.selection_label is not None
+        assert instance._crop_source[0] == 700
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_rotating_from_the_crop_screen_turns_the_image(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "d" / "2026-10-01_101010.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        instance.show_crop(entry, return_to_detail=False)
+        assert instance._crop_source == (800, 600)
+
+        instance._rotate(entry, 1)
+
+        assert entry.rotate == 1
+        assert instance._crop_source == (600, 800)
+        assert entry.crop is None  # القص القديم لا يُطبَّق على اتجاه جديد
+        assert entry.thumb_path is not None and entry.thumb_path.exists()
+        assert entry.card_path is not None and entry.card_path.exists()
+        with Image.open(library.preview_path(entry)) as preview:
+            assert preview.height > preview.width
+
+        instance._rotate(entry, 1)
+        assert entry.rotate == 2
+        assert instance._crop_source == (800, 600)
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_straightening_keeps_the_original_and_clears_the_crop(tmp_path: Path) -> None:
+    path = make_image(tmp_path / "Data" / "d" / "2026-11-01_101010.jpg", size=(800, 600))
+    before = path.read_bytes()
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        entry = library.all_entries()[0]
+        library.make_thumbnail(entry, (0.1, 0.1, 0.9, 0.9))
+        assert entry.crop is not None
+        first_preview = library.preview_path(entry)
+
+        instance.show_crop(entry, return_to_detail=False)
+        instance._straighten(entry, 4.5)
+
+        assert entry.angle == 4.5
+        assert entry.crop is None
+        assert instance._crop_source == (800, 600)  # التسوية تقص الأطراف ولا تغيّر الأبعاد
+        assert entry.thumb_path is not None and entry.thumb_path.exists()
+        assert entry.card_path is not None and entry.card_path.exists()
+        second_preview = library.preview_path(entry)
+        assert second_preview != first_preview
+        assert second_preview.exists() and not first_preview.exists()
+        # الأصل لا يُكتب أبداً: الصورة في Data كما جاءت
+        assert path.read_bytes() == before
     finally:
         instance.thumbs.stop()
         library.close()

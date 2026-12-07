@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -129,6 +130,8 @@ CREATE TABLE IF NOT EXISTS items (
     thumb        TEXT,
     card         TEXT,
     crop         TEXT,
+    rotate       INTEGER NOT NULL DEFAULT 0,
+    angle        REAL NOT NULL DEFAULT 0,
     content_hash TEXT,
     trash_path   TEXT,
     size         INTEGER NOT NULL DEFAULT 0,
@@ -332,6 +335,8 @@ class Entry:
     thumb_path: Path | None = None
     card_thumb: Path | None = None
     crop: list[int] | None = None
+    rotate: int = 0
+    angle: float = 0.0
     content_hash: str | None = None
     size: int = 0
     mtime: float = 0.0
@@ -503,6 +508,12 @@ class Library:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
         if "card" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN card TEXT")
+            conn.commit()
+        if "angle" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN angle REAL NOT NULL DEFAULT 0")
+            conn.commit()
+        if "rotate" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN rotate INTEGER NOT NULL DEFAULT 0")
             conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
@@ -679,6 +690,8 @@ class Library:
             thumb_path=(self.root / thumb) if thumb else None,
             card_thumb=(self.root / row["card"]) if row["card"] else None,
             crop=json.loads(crop) if crop else None,
+            rotate=int(row["rotate"] or 0),
+            angle=float(row["angle"] or 0),
             content_hash=row["content_hash"],
             size=row["size"],
             mtime=row["mtime"],
@@ -1270,7 +1283,7 @@ class Library:
         new_rel_path = target.relative_to(self.data_dir).as_posix()
         old_thumb = entry.thumb_path
 
-        self._preview_file(entry).unlink(missing_ok=True)
+        self._delete_previews(entry)
         shutil.move(str(entry.path), str(target))
 
         new_thumb: Path | None = None
@@ -1522,7 +1535,7 @@ class Library:
             entry.thumb_path.unlink(missing_ok=True)
         entry.thumb_path = None
         self._stored(entry).thumb_path = None
-        self._preview_file(entry).unlink(missing_ok=True)
+        self._delete_previews(entry)
         if delete_file:
             # الحذف من التطبيق يمرّ بالسلة أولاً: يمكن التراجع عنه دائماً.
             self.trash(entry)
@@ -1543,7 +1556,7 @@ class Library:
         dict.pop(self.entries, entry.rel_path, None)
         if entry.thumb_path is not None and entry.thumb_path.exists():
             entry.thumb_path.unlink(missing_ok=True)
-        self._preview_file(entry).unlink(missing_ok=True)
+        self._delete_previews(entry)
         with self.conn:
             self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
         self._save_groups()
@@ -1625,7 +1638,7 @@ class Library:
             entry.thumb_path.unlink(missing_ok=True)
         if entry.card_thumb is not None and entry.card_thumb.exists():
             entry.card_thumb.unlink(missing_ok=True)
-        self._preview_file(entry).unlink(missing_ok=True)
+        self._delete_previews(entry)
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
                 group.remove(entry.rel_path)
@@ -1645,31 +1658,53 @@ class Library:
 
     # -- المصغرات ---------------------------------------------------------
 
-    def _preview_file(self, entry: Entry) -> Path:
+    def _preview_files(self, entry: Entry) -> list[Path]:
+        """كل نسخ المعاينة لهذه الصورة، لأن الاسم يحمل بصمة المحتوى."""
         key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
-        return self.preview_dir / f"{key}.png"
+        return list(self.preview_dir.glob(f"{key}*.png"))
+
+    def _delete_previews(self, entry: Entry) -> None:
+        for path in self._preview_files(entry):
+            path.unlink(missing_ok=True)
 
     def preview_path(self, entry: Entry, max_side: int = 1600) -> Path:
-        """نسخة معاينة مصحّحة الاتجاه تُستخدم في شاشة القص."""
+        """نسخة معاينة مصحّحة الاتجاه، باسم يحمل بصمة محتواها.
+
+        نفس سبب اسم البطاقة: الواجهة تخزّن الصورة حسب مصدرها، فاسم ثابت يعني
+        صورة قديمة تبقى بعد إعادة القص.
+        """
         self.preview_dir.mkdir(parents=True, exist_ok=True)
-        output = self._preview_file(entry)
+        key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
+        rotation = entry.rotate % 4
+        tilt = entry.angle
+        prefix = f"{key}-r{rotation}-a{tilt:.1f}"
         try:
             source_mtime = entry.path.stat().st_mtime
         except OSError:
             source_mtime = 0
-        if (
-            output.exists()
-            and output.stat().st_mtime >= source_mtime
-            and output.stat().st_size > 0
-        ):
-            return output
+        for existing in self.preview_dir.glob(f"{prefix}-*.png"):
+            if existing.stat().st_mtime >= source_mtime and existing.stat().st_size > 0:
+                return existing
 
         with Image.open(entry.path) as image:
             picture = ImageOps.exif_transpose(image)
+            if rotation:
+                picture = picture.rotate(-90 * rotation, expand=True)
+            if tilt:
+                picture = picture.rotate(tilt, resample=Image.Resampling.BICUBIC)
             picture.thumbnail((max_side, max_side))
             if picture.mode not in ("RGB", "RGBA"):
                 picture = picture.convert("RGBA")
-            picture.save(output, "PNG")
+            buffer = io.BytesIO()
+            picture.save(buffer, "PNG")
+        data = buffer.getvalue()
+        digest = hashlib.sha1(data).hexdigest()[:10]
+        output = self.preview_dir / f"{prefix}-{digest}.png"
+        if not output.exists():
+            output.write_bytes(data)
+        for stale in self._preview_files(entry):
+            if stale != output:
+                stale.unlink(missing_ok=True)
         return output
 
     def thumbnail_path_for(self, rel_path: str) -> Path:
@@ -1683,19 +1718,32 @@ class Library:
         return self.thumbs_dir / Path(rel_path).parent / f"{key}.jpg"
 
     def _write_card(self, entry: Entry, thumb: Path) -> Path | None:
-        """يشتق مصغرة البطاقة من مصغرة الصورة (بلا فك ترميز الأصل مرة أخرى)."""
-        card = card_path_of(thumb)
-        if card is None:
+        """يشتق مصغرة البطاقة، باسم يحمل بصمة محتواها.
+
+        الاسم الثابت كان يجعل مسار الصورة في الواجهة لا يتغيّر بعد القص، وFlet
+        يخزّن الصورة حسب مصدرها، فبقي القص الجديد غير ظاهر حتى إعادة التشغيل.
+        البصمة في الاسم تجعل المصدر الجديد مختلفاً بالضرورة.
+        """
+        if card_path_of(thumb) is None:
             return None
         with Image.open(thumb) as image:
             picture = image.convert("RGB")
             picture.thumbnail((CARD_SIZE, CARD_SIZE))
-            card.parent.mkdir(parents=True, exist_ok=True)
-            picture.save(card, "JPEG", quality=82, optimize=True)
+            buffer = io.BytesIO()
+            picture.save(buffer, "JPEG", quality=82, optimize=True)
+        data = buffer.getvalue()
+        digest = hashlib.sha1(data).hexdigest()[:10]
+        card = thumb.with_name(f"{thumb.stem}.card-{digest}{thumb.suffix}")
+        card.parent.mkdir(parents=True, exist_ok=True)
+        if not card.exists():
+            card.write_bytes(data)
+        previous = entry.card_thumb
         entry.card_thumb = card
         self._stored(entry).card_thumb = card
         self._touch(entry.rel_path, card=self._thumb_rel(card))
         self.conn.commit()
+        if previous is not None and previous != card and previous.exists():
+            previous.unlink(missing_ok=True)
         return card
 
     def ensure_thumbnail(self, entry: Entry) -> Path | None:
@@ -1750,6 +1798,59 @@ class Library:
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
         self.conn.commit()
         return output
+
+    def set_angle(self, entry: Entry, angle: float) -> Entry:
+        """يسوّي الصورة بزاوية صغيرة، ويعيد بناء مصغرتها.
+
+        القص المحفوظ يخص زاوية أخرى، فيُلغى. الأصل لا يُكتب أبداً: التسوية تُطبَّق
+        على المصغرة والبطاقة فقط، فالصورة التي في Data تبقى كما جاءت من الكاميرا.
+        """
+        entry.angle = float(angle)
+        self._stored(entry).angle = entry.angle
+        for stale in (entry.thumb_path, entry.card_thumb):
+            if stale is not None:
+                stale.unlink(missing_ok=True)
+        entry.thumb_path = None
+        entry.card_thumb = None
+        entry.crop = None
+        self._touch(
+            entry.rel_path,
+            angle=entry.angle,
+            thumb=None,
+            card=None,
+            crop=None,
+        )
+        self.conn.commit()
+        self._delete_previews(entry)
+        self.ensure_thumbnail(entry)
+        return entry
+
+    def rotate_entry(self, entry: Entry, steps: int = 1) -> Entry:
+        """يدوّر الصورة ربع دورة، ويعيد بناء مصغرتها في الاتجاه الجديد.
+
+        القص المحفوظ يخص الاتجاه القديم، فيُلغى ويبدأ من جديد بمنتصف الصورة،
+        حتى لا يُقص من صورة مدوّرة وفق إحداثيات صورة أخرى.
+        """
+        entry.rotate = (entry.rotate + steps) % 4
+        self._stored(entry).rotate = entry.rotate
+        if entry.thumb_path is not None:
+            entry.thumb_path.unlink(missing_ok=True)
+        if entry.card_thumb is not None:
+            entry.card_thumb.unlink(missing_ok=True)
+        entry.thumb_path = None
+        entry.card_thumb = None
+        entry.crop = None
+        self._touch(
+            entry.rel_path,
+            rotate=entry.rotate,
+            thumb=None,
+            card=None,
+            crop=None,
+        )
+        self.conn.commit()
+        self._delete_previews(entry)
+        self.ensure_thumbnail(entry)
+        return entry
 
     def next_missing_thumbs(self, limit: int = 50) -> list[str]:
         """أولويات العمل الخلفي: صور بلا مصغرة ولم يفشل صنعها سابقاً.
@@ -1810,15 +1911,28 @@ class Library:
         return made
 
     def make_thumbnail(
-        self, entry: Entry, box: tuple[float, float, float, float], max_side: int = 600
+        self,
+        entry: Entry,
+        box: tuple[float, float, float, float],
+        max_side: int = 600,
+        rotate: int | None = None,
+        angle: float | None = None,
     ) -> Path:
         """يقص الصورة وفق نسب (0..1) ويحفظ المصغرة، ويعيد مسارها."""
         left, top, right, bottom = box
         left, right = sorted((max(0.0, min(1.0, left)), max(0.0, min(1.0, right))))
         top, bottom = sorted((max(0.0, min(1.0, top)), max(0.0, min(1.0, bottom))))
 
+        rotation = entry.rotate if rotate is None else rotate % 4
+        tilt = entry.angle if angle is None else float(angle)
         with Image.open(entry.path) as image:
             picture = ImageOps.exif_transpose(image)
+            if rotation:
+                picture = picture.rotate(-90 * rotation, expand=True)
+            if tilt:
+                # بلا expand: الأطراف تُقص بدل أن تُملأ بالأسود، والقص الذي
+                # يختاره المستخدم يأتي بعدها فيتجنّب ما فُقد.
+                picture = picture.rotate(tilt, resample=Image.Resampling.BICUBIC)
             width, height = picture.size
             pixels = (
                 round(left * width),
@@ -1850,12 +1964,18 @@ class Library:
         self._write_card(entry, output)
         entry.thumb_path = output
         entry.crop = list(pixels)
+        entry.rotate = rotation
+        entry.angle = tilt
         stored.thumb_path = output
         stored.crop = list(pixels)
+        stored.rotate = rotation
+        stored.angle = tilt
         self._touch(
             entry.rel_path,
             thumb=self._thumb_rel(output),
             crop=json.dumps(list(pixels)),
+            rotate=rotation,
+            angle=tilt,
         )
         self.conn.commit()
         if old_thumb is not None and old_thumb != output and old_thumb.exists():
