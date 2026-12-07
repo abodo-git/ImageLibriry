@@ -2065,6 +2065,35 @@ class Library:
         ).fetchone()
         return int(row["total"]) if row else 0
 
+    def count_selected_in_view(
+        self,
+        rel_paths: list[str],
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+        status: str = "ok",
+    ) -> int:
+        """كم صورة من المحدد داخل العرض الحالي (تصنيف + بحث + استثناءات).
+
+        يحتاجها الشريط والتحذير ليَقولا كم صورة سيُلمس وهي خارج ما يراه
+        المستخدم الآن. العدّ استعلام واحد لكل دفعة، لا استعلام لكل صورة.
+        """
+        if not rel_paths:
+            return 0
+        where, params = self._where(category, query, exclude, status)
+        total = 0
+        batch = 400
+        for start in range(0, len(rel_paths), batch):
+            chunk = rel_paths[start : start + batch]
+            marks = ",".join("?" * len(chunk))
+            row = self.conn.execute(
+                f"SELECT COUNT(*) AS total FROM items WHERE {where}"
+                f" AND rel_path IN ({marks})",
+                (*params, *chunk),
+            ).fetchone()
+            total += int(row["total"]) if row else 0
+        return total
+
     def count(self, status: str = "ok") -> int:
         """عدد السجلات بحالة معيّنة، دون بناء قائمة مرتبة."""
         row = self.conn.execute(

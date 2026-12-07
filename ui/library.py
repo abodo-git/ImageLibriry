@@ -647,7 +647,8 @@ class LibraryScreen(ScreenBase):
         self._loaded = 0
         self._card_slots.clear()
         self._badges.clear()
-        self.selected.clear()
+        # التحديد لا يُمسح بتغيير العرض: مسحه كان يُلقي عمل المستخدم بلا كلمة
+        # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
         self.grid.controls = []
         page, total = self.library.page_with_total(
@@ -758,8 +759,28 @@ class LibraryScreen(ScreenBase):
             icon.icon = ft.Icons.CHECK if chosen else ft.Icons.ADD
             icon.color = "#1F2937" if chosen else "#94A3B8"
 
+    def _hidden_in_selection(self) -> int:
+        """كم صورة محددة خارج العرض الحالي: تُقال قبل أي إجراء لا رجعة فيه."""
+        if not self.selected:
+            return 0
+        visible = self.library.count_selected_in_view(
+            list(self.selected), self.active_category, self.query, self._exclude
+        )
+        return max(0, len(self.selected) - visible)
+
+    def _reveal_selection(self, _event=None) -> None:
+        """يعرض المحدد كله: يمسح الفلتر ولا يمسح التحديد."""
+        self.query = ""
+        self.active_category = None
+        self.hide_duplicates = False
+        with contextlib.suppress(Exception):  # pragma: no cover - حقل غير مبني
+            self.search_field.value = ""
+            self.search_field.update()
+        self._refresh_list()
+
     def _selection_bar(self) -> ft.Control:
         count = len(self.selected)
+        hidden = self._hidden_in_selection()
         return ft.Container(
             bgcolor="#0F172A",
             border_radius=12,
@@ -767,6 +788,19 @@ class LibraryScreen(ScreenBase):
             content=ft.Row(
                 [
                     ft.Text(f"تم تحديد {count}", size=12, color="#FFFFFF"),
+                    ft.Text(
+                        f"منها {photo_count(hidden)} خارج هذا العرض",
+                        size=11,
+                        color="#FCA5A5",
+                        visible=hidden > 0,
+                    ),
+                    ft.TextButton(
+                        "أظهرها",
+                        icon=ft.Icons.VISIBILITY_OUTLINED,
+                        visible=hidden > 0,
+                        on_click=self._reveal_selection,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
                     # بلا عنصر متمدد: صف يلتف يحتوي عنصراً متمدداً يمتد إلى
                     # ارتفاع الفراغ المتبقي ويغطي الشبكة بكتلة رمادية.
                     ft.TextButton(
@@ -901,6 +935,7 @@ class LibraryScreen(ScreenBase):
         entries = self._batch_entries()
         if not entries:
             return
+        hidden = self._hidden_in_selection()
 
         def confirm(_event) -> None:
             self.page.pop_dialog()
@@ -953,6 +988,12 @@ class LibraryScreen(ScreenBase):
             content=ft.Text(
                 f"هل تريد حذف {photo_count(len(entries), accusative=True)}؟ ستُنقل إلى سلة البرنامج "
                 "ويمكن استرجاعها من الشريط الجانبي."
+                + (
+                    f" منها {photo_count(hidden)} خارج ما تراه الآن،"
+                    " وستعود وحدها إن تراجعت."
+                    if hidden
+                    else ""
+                )
             ),
             actions=[
                 ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
