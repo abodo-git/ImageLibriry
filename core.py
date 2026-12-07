@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -40,7 +41,7 @@ import sqlite3
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -815,6 +816,35 @@ class ScanReport:
     added: int = 0
     changed: int = 0
     invalidated: int = 0
+    # ملفات اختفت بين سرد المجلد وقراءته، ومجلدات اختفت في الأثناء: تُتخطّى
+    # وتُعدّ، ولا تُسقط الفحص كله.
+    vanished: int = 0
+    lost_dirs: list[str] = field(default_factory=list)
+    # نص واحد يصف ما تُخطّي أثناء الفحص، أو "" إن لم يُتخطَّ شيء. يُعرض في
+    # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
+    trouble: str = ""
+
+
+def describe_io_error(error: BaseException) -> str:
+    """سبب فشل الكتابة بلغة المستخدم، لا برقم النظام.
+
+    القرص الممتلئ هو أكثر سبب يلقاه المستخدم، ورسالة النظام عنه لا تقول له
+    ما يفعل؛ والباقي يُقال باسمه المألوف.
+    """
+    code = getattr(error, "errno", None)
+    if code == errno.ENOSPC:
+        return "القرص ممتلئ، فلا مساحة لنسخ الصور"
+    if code == errno.EROFS:
+        return "القرص للقراءة فقط"
+    if code in (errno.EACCES, errno.EPERM):
+        return "لا صلاحية للكتابة في مجلد المكتبة"
+    if code == errno.ENOENT:
+        return "اختفى الملف أو المجلد في أثناء النسخ"
+    if code == errno.ENAMETOOLONG:
+        return "اسم الملف أطول من الحد الذي يقبله النظام"
+    if code == getattr(errno, "EDQUOT", None):
+        return "الحصة المخصّصة لك على القرص انتهت"
+    return str(error)
 
 
 @dataclass
@@ -824,6 +854,8 @@ class ImportReport:
     added: int = 0
     skipped: int = 0
     failed: int = 0
+    # سبب أول فشل، بلغة المستخدم: الرسالة العددية وحدها لا تقول ما يفعل.
+    failure: str = ""
     cancelled: bool = False
     target: str = ""
 
@@ -879,6 +911,8 @@ class Library:
         # عند الفتح، فمكتبة قديمة تُفتح وتُبحث قبل أن يُبنى.
         self._search_available = False
         self._search_ready = False
+        # نتيجة آخر فحص، ليقرأها من يعرض للمستخدم ما تُخطّي.
+        self.last_scan: ScanReport | None = None
 
         self._open()
         self.duplicate_groups = self._load_groups()
@@ -987,11 +1021,13 @@ class Library:
                     time_known=time_known,
                 )
                 self.conn.commit()
-            except (OSError, ValueError, sqlite3.Error):
+            except (OSError, ValueError, sqlite3.Error) as error:
                 # نسخة نصف مكتوبة لا تُترك في Data: ملف بلا سجل في الفهرس
                 # يظهر لاحقاً كصورة تالفة بلا سبب معروف.
                 with contextlib.suppress(OSError):
                     destination.unlink(missing_ok=True)
+                if not report.failure:
+                    report.failure = describe_io_error(error)
                 report.failed += 1
                 continue
 
@@ -1379,37 +1415,46 @@ class Library:
 
     # -- الفحص ------------------------------------------------------------
 
-    def _walk(self) -> dict[str, Path]:
+    def _walk(self, lost: list[str] | None = None) -> dict[str, Path]:
         """كل ملفات الصور داخل Data، وكل مجلداتها (بما فيها الفارغة).
 
         يستخدم ``os.scandir`` بدل ``rglob`` لأن DirEntry يحمل نوع العنصر
         جاهزاً، فيوفّر نداءي نظام لكل ملف على القرص.
+
+        مجلد يختفي بين سرده وقراءته، كأن يحذفه المستخدم أو ينقله من Explorer
+        أثناء الفحص، يُتخطّى فرعه وحده ويُضاف إلى ``lost``. إسقاط الفحص كله من
+        أجله يجعل مكتبة كاملة تبدو مفقودة لأن مجلداً واحداً تحرّك.
         """
         found: dict[str, Path] = {}
         dirs: list[str] = []
         stack: list[tuple[Path, str]] = [(self.data_dir, "")]
         while stack:
             directory, prefix = stack.pop()
-            with os.scandir(directory) as entries:
-                for item in entries:
-                    try:
-                        if item.is_dir(follow_symlinks=False):
-                            relative = f"{prefix}{item.name}"
-                            # لا يمكن دمج الشرطين: stack.append يعمل في الحالتين
-                            if not any(
-                                part.startswith(".") for part in Path(relative).parts
+            try:
+                with os.scandir(directory) as entries:
+                    for item in entries:
+                        try:
+                            if item.is_dir(follow_symlinks=False):
+                                relative = f"{prefix}{item.name}"
+                                # لا يمكن دمج الشرطين: stack.append يعمل في الحالتين
+                                if not any(
+                                    part.startswith(".") for part in Path(relative).parts
+                                ):
+                                    dirs.append(relative)
+                                stack.append((Path(item.path), f"{relative}/"))
+                            elif (
+                                item.is_file(follow_symlinks=False)
+                                and Path(item.name).suffix.lower() in IMAGE_EXTENSIONS
+                                # حارس لا قاعدة: نسخة صدّرها المستخدم إلى Data بيده
+                                and not EDITED_NAME.search(Path(item.name).stem)
                             ):
-                                dirs.append(relative)
-                            stack.append((Path(item.path), f"{relative}/"))
-                        elif (
-                            item.is_file(follow_symlinks=False)
-                            and Path(item.name).suffix.lower() in IMAGE_EXTENSIONS
-                            # حارس لا قاعدة: نسخة صدّرها المستخدم إلى Data بيده
-                            and not EDITED_NAME.search(Path(item.name).stem)
-                        ):
-                            found[f"{prefix}{item.name}"] = Path(item.path)
-                    except OSError:
-                        continue
+                                found[f"{prefix}{item.name}"] = Path(item.path)
+                        except OSError:
+                            continue
+            except OSError:
+                if lost is not None:
+                    lost.append(prefix.rstrip("/") or directory.name)
+                continue
         self._dirs = sorted(dirs)
         return found
 
@@ -1436,8 +1481,9 @@ class Library:
         self.data_available = self.data_dir.is_dir()
         if not self.data_available:
             return report
+        lost: list[str] = []
         try:
-            found = self._walk()
+            found = self._walk(lost)
         except OSError:
             self.data_available = False
             return report
@@ -1461,12 +1507,23 @@ class Library:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         with self.conn:
             for rel_path, path in found.items():
+                row = rows.get(rel_path)
+                # الحجم والطابع ثم البصمة: الملف قد يختفي بين سرده وقراءته،
+                # وقراءته هي أول ما يكشف ذلك. تخطّيه وعدّه أصدق من إسقاط
+                # الفحص كله، ومن إدخال سجل لصورة لم تعد موجودة.
                 try:
                     stat = path.stat()
+                    stat_changed = row is not None and (
+                        row["size"] != stat.st_size
+                        or abs(row["mtime"] - stat.st_mtime) > 1e-6
+                    )
+                    digest = (
+                        file_hash(path) if row is None or force or stat_changed else None
+                    )
                 except OSError:
+                    report.vanished += 1
                     continue
                 report.checked += 1
-                row = rows.get(rel_path)
                 if row is None:
                     # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
                     # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
@@ -1476,7 +1533,6 @@ class Library:
                     else:
                         date, time_known = parts
                     name = default_name(path, date)
-                    digest = file_hash(path)
                     adopted = orphans.pop(digest, None) if digest else None
                     if adopted is not None:
                         # نفس المحتوى ظهر بمسار جديد: ننقله بالسجل القديم
@@ -1530,11 +1586,6 @@ class Library:
                     continue
 
                 entry = self.entries.get(rel_path)
-                stat_changed = row["size"] != stat.st_size or abs(
-                    row["mtime"] - stat.st_mtime
-                ) > 1e-6
-                # في إعادة القراءة اليدوية يُسأل المحتوى نفسه، لا الحجم والطابع.
-                digest = file_hash(path) if (stat_changed or force) else None
                 # بصمة مفقودة (ترقية من library.json) ليست تغيّراً: لا شيء نقارنه
                 content_changed = (
                     digest is not None
@@ -1619,6 +1670,25 @@ class Library:
                     entry = self.entries.get(rel_path)
                     if entry is not None:
                         entry.card_thumb = None
+
+        # ما اختفى أثناء الفحص يُقال مرة واحدة، بعدد ومكان، وبما يفعل المستخدم
+        # بعده؛ لا رسالة لكل ملف ولا صمت.
+        if report.vanished:
+            report.trouble = (
+                f"اختفى {file_count(report.vanished)} بين سرده وقراءته فتُخطّي،"
+                " ولم يُضف إلى المكتبة. أعد الفحص ليجده إن عاد."
+            )
+        for lost_dir in lost:
+            line = (
+                "اختفى مجلد أثناء الفحص فتُخطّي مع ما فيه:\n\u2066"
+                + lost_dir
+                + "\u2069"
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
+        if report.trouble:
+            self.notices.append(report.trouble)
+        report.lost_dirs = lost
+        self.last_scan = report
 
         return report
 

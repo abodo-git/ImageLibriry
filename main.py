@@ -183,6 +183,9 @@ class ImageLibraryApp(
             added = self.library.scan()
             built = self._build_search_index()
             self._refresh_after_background(added)
+            report = self.library.last_scan
+            if report is not None and report.trouble:
+                self._toast(report.trouble)
             if built is not None:
                 self._toast(f"فهرس البحث جاهز: {photo_count(built)}")
         except Exception as exc:  # pragma: no cover - خيط خلفي

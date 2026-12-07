@@ -161,5 +161,6 @@ class BulkImportScreen(ScreenBase):
             else:
                 parts.append(f"تُخطّيت {photo_count(report.skipped)} موجودة بالفعل")
         if report.failed:
-            parts.append(f"تعذّر استيراد {photo_count(report.failed)}")
+            reason = f": {report.failure}" if report.failure else ""
+            parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}")
         return "، ".join(parts)
