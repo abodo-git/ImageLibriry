@@ -152,6 +152,7 @@ class TrashScreen(ScreenBase):
     def _purge_from_trash_dialog(self, entry: Entry) -> None:
         self.page.pop_dialog()
         self.library.purge(entry)
+        self.library.mark_destructive_seen()
         self.show_library()
-        self._toast("حُذفت الصورة نهائياً")
+        self._toast(f"حُذفت نهائياً: «{entry.name}»")
         self._trash_dialog()

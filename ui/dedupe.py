@@ -28,26 +28,36 @@ class DedupeScreen(ScreenBase):
             self._toast("لا توجد مجموعات تكرار مسجّلة")
             return
 
-        progress = ft.Text(f"جارٍ التحقق من {group_count(len(groups))}…", size=12, color=MUTED)
-        self.page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("التحقق من التكرار"),
-                content=progress,
-            )
+        bar, count, name, stop = self.progress_dialog(
+            "التحقق من التكرار", len(groups)
         )
+        name.value = "تُقرأ كل صورة بكاملها للتحقق، وقد يطول ذلك في المكتبات الكبيرة"
 
         def on_progress(done: int, total: int) -> None:
-            progress.value = f"تحقّق {progress_count(done, total)}…"
+            bar.value = (done / total) if total else None
+            count.value = progress_count(done, total)
             with contextlib.suppress(Exception):
                 self.page.update()
 
         def on_done(results) -> None:
             with contextlib.suppress(Exception):
                 self.page.pop_dialog()
+            scanner = self.dedupe_scanner
+            if stop.is_set() or (scanner is not None and scanner.stopped):
+                # نتائج ناقصة لا تُعرض كمراجعة: من يوقف لا يُسأل عن نقل
+                self._toast(
+                    f"أُوقف التحقق بعد {progress_count(len(results), len(groups))}،"
+                    " ولم يُنقل شيء. أعد التحقق لإكمال الباقي"
+                )
+                return
             self._show_dedupe_review(results)
 
-        self.dedupe_scanner = DedupeScanner(self.library, on_progress=on_progress, on_done=on_done)
+        self.dedupe_scanner = DedupeScanner(
+            self.library,
+            on_progress=on_progress,
+            on_done=on_done,
+            should_stop=stop.is_set,
+        )
         self.dedupe_scanner.start(groups)
 
     def _keeper_line(self, keeper: str) -> str:
@@ -57,17 +67,44 @@ class DedupeScreen(ScreenBase):
         shown = format_date_ltr(entry.date, entry.time_known)
         return f"تُحفظ: {entry.name} — الأقدم تاريخاً ({shown})"
 
+    def _name_of(self, rel_path: str) -> str:
+        entry = self.library.entries.get(rel_path)
+        return entry.name if entry is not None else rel_path
+
+    def _names(self, paths: list[str]) -> str:
+        shown = [f"«{self._name_of(path)}»" for path in paths[:3]]
+        if len(paths) > 3:
+            shown.append(f"و{photo_count(len(paths) - 3)} غيرها")
+        return "، ".join(shown)
+
     def _show_dedupe_review(self, results) -> None:
-        verified = [group for group, (ok, _problems) in results.items() if ok]
-        refused = [group for group, (ok, _problems) in results.items() if not ok]
+        verified = [group for group, verdict in results.items() if verdict.ok]
+        refused = [
+            (group, verdict) for group, verdict in results.items() if not verdict.ok
+        ]
+        unreadable = [path for _group, verdict in refused for path in verdict.unreadable]
 
         if not verified:
+            if unreadable:
+                # "لا نسخ متطابقة" كذب إن كانت هناك صور لم تُقرأ أصلاً
+                title = "لم يكتمل التحقق"
+                body = (
+                    f"تعذّرت قراءة {photo_count(len(unreadable))}:"
+                    f" {self._names(unreadable)}. فلا يمكن الحكم عليها، ولم يُنقل شيء."
+                    " أعد التحقق بعد إصلاحها."
+                )
+            else:
+                title = "لا نسخ متطابقة"
+                body = (
+                    "جُمعت الصور بالبصمة الجزئية، لكن البصمة الكاملة لم تتطابق،"
+                    " فلم يُنقل شيء."
+                )
             self.page.show_dialog(
                 ft.AlertDialog(
                     modal=True,
-                    title=ft.Text("لا نسخ متطابقة"),
+                    title=ft.Text(title),
                     content=ft.Text(
-                        "جُمعت الصور بالبصمة الجزئية، لكن البصمة الكاملة لم تتطابق، فلم يُنقل شيء.",
+                        body,
                         size=12,
                         color=MUTED,
                     ),
@@ -108,26 +145,38 @@ class DedupeScreen(ScreenBase):
                 )
             )
 
-        if refused:
-            rows.append(
-                ft.Text(
-                    "مجموعات لم تتطابق بصمتها الكاملة، ولن يُنقل منها شيء: "
-                    f"{group_count(len(refused))}",
-                    size=11,
-                    color=DANGER,
+        for _group, verdict in refused:
+            if verdict.unreadable:
+                line = (
+                    f"لم تُقرأ: {self._names(verdict.unreadable)}،"
+                    " فلا حكم عليها ولم يُنقل منها شيء"
                 )
-            )
+            else:
+                line = (
+                    f"بصمتها تختلف: {self._names(verdict.differing)}،"
+                    " فلم يُنقل منها شيء"
+                )
+            rows.append(ft.Text(line, size=11, color=DANGER))
 
         def confirm(_event) -> None:
             self.page.pop_dialog()
             moved = 0
+            refused_now = 0
             for group in verified:
                 try:
                     moved += self.library.dedupe_group(list(group), keepers[group])
                 except ValueError:
-                    continue
+                    # مجموعة رفضت الآن ما قُبل قبل قليل: تُعدّ وتُقال، لا تُسقط بصمت
+                    refused_now += 1
             self.show_library()
-            self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
+            if refused_now:
+                self._error(
+                    f"نُقل إلى السلة: {photo_count(moved)}، وتعذّر"
+                    f" {group_count(refused_now)}: البصمة الكاملة لم تتطابق،"
+                    " فلم يُنقل منها شيء"
+                )
+            else:
+                self._toast(f"نُقل إلى السلة: {photo_count(moved)}")
 
         self.page.show_dialog(
             ft.AlertDialog(

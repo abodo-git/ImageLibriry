@@ -13,7 +13,7 @@ from PIL import Image
 
 import core
 import main as app_module
-from core import Library, photo_count
+from core import GroupVerdict, Library, photo_count
 from ui import library as library_module
 from ui import settings as settings_module
 
@@ -185,7 +185,7 @@ def test_the_dedupe_review_states_the_count_and_keeps_the_oldest(tmp_path: Path)
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
-        results = {tuple(group): (True, [])}
+        results = {tuple(group): GroupVerdict(ok=True)}
         instance._show_dedupe_review(results)
         dialog = page.dialogs[-1]
         confirm = [a for a in dialog.actions if isinstance(a, ft.FilledButton)][0]
@@ -216,10 +216,38 @@ def test_a_group_whose_full_hash_differs_is_never_offered(tmp_path: Path) -> Non
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         group = ("d/2026-01-01_101010.jpg", "d/2026-01-02_101010.jpg")
-        instance._show_dedupe_review({group: (False, list(group))})
+        instance._show_dedupe_review(
+            {group: GroupVerdict(ok=False, differing=list(group))}
+        )
         dialog = page.dialogs[-1]
         assert dialog.title.value == "لا نسخ متطابقة"
         assert [a for a in dialog.actions if isinstance(a, ft.FilledButton)] == []
+        assert library.count("trashed") == 0
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_a_group_that_could_not_be_read_is_not_called_no_duplicates(
+    tmp_path: Path,
+) -> None:
+    """صورة تعذّرت قراءتها ليست "لا نسخ متطابقة": الحكم عليها لم يقع بعد."""
+    make_image(tmp_path / "Data" / "d" / "2026-01-01_101010.jpg")
+    make_image(tmp_path / "Data" / "d" / "2026-01-02_101010.jpg", color=(40, 90, 40))
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        group = ("d/2026-01-01_101010.jpg", "d/2026-01-02_101010.jpg")
+        instance._show_dedupe_review(
+            {group: GroupVerdict(ok=False, unreadable=list(group))}
+        )
+        dialog = page.dialogs[-1]
+        assert dialog.title.value == "لم يكتمل التحقق"
+        body = dialog.content.value
+        assert "تعذّرت قراءة" in body
+        assert library.entries.get(group[0]).name in body
+        assert "لا نسخ متطابقة" not in body
         assert library.count("trashed") == 0
     finally:
         instance.thumbs.stop()

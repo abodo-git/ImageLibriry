@@ -74,9 +74,9 @@ def test_a_partial_hash_match_never_deletes(tmp_path: Path) -> None:
     assert rows[keep]["content_hash"] == rows[other]["content_hash"]
     assert full_hash(first) != full_hash(second)
 
-    same, problems = library.verify_duplicate_group([keep, other])
-    assert same is False
-    assert problems
+    verdict = library.verify_duplicate_group([keep, other])
+    assert verdict.ok is False
+    assert verdict.problems
 
     with pytest.raises(ValueError):
         library.dedupe_group([keep, other], keep)
@@ -99,9 +99,9 @@ def test_an_unreadable_member_blocks_the_whole_group(tmp_path: Path) -> None:
     library.link_duplicates([keep, other])
     second.chmod(0o000)
     try:
-        same, problems = library.verify_duplicate_group([keep, other])
-        assert same is False
-        assert problems == [other]
+        verdict = library.verify_duplicate_group([keep, other])
+        assert verdict.ok is False
+        assert verdict.unreadable == [other]
     finally:
         second.chmod(0o600)
 
@@ -130,9 +130,9 @@ def test_a_member_that_cannot_be_hashed_blocks_the_whole_group(
 
     monkeypatch.setattr(core_module, "full_hash", failing_hash)
 
-    same, problems = library.verify_duplicate_group([keep, other])
-    assert same is False
-    assert problems == [other]
+    verdict = library.verify_duplicate_group([keep, other])
+    assert verdict.ok is False
+    assert verdict.unreadable == [other]
 
     with pytest.raises(ValueError):
         library.dedupe_group([keep, other], keep)

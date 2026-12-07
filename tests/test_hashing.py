@@ -87,5 +87,5 @@ def test_the_scanner_verifies_every_group_in_the_background(tmp_path: Path) -> N
         scanner.stop()
 
     assert progress[-1] == (2, 2)
-    assert all(ok and not problems for ok, problems in finished[0].values())
+    assert all(verdict.ok and not verdict.problems for verdict in finished[0].values())
     assert len(finished[0]) == 2

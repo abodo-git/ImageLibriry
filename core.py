@@ -239,6 +239,15 @@ CREATE TABLE IF NOT EXISTS duplicate_members (
     PRIMARY KEY (group_id, rel_path)
 );
 
+CREATE TABLE IF NOT EXISTS destructive_log (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    action   TEXT NOT NULL DEFAULT 'purge',
+    seen     INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_items_status_date ON items(status, date);
 CREATE INDEX IF NOT EXISTS idx_items_folder ON items(folder);
 -- تغطية: GROUP BY folder مع شرط الحالة يُقرأ من الفهرس وحده
@@ -903,6 +912,24 @@ class TrashReport:
 
 
 @dataclass
+class GroupVerdict:
+    """حكم البصمة الكاملة على مجموعة: تطابقت، أو لماذا لم تتطابق.
+
+    المسار الذي تعذّرت قراءته ليس "مختلفاً": الأول يعني أننا لم نفحصه،
+    والثاني يعني أننا فحصنا ووجدنا اختلافاً. الخلط بينهما يجعل التطبيق يقول
+    "لا نسخ متطابقة" وقد ترك ملفات لم يقرأها.
+    """
+
+    ok: bool = False
+    unreadable: list[str] = field(default_factory=list)
+    differing: list[str] = field(default_factory=list)
+
+    @property
+    def problems(self) -> list[str]:
+        return self.unreadable + self.differing
+
+
+@dataclass
 class TrashEmptyReport:
     """نتيجة تفريغ السلة: ما حُذف نهائياً، وما فشل، وهل أُوقف في منتصفه."""
 
@@ -978,6 +1005,7 @@ class Library:
 
         self._open()
         self.duplicate_groups = self._load_groups()
+        self._report_interrupted_purge()
         if self.network_share:
             self.notices.append(
                 "المكتبة على مشاركة شبكية. فهرس SQLite على مشاركة شبكة قد "
@@ -2295,30 +2323,33 @@ class Library:
             [entry.rel_path for entry in group] for group in self.duplicate_groups_live()
         ]
 
-    def verify_duplicate_group(self, group: list[str]) -> tuple[bool, list[str]]:
+    def verify_duplicate_group(self, group: list[str]) -> GroupVerdict:
         """هل كل أعضاء المجموعة متطابقون فعلاً بالبصمة الكاملة؟
 
         البصمة الجزئية (الحجم وأول 128 كيلوبايت) تجمع الصور، والبصمة الكاملة
         وحدها تسمح بالحذف. صورة تعذّرت قراءتها مشكلة، لا تطابق.
         """
         digests: dict[str, str] = {}
-        problems: list[str] = []
+        unreadable: list[str] = []
         for rel_path in group:
             entry = self.entries.get(rel_path)
             if entry is None:
-                problems.append(rel_path)
+                unreadable.append(rel_path)
                 continue
             digest = full_hash(entry.path)
             if digest is None:
-                problems.append(rel_path)
+                unreadable.append(rel_path)
                 continue
             digests[rel_path] = digest
-        if problems:
-            return False, problems
+        if unreadable:
+            return GroupVerdict(ok=False, unreadable=unreadable)
         if len(set(digests.values())) != 1:
             first = digests[group[0]]
-            return False, [path for path, digest in digests.items() if digest != first]
-        return True, []
+            return GroupVerdict(
+                ok=False,
+                differing=[path for path, digest in digests.items() if digest != first],
+            )
+        return GroupVerdict(ok=True)
 
     def dedupe_group(self, group: list[str], keep: str) -> int:
         """ينقل بقية أعضاء مجموعة التكرار إلى السلة، بعد تحقق كامل أولاً.
@@ -2332,10 +2363,15 @@ class Library:
             raise ValueError("المجموعة أقل من صورتين")
         if keep not in live:
             raise ValueError("الصورة المحفوظة ليست من المجموعة")
-        same, problems = self.verify_duplicate_group(live)
-        if not same:
+        verdict = self.verify_duplicate_group(live)
+        if not verdict.ok:
+            reason = (
+                "تعذّرت قراءة بعض الصور"
+                if verdict.unreadable
+                else "البصمة الكاملة لا تتطابق"
+            )
             raise ValueError(
-                "البصمة الكاملة لا تتطابق، فلم يُنقل شيء: " + "، ".join(problems)
+                f"{reason}، فلم يُنقل شيء: " + "، ".join(verdict.problems)
             )
         moved = 0
         for rel_path in live:
@@ -2539,6 +2575,8 @@ class Library:
         if entry.card_thumb is not None and entry.card_thumb.exists():
             entry.card_thumb.unlink(missing_ok=True)
         self._delete_previews(entry)
+        # يُكتب السجل بعد أن صار الملف في غير مكانه: لا نُعلن حذفاً لم يقع
+        self.log_destructive(entry)
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
                 group.remove(entry.rel_path)
@@ -2548,6 +2586,57 @@ class Library:
         with self.conn:
             self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
         self._save_groups()
+
+    # -- سجل الحذف النهائي ------------------------------------------------
+    #
+    # الحذف النهائي لا رجعة فيه، وتقريره في شريط يضيع إن أُغلق التطبيق في
+    # منتصفه: يبقى المستخدم لا يعرف ما ذهب وما بقي. لذلك يُكتب كل حذف في
+    # الفهرس أولاً، ويُعلَّم مقروءاً عند اكتمال العملية. فإن مات التطبيق بينهما
+    # بقي الصف غير مقروء، فيُقال للمستخدم عند الإقلاع التالي ما ذهب.
+
+    def log_destructive(self, entry: Entry, action: str = "purge") -> None:
+        """يسجّل حذفاً نهائياً قبل أن يُعلَم مقروءاً."""
+        self.conn.execute(
+            "INSERT INTO destructive_log(ts, name, rel_path, action)"
+            " VALUES(?, ?, ?, ?)",
+            (
+                datetime.now().isoformat(timespec="seconds"),
+                entry.name,
+                entry.rel_path,
+                action,
+            ),
+        )
+        self.conn.commit()
+
+    def unseen_destructive(self) -> list[tuple[str, str]]:
+        """ما حُذف نهائياً ولم يُعلَن للمستخدم بعد."""
+        rows = self.conn.execute(
+            "SELECT name, rel_path FROM destructive_log WHERE seen = 0 ORDER BY id"
+        )
+        return [(row["name"], row["rel_path"]) for row in rows]
+
+    def mark_destructive_seen(self) -> None:
+        """يُعلن ما في السجل مقروءاً: العملية اكتملت وقيلت للمستخدم."""
+        self.conn.execute("UPDATE destructive_log SET seen = 1 WHERE seen = 0")
+        self.conn.commit()
+
+    def _report_interrupted_purge(self) -> None:
+        """يقول عند الإقلاع ما حُذف نهائياً في جلسة لم تكتمل."""
+        rows = self.unseen_destructive()
+        if not rows:
+            return
+        first = rows[0][0]
+        if len(rows) == 1:
+            said = f"آخر مرة لم يكتمل الحذف النهائي: حُذفت {photo_count(1)}، وهي «{first}»"
+        else:
+            said = (
+                f"آخر مرة لم يكتمل الحذف النهائي: حُذفت {photo_count(len(rows))}،"
+                f" أولها «{first}»"
+            )
+        self.notices.append(
+            said + ". ما بقي في السلة سليم، والحذف النهائي لا رجعة فيه."
+        )
+        self.mark_destructive_seen()
 
     def empty_trash(
         self,
@@ -2577,6 +2666,9 @@ class Library:
                     report.failure = describe_io_error(error)
                     report.failure_name = entry.name
                 report.failed += 1
+        if not report.cancelled:
+            # اكتمل الإفراغ وقيل للمستخدم: لا شيء ينتظر إعلاناً في الإقلاع
+            self.mark_destructive_seen()
         return report
 
     # -- المصغرات ---------------------------------------------------------

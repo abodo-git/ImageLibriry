@@ -11,9 +11,9 @@ import contextlib
 import threading
 from collections.abc import Callable
 
-from core import Library
+from core import GroupVerdict, Library
 
-Result = tuple[bool, list[str]]
+Result = GroupVerdict
 
 
 class DedupeScanner:
@@ -24,6 +24,7 @@ class DedupeScanner:
         library: Library,
         on_progress: Callable[[int, int], None] | None = None,
         on_done: Callable[[dict[tuple[str, ...], Result]], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self.library = library
         self.on_progress = on_progress
@@ -33,6 +34,9 @@ class DedupeScanner:
         self.done = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # يطلبه زر الإيقاف في الواجهة، فتُترك المجموعات الباقية بلا فحص
+        self.should_stop = should_stop
+        self.stopped = False
 
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -42,6 +46,7 @@ class DedupeScanner:
         self.results = {}
         self.total = len(groups)
         self.done = 0
+        self.stopped = False
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._run, args=(groups,), name="dedupe-scan", daemon=True
@@ -57,13 +62,16 @@ class DedupeScanner:
     def _run(self, groups: list[list[str]]) -> None:
         try:
             for group in groups:
-                if self._stop.is_set():
-                    return
+                if self._stop.is_set() or (
+                    self.should_stop is not None and self.should_stop()
+                ):
+                    self.stopped = True
+                    break
                 key = tuple(group)
                 try:
                     result = self.library.verify_duplicate_group(list(group))
                 except Exception:  # pragma: no cover - الفهرس أُغلق
-                    result = (False, list(group))
+                    result = GroupVerdict(ok=False, unreadable=list(group))
                 self.results[key] = result
                 self.done += 1
                 if self.on_progress is not None:
