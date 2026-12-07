@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -784,7 +785,10 @@ def test_choosing_another_folder_opens_its_index_and_saves_it(
         assert instance.library.root == tmp_path / "other"
         assert instance.library.data_available is True
         assert instance.library.count() == 1
-        assert str(tmp_path / "other") in settings.read_text(encoding="utf-8")
+        # الملف JSON: على ويندوز تُكتب كل شرطة مائلة مهرَّبة، فالبحث عن
+        # المسار كنص خام يفشل هناك وينجح على لينكس. نقرأ القيمة بعد التحليل.
+        saved = json.loads(settings.read_text(encoding="utf-8"))
+        assert saved["library_root"] == str(tmp_path / "other")
         # ما اختاره في المكتبة القديمة لا يُنقل إلى الجديدة
         assert instance.selected == {}
         assert instance.active_category is None

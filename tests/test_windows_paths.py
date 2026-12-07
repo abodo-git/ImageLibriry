@@ -1,0 +1,64 @@
+"""حراسة ما ينكسر على ويندوز وحده: المسارات داخل الملفات.
+
+ثلاثة أعطال ظهرت على ويندوز ولم تظهر على لينكس، وكلها كانت افتراضاً في
+الاختبار لا في البرنامج: صلاحية chmod، وقراءة ملف البطاقة مرة ثانية، والبحث
+عن مسار خام داخل نص JSON. هذا الملف يحرس الصنف كله لا المثال: يثبت كيف يُكتب
+مسار ويندوز داخل ملف الإعدادات، ويمنع الشكل الذي أنتج العطل من جديد.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path, PureWindowsPath
+
+import core
+
+
+def test_a_windows_path_survives_the_settings_file(tmp_path: Path) -> None:
+    """مسار ويندوز يُكتب مهرَّباً في JSON: يُقرأ بعد التحليل، لا بالبحث في النص."""
+    win = PureWindowsPath(r"C:\Users\abdalla\Pictures\ImageLibriry")
+    saved = core.save_library_root(Path(str(win)), path=tmp_path / "settings.json")
+    raw = saved.read_text(encoding="utf-8")
+
+    # النسخة الخام لا تظهر في النص: كل شرطة مائلة مهرَّبة. من يبحث عنها هنا
+    # ينجح على لينكس ويفشل على ويندوز، وهو العطل الذي حدث فعلاً.
+    assert str(win) not in raw
+    assert json.loads(raw)["library_root"] == str(win)
+    assert core.load_library_root(tmp_path / "default", path=saved) == Path(str(win))
+
+
+def raw_text_path_searches(directory: Path, *, skip: str = "") -> list[str]:
+    """يعيد مواضع البحث عن مسار داخل نص ملف: assert ... in ...read_text(...).
+
+    البحث عن مسار خام في نص ملف يعمل على لينكس ويفشل على ويندوز لأن الشرطة
+    المائلة تُكتب مهرَّبة، فيظهر العطل على جهاز المستخدم فقط.
+    """
+    offenders: list[str] = []
+    for source in sorted(directory.glob("test_*.py")):
+        if source.name == skip:
+            # الحارس نفسه يذكر الأنماط التي يبحث عنها، فيُستثنى من الفحص.
+            continue
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            if "assert" in line and " in " in line and "read_text(" in line:
+                offenders.append(f"{source.name}:{number}")
+    return offenders
+
+
+def test_no_test_searches_raw_file_text_for_a_path() -> None:
+    """قاعدة: المسار يُقارن بعد تحليل الملف، لا بالبحث عنه في نصه."""
+    assert raw_text_path_searches(Path(__file__).parent, skip=Path(__file__).name) == []
+
+
+def test_the_guard_itself_catches_the_pattern(tmp_path: Path) -> None:
+    """الحارس يمسك الشكل فعلاً: حارس لا يفشل أبداً ليس حارساً."""
+    bad = tmp_path / "test_bad.py"
+    bad.write_text(
+        'assert str(root / "other") in settings.read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    good = tmp_path / "test_good.py"
+    good.write_text(
+        'assert json.loads(settings.read_text(encoding="utf-8"))["root"] == str(root)\n',
+        encoding="utf-8",
+    )
+    assert raw_text_path_searches(tmp_path) == ["test_bad.py:1"]
