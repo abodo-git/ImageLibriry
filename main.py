@@ -173,6 +173,7 @@ class ImageLibraryApp(
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
             self.library.scan()
+            self._build_search_index()
             self.show_library()
             return
         runner(self._background_scan)
@@ -180,9 +181,23 @@ class ImageLibraryApp(
     def _background_scan(self) -> None:
         try:
             added = self.library.scan()
+            built = self._build_search_index()
             self._refresh_after_background(added)
+            if built is not None:
+                self._toast(f"فهرس البحث جاهز: {photo_count(built)}")
         except Exception as exc:  # pragma: no cover - خيط خلفي
             self._error(f"تعذر فحص المجلد: {exc}")
+
+    def _build_search_index(self) -> int | None:
+        """يبني فهرس البحث مرة واحدة، قائلاً ما يفعله وبكم صورة.
+
+        يقع بعد الفحص حتى يشمل الصور المضافة الآن، وفي الخيط نفسه حتى لا يتجمد
+        الإقلاع. مكتبة مفهرسة تعود فوراً بلا رسالة.
+        """
+        if not self.library.needs_search_index:
+            return None
+        self._toast("جارٍ بناء فهرس البحث…")
+        return self.library.ensure_search_index()
 
     def _refresh_after_background(self, added: int) -> None:
         """يحدّث شاشة المكتبة من خيط خلفي دون سحب الشاشة من المستخدم."""

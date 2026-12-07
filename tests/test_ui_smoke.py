@@ -100,5 +100,8 @@ def test_all_screens_build(tmp_path: Path, monkeypatch) -> None:
     app._select_category("07-Dec-2026")
     app.show_library()
 
-    assert len(page.dialogs) == 5  # تسمية، حذف، نقل، ربط، تصنيف جديد
+    # الرسائل العابرة (SnackBar) ليست حوارات: عدّها كان يُسقط الاختبار عند
+    # أول رسالة، لا عند حوار ناقص.
+    dialogs = [item for item in page.dialogs if not isinstance(item, ft.SnackBar)]
+    assert len(dialogs) == 5  # تسمية، حذف، نقل، ربط، تصنيف جديد
 

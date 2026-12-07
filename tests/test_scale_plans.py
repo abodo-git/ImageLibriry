@@ -68,9 +68,15 @@ def plans(library: Library, sql: str) -> list[str]:
     return [row[-1] for row in library.conn.execute("EXPLAIN QUERY PLAN " + sql)]
 
 
+def scans_items(detail: str) -> bool:
+    """هل هذه الخطوة مسح كامل لجدول items؟ (items_fts جدول آخر، ويُقرأ كاملاً بطبيعته)."""
+    parts = detail.split()
+    return len(parts) >= 2 and parts[0] == "SCAN" and parts[1] == "items"
+
+
 def assert_no_table_scan(library: Library, sql: str) -> None:
     details = plans(library, sql)
-    assert not any(detail.startswith("SCAN items") for detail in details), (
+    assert not any(scans_items(detail) for detail in details), (
         f"مسح كامل للجدول في: {sql}\n" + "\n".join(details)
     )
 
@@ -118,3 +124,25 @@ def test_search_pages_do_not_rescan(library: Library) -> None:
     statements = captured(library, lambda: library.page_with_total(120, 120, None, query))
     assert len(statements) == 1
     assert_no_table_scan(library, statements[0])
+
+def test_search_index_serves_only_queries_of_three_characters_or_more(
+    library: Library,
+) -> None:
+    """خطة البحث: كل كلمة ثلاثة محارف أو أكثر تُقرأ من الفهرس، وما دونها من الجدول.
+
+    الـtrigram لا يخدم كلمة أقصر من ثلاثة محارف، فالاستعلام الذي يحتوي واحدة
+    يبقى كله على المسار القديم؛ هذا هو الحد الذي رُفض دونه الخلط بين المسارين
+    بعد قياسه (237 مللي ثانية مقابل 167).
+    """
+    assert library.ensure_search_index() == ROWS
+    for query in ("00012", "c1/000", "2026-01-02"):
+        statements = captured(library, lambda query=query: library.filtered_paths(None, query))
+        assert statements, query
+        details = plans(library, statements[0])
+        assert any("items_fts" in detail for detail in details), (query, details)
+        assert_no_table_scan(library, statements[0])
+    # كلمة من محرفين، أو استعلام يجمع طويلة بقصيرة: المسار القديم كله.
+    for query in ("00", "9", "12 345"):
+        statements = captured(library, lambda query=query: library.filtered_paths(None, query))
+        assert statements, query
+        assert not any("items_fts" in sql for sql in statements), (query, statements)

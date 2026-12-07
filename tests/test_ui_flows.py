@@ -1146,3 +1146,29 @@ def test_the_import_dialog_counts_the_tree_while_it_walks(app) -> None:
     instance._import_counting(37)
     assert "37" in instance._import_status.value
     assert instance._import_bar.value is None  # شريط غير محدد أثناء المشي
+
+
+def test_the_search_index_is_built_once_and_says_how_many_photos(tmp_path: Path) -> None:
+    """بناء الفهرس يقع مرة واحدة، ويقول بكم صورة، ولا يتكرر في الإقلاع التالي."""
+    make_image(tmp_path / "lib" / "Data" / "d" / "2026-05-01_101010.jpg")
+    make_image(
+        tmp_path / "lib" / "Data" / "d" / "2026-05-02_101010.jpg", color=(90, 30, 30)
+    )
+    library = Library(root=tmp_path / "lib")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    assert library.needs_search_index
+
+    instance._background_scan()
+    texts = [
+        item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
+    ]
+    assert any("جارٍ بناء فهرس البحث" in text for text in texts)
+    assert texts[-1] == "فهرس البحث جاهز: " + photo_count(2)
+
+    # الإقلاع التالي: لا بناء ولا رسالة.
+    before = len(page.dialogs)
+    instance._background_scan()
+    assert len(page.dialogs) == before
+    instance.thumbs.stop()
+    library.close()

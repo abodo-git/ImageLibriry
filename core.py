@@ -247,6 +247,47 @@ CREATE INDEX IF NOT EXISTS idx_items_thumb ON items(status, thumb);
 CREATE INDEX IF NOT EXISTS idx_members_rel ON duplicate_members(rel_path);
 """
 
+# فهرس البحث النصي: trigram على الاسم والمسار والتاريخ.
+#
+# البحث بلا فهرس مقارنة جزئية على كل صف، أي مسح كامل عند كل كلمة. الـtrigram
+# يفهرس كل ثلاثة محارف متجاورة، فيخدم البحث الجزئي نفسه من الفهرس (قياس على
+# 100 ألف صورة: صفحة بحث من 80 مللي ثانية إلى 8، والعدّ من 173 إلى 7).
+#
+# الكلمة الأقصر من ثلاثة محارف لا يخدمها الفهرس إطلاقاً، فتبقى هي والاستعلام
+# الذي يحتويها على المسار القديم كاملاً؛ الخلط بين الاثنين أبطأ من المسح وحده
+# (قياس: 237 مللي ثانية مقابل 167).
+#
+# الجدول محتواه من items (content='items')، فبناؤه مرة واحدة قراءة من الجدول
+# لا نسخة ثانية من النصوص، وتحديث صف يُعيد فهرسته. الفهرس لا يُنشأ إلا إذا
+# كان SQLite يدعمه: قاعدة أقدم تفتح المكتبة وتعمل بالمسار القديم بلا فشل.
+_FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+    name, rel_path, date,
+    content='items', content_rowid='rowid',
+    tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS items_fts_insert AFTER INSERT ON items BEGIN
+    INSERT INTO items_fts(rowid, name, rel_path, date)
+    VALUES (new.rowid, new.name, new.rel_path, new.date);
+END;
+-- الفهرسة تُعاد فقط عندما يتغيّر نص مفهرس: تحديث المصغّرة أو الحالة لا يمسّها.
+CREATE TRIGGER IF NOT EXISTS items_fts_update
+AFTER UPDATE OF name, rel_path, date ON items BEGIN
+    INSERT INTO items_fts(items_fts, rowid, name, rel_path, date)
+    VALUES ('delete', old.rowid, old.name, old.rel_path, old.date);
+    INSERT INTO items_fts(rowid, name, rel_path, date)
+    VALUES (new.rowid, new.name, new.rel_path, new.date);
+END;
+CREATE TRIGGER IF NOT EXISTS items_fts_delete AFTER DELETE ON items BEGIN
+    INSERT INTO items_fts(items_fts, rowid, name, rel_path, date)
+    VALUES ('delete', old.rowid, old.name, old.rel_path, old.date);
+END;
+"""
+
+# مفتاح meta الذي يقول إن الفهرس بُني كاملاً. غيابه يعني بناءً لم يكتمل،
+# والبحث يعمل بالمسار القديم حتى يكتمل.
+_SEARCH_META = "search_index"
+
 
 # ---------------------------------------------------------------------------
 # دوال مساعدة
@@ -834,6 +875,10 @@ class Library:
         self._local = threading.local()
         self._conns: list[sqlite3.Connection] = []
         self._conns_lock = threading.Lock()
+        # هل يستطيع SQLite بناء فهرس البحث، وهل بُني كاملاً؟ يُقرأ من القرص
+        # عند الفتح، فمكتبة قديمة تُفتح وتُبحث قبل أن يُبنى.
+        self._search_available = False
+        self._search_ready = False
 
         self._open()
         self.duplicate_groups = self._load_groups()
@@ -970,6 +1015,11 @@ class Library:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
+        # INSERT OR REPLACE يحذف الصف القديم قبل كتابة الجديد، وحذفه لا يشغّل
+        # مشغّل الحذف ما لم تُفعّل المشغّلات المتسلسلة، فيبقى في فهرس البحث صف
+        # ميت يحمل رقم الصف القديم، وSQLite يعيد استخدام الأرقام فيطابق صورة
+        # أخرى لاحقاً. مفعّلة هنا حتى يبقى الفهرس مطابقاً للجدول في كل كتابة.
+        conn.execute("PRAGMA recursive_triggers=ON")
         with self._conns_lock:
             self._conns.append(conn)
         return conn
@@ -981,6 +1031,10 @@ class Library:
         self._local.conn = conn
         conn.executescript(_SCHEMA)
         self._ensure_columns()
+        self._search_available = self._init_search(conn)
+        self._search_ready = (
+            self._search_available and self._meta(_SEARCH_META) == "ready"
+        )
         conn.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -988,6 +1042,48 @@ class Library:
         conn.commit()
         if fresh:
             self._migrate_legacy()
+
+    # -- فهرس البحث -------------------------------------------------------
+
+    @property
+    def needs_search_index(self) -> bool:
+        """هل هناك فهرس بحث يجب بناؤه الآن؟"""
+        return self._search_available and not self._search_ready
+
+    def _init_search(self, conn: sqlite3.Connection) -> bool:
+        """ينشئ جدول البحث ومشغّلاته، أو يقول إن SQLite هذا لا يدعمهما."""
+        try:
+            conn.executescript(_FTS_SCHEMA)
+            conn.commit()
+        except sqlite3.Error:
+            return False
+        return True
+
+    def ensure_search_index(self) -> int | None:
+        """يبني فهرس البحث مرة واحدة، ويعيد عدد الصور المفهرسة.
+
+        البناء داخل معاملة واحدة: انقطاع في منتصفه يترك الفهرس فارغاً كما كان
+        والعلم غير مكتوب، فتفتح المكتبة وتُبحث بالمسار القديم في التشغيل التالي
+        بدل أن تبقى نصف مفهرسة. يعيد None إذا لم يكن هناك ما يُبنى أو فشل البناء.
+        """
+        if not self.needs_search_index:
+            return None
+        conn = self.conn
+        try:
+            with conn:
+                conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+                count = conn.execute("SELECT count(*) FROM items").fetchone()[0]
+                self._set_meta(_SEARCH_META, "ready")
+        except sqlite3.Error:
+            # فشل البناء لا يوقف البحث: المسار القديم يعمل، والمحاولة تعود في
+            # التشغيل التالي لأن العلم لم يُكتب.
+            return None
+        self._search_ready = True
+        # رسالة باقية في شريط التحذيرات، لا رسالة عابرة: بناء الفهرس يقع مرة
+        # واحدة في عمر المكتبة، ومن فتح التطبيق على مكتبة كبيرة قد لا يرى
+        # الرسالة العابرة إن ظهرت قبل أن تُرسم النافذة.
+        self.notices.append(f"فهرس البحث جاهز: {photo_count(int(count))}.")
+        return int(count)
 
     def _ensure_columns(self) -> None:
         """يضيف الأعمدة الجديدة لقواعد بيانات أُنشئت بنسخة أقدم."""
@@ -1546,12 +1642,23 @@ class Library:
                 clauses.append("(folder = ? OR substr(folder, 1, ?) = ?)")
                 params += [category, len(category) + 1, category + "/"]
         words = [word for word in query.lower().split() if word]
-        for word in words:
+        if words and self._search_ready and all(len(word) >= 3 for word in words):
+            # كل كلمة ثلاثة محارف أو أكثر: الفهرس يخدم البحث الجزئي نفسه. كل كلمة
+            # تُقتبس كعبارة في FTS حتى يبقى المعنى "هذا النص متصل كما هو"، لا
+            # "هذه الكلمات مجتمعة".
             clauses.append(
-                "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
-                " OR instr(lower(rel_path), ?) > 0)"
+                "rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)"
             )
-            params += [word, word, word]
+            params.append(
+                " AND ".join('"' + word.replace('"', '""') + '"' for word in words)
+            )
+        else:
+            for word in words:
+                clauses.append(
+                    "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
+                    " OR instr(lower(rel_path), ?) > 0)"
+                )
+                params += [word, word, word]
         if exclude:
             clauses.append(
                 "rel_path NOT IN (" + ",".join("?" for _ in exclude) + ")"
