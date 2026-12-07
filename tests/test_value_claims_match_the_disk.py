@@ -38,7 +38,10 @@ def test_the_sidebar_counts_are_the_files_on_disk(tmp_path: Path) -> None:
     try:
         entries = library.all_entries()
         library.trash(entries[0])
-        entries[1].path.unlink()
+        # نقل خارج المكتبة بدل حذف: يعمل على ويندوز أيضاً
+        gone = tmp_path / "gone" / entries[1].path.name
+        gone.parent.mkdir(parents=True, exist_ok=True)
+        entries[1].path.rename(gone)
         library.rescan_from_disk()
 
         counts = library.summary_counts()
@@ -152,7 +155,9 @@ def test_the_duplicate_count_is_groups_with_two_files_present(
         library.link_duplicates(["d/b1.png", "d/b2.png"])
         assert len(library.duplicate_groups_live()) == 2
 
-        (root / "Data" / "d" / "b2.png").unlink()
+        gone = tmp_path / "gone" / "b2.png"
+        gone.parent.mkdir(parents=True, exist_ok=True)
+        (root / "Data" / "d" / "b2.png").rename(gone)
         library.rescan_from_disk()
 
         assert len(library.duplicate_groups_live()) == 1, (

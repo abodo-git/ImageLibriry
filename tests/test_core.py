@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import sqlite3
 from datetime import datetime
@@ -539,7 +540,10 @@ def test_scan_marks_missing_then_restores(tmp_path: Path) -> None:
     entry = library.all_entries()[0]
     library.rename(entry, "قطة")
 
-    image.unlink()
+    # نقل خارج المكتبة: الحذف يفشل على ويندوز إن كان الملف مفتوحاً
+    gone = tmp_path / "gone" / image.name
+    gone.parent.mkdir(parents=True, exist_ok=True)
+    image.rename(gone)
     library.scan()
 
     assert library.all_entries() == []
@@ -561,7 +565,9 @@ def test_memory_matches_index_after_scan(tmp_path: Path) -> None:
         )
     library = Library(root=tmp_path)
     library.scan()
-    (tmp_path / "Data" / "07-Dec-2026" / "2026-12-09_022624.jpg").unlink()
+    moved = tmp_path / "Data" / "07-Dec-2026" / "2026-12-09_022624.jpg"
+    (tmp_path / "gone").mkdir(exist_ok=True)
+    moved.rename(tmp_path / "gone" / moved.name)
     make_image(tmp_path / "Data" / "جديد" / "2026-12-10_022624.jpg")
     library.scan()
 
@@ -845,7 +851,8 @@ def test_cards_never_reopen_the_original(tmp_path: Path) -> None:
     card = entry.card_path
     assert card is not None and card.exists()
 
-    # الأصل غير قابل للقراءة: أي محاولة لفتحه سترفع استثناء
+    # الأصل غير قابل للقراءة: أي محاولة لفتحه سترفع استثناء.
+    # على ويندوز لا يمنع chmod القراءة، فالاختبار لا يقيس شيئاً هناك.
     os.chmod(image, 0)
     try:
         assert library.ensure_thumbnail(entry) == entry.thumb_path
@@ -860,6 +867,10 @@ def test_cards_never_reopen_the_original(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="chmod لا يمنع القراءة على ويندوز، فالاختبار لا يقيس شيئاً هناك",
+)
 def test_trash_keeps_metadata_and_restores_it(tmp_path: Path) -> None:
     image = make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(800, 600))
     library = Library(root=tmp_path)
