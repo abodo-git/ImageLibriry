@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
+import core
 from core import (
     Library,
     day_folder,
@@ -18,10 +21,35 @@ from core import (
 )
 
 
+@pytest.fixture(autouse=True)
+def close_libraries(monkeypatch):
+    """يغلق كل اتصال فتحه الاختبار حتى لا تبقى ملفات الفهرس مقفولة."""
+    opened: list[Library] = []
+    original_init = Library.__init__
+
+    def tracked(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(Library, "__init__", tracked)
+    yield
+    for library in opened:
+        library.close()
+
+
 def make_image(path: Path, size=(320, 200), color=(120, 160, 200)) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", size, color).save(path)
     return path
+
+
+def index_rows(root: Path) -> dict[str, sqlite3.Row]:
+    conn = sqlite3.connect(root / "library.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        return {row["rel_path"]: row for row in conn.execute("SELECT * FROM items")}
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -73,9 +101,11 @@ def test_scan_registers_existing_images(tmp_path: Path) -> None:
     entry = entries[0]
     assert entry.name == "صورة 2026-12-07"
     assert entry.date == datetime(2026, 12, 7, 2, 26, 24)
-    # تم حفظ البيانات الوصفية تلقائياً
-    saved = json.loads((tmp_path / "library.json").read_text(encoding="utf-8"))
-    assert "07-Dec-2026/2026-12-07_022624.jpg" in saved["items"]
+    # البيانات الوصفية في الفهرس، وليس في library.json
+    rows = index_rows(tmp_path)
+    assert "07-Dec-2026/2026-12-07_022624.jpg" in rows
+    assert rows["07-Dec-2026/2026-12-07_022624.jpg"]["status"] == "ok"
+    assert not (tmp_path / "library.json").exists()
 
 
 def test_add_image_copies_into_data(tmp_path: Path) -> None:
@@ -126,15 +156,25 @@ def test_remove_keeps_or_deletes_file(tmp_path: Path) -> None:
     library.remove(entry, delete_file=False)
     assert entry.path.exists()
     assert not thumb.exists()
-    assert library.entries == {}
-
-    # إعادة الفحص تعيد تسجيل الصورة لأن ملفها ما زال موجوداً
+    # الإزالة بدون حذف الملف تترك قبراً: لا يعود السجل مع الفحص التالي
+    assert library.all_entries() == []
+    assert [hidden.rel_path for hidden in library.hidden_entries()] == [entry.rel_path]
     library.scan()
-    assert len(library.entries) == 1
+    assert library.all_entries() == []
 
+    # ويمكن استرجاعه ما دام الملف موجوداً
+    library.restore(entry)
+    assert [found.rel_path for found in library.all_entries()] == [entry.rel_path]
+
+    # الحذف يمرّ بالسلة: الملف يخرج من Data ويبقى قابلاً للاسترجاع
     entry = library.all_entries()[0]
     library.remove(entry, delete_file=True)
     assert not image.exists()
+    assert entry.status == "trashed"
+    assert [item.rel_path for item in library.trashed_entries()] == [entry.rel_path]
+    restored = library.restore_from_trash(entry)
+    assert restored.path.exists()
+    assert [item.rel_path for item in library.all_entries()] == [entry.rel_path]
 
 
 def test_categories_and_scoped_search(tmp_path: Path) -> None:
@@ -155,6 +195,13 @@ def test_categories_and_scoped_search(tmp_path: Path) -> None:
     assert len(library.entries_in("طبيعة/جبال")) == 1
     assert len(library.search("2026-11", category="طبيعة")) == 2
     assert len(library.search("2026-11", category="07-Dec-2026")) == 0
+
+    counts = library.category_counts()
+    assert counts.get("", 0) == 0
+    assert counts["طبيعة"] == 2
+    assert counts["طبيعة/جبال"] == 1
+    assert counts["07-Dec-2026"] == 1
+    assert counts.get("فارغ", 0) == 0
 
 
 def test_create_and_move_category(tmp_path: Path) -> None:
@@ -271,3 +318,501 @@ def test_reload_persists_metadata(tmp_path: Path) -> None:
     assert entry2.name == "اسم محفوظ"
     assert entry2.thumb_path is not None and entry2.thumb_path.exists()
     assert entry2.crop == [0, 0, 320, 100]
+
+
+# ---------------------------------------------------------------------------
+# أمان البيانات: الحالتان اللتان كانتا تمحيان library.json
+# ---------------------------------------------------------------------------
+
+
+def test_missing_data_folder_keeps_all_metadata(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.rename(entry, "اسم ثمين")
+    library.make_thumbnail(entry, (0.1, 0.1, 0.9, 0.9))
+    other = make_image(
+        tmp_path / "Data" / "07-Dec-2026" / "2026-12-08_022624.jpg",
+        color=(9, 9, 9),
+    )
+    library.scan()
+    library.link_duplicates(
+        [entry.rel_path, "07-Dec-2026/2026-12-08_022624.jpg"]
+    )
+    library.close()
+
+    # مجلد Data غير متاح في هذه الجلسة (مجلد مُعاد تسميته، قرص شبكة، OneDrive)
+    (tmp_path / "Data").rename(tmp_path / "Data_offline")
+    offline = Library(root=tmp_path)
+    assert offline.data_available is False
+    assert offline.count("ok") == 2  # لا حذف ولا تعليم كمفقود
+    assert offline.entries[entry.rel_path].name == "اسم ثمين"
+    assert offline.entries[entry.rel_path].status == "ok"
+    assert offline.duplicate_groups == [[entry.rel_path, "07-Dec-2026/2026-12-08_022624.jpg"]]
+    offline.close()
+
+    # بعد إعادة المجلد: كل شيء كما كان
+    (tmp_path / "Data_offline").rename(tmp_path / "Data")
+    restored = Library(root=tmp_path)
+    assert restored.data_available is True
+    assert restored.entries[entry.rel_path].name == "اسم ثمين"
+    assert restored.entries[entry.rel_path].crop == [32, 20, 288, 180]
+    assert restored.entries[entry.rel_path].thumb_path is not None
+    assert restored.entries[entry.rel_path].thumb_path.exists()
+    assert len(restored.duplicate_groups) == 1
+    assert other.exists()
+
+
+def test_corrupt_library_json_is_set_aside(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    legacy = tmp_path / "library.json"
+    legacy.write_text('{"items": {broken', encoding="utf-8")
+
+    library = Library(root=tmp_path)
+
+    assert not legacy.exists()
+    set_aside = list(tmp_path.glob("library.json.corrupt-*"))
+    assert len(set_aside) == 1
+    assert set_aside[0].read_text(encoding="utf-8") == '{"items": {broken'
+    assert library.notices  # يُبلَّغ المستخدم بدل الصمت
+    # الصورة سُجّلت من القرص، ولم يُحذف الملف الأصلي
+    assert len(library.all_entries()) == 1
+
+
+def test_legacy_library_json_migrates_once(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    second = make_image(
+        tmp_path / "Data" / "07-Dec-2026" / "2026-12-08_022624.jpg",
+        color=(1, 2, 3),
+    )
+    thumb = tmp_path / "Thumbnails" / "07-Dec-2026" / "2026-12-07_022624.jpg"
+    thumb.parent.mkdir(parents=True)
+    Image.new("RGB", (60, 40), (5, 5, 5)).save(thumb)
+    legacy = {
+        "version": 1,
+        "items": {
+            "07-Dec-2026/2026-12-07_022624.jpg": {
+                "name": "اسم من الملف القديم",
+                "date": "2026-12-07 02:26:24",
+                "thumb": "Thumbnails/07-Dec-2026/2026-12-07_022624.jpg",
+                "crop": [10, 20, 30, 40],
+            }
+        },
+        "duplicates": [
+            ["07-Dec-2026/2026-12-07_022624.jpg", "07-Dec-2026/2026-12-08_022624.jpg"]
+        ],
+    }
+    (tmp_path / "library.json").write_text(
+        json.dumps(legacy, ensure_ascii=False), encoding="utf-8"
+    )
+
+    library = Library(root=tmp_path)
+
+    entry = library.entries["07-Dec-2026/2026-12-07_022624.jpg"]
+    assert entry.name == "اسم من الملف القديم"
+    assert entry.crop == [10, 20, 30, 40]
+    assert entry.thumb_path == thumb
+    assert library.duplicate_groups == [
+        ["07-Dec-2026/2026-12-07_022624.jpg", "07-Dec-2026/2026-12-08_022624.jpg"]
+    ]
+    # الملف القديم بقي كنسخة احتياطية وبقي كأثر، ولم يُقرأ مرة أخرى
+    assert (tmp_path / "library.json.migrated").exists()
+    assert list((tmp_path / "backups").glob("library-*.json"))
+    assert image.exists() and second.exists()
+
+    # جلسة ثانية: لا استيراد مكرر ولا تغيير على البيانات
+    library.close()
+    again = Library(root=tmp_path)
+    assert again.entries["07-Dec-2026/2026-12-07_022624.jpg"].name == "اسم من الملف القديم"
+    assert again.count() == 2
+
+
+def test_scan_marks_missing_then_restores(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.rename(entry, "قطة")
+
+    image.unlink()
+    library.scan()
+
+    assert library.all_entries() == []
+    assert [item.name for item in library.missing_entries()] == ["قطة"]
+    assert library.count("missing") == 1
+
+    make_image(image, color=(3, 3, 3))
+    library.scan()
+
+    assert library.missing_entries() == []
+    assert [item.name for item in library.all_entries()] == ["قطة"]
+
+
+def test_memory_matches_index_after_scan(tmp_path: Path) -> None:
+    for day in ("07", "08", "09"):
+        make_image(
+            tmp_path / "Data" / "07-Dec-2026" / f"2026-12-{day}_022624.jpg",
+            color=(int(day), 10, 20),
+        )
+    library = Library(root=tmp_path)
+    library.scan()
+    (tmp_path / "Data" / "07-Dec-2026" / "2026-12-09_022624.jpg").unlink()
+    make_image(tmp_path / "Data" / "جديد" / "2026-12-10_022624.jpg")
+    library.scan()
+
+    rows = index_rows(tmp_path)
+    assert set(rows) == set(library.entries)
+    for rel_path, row in rows.items():
+        entry = library.entries[rel_path]
+        assert entry.status == row["status"]
+        assert entry.name == row["name"]
+        assert entry.size == row["size"]
+
+
+def test_content_hash_is_recorded_and_stable(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    assert entry.content_hash == core.file_hash(image)
+
+    library.close()
+    again = Library(root=tmp_path)
+    assert again.entries[entry.rel_path].content_hash == entry.content_hash
+
+
+def test_thumbnails_of_same_stem_do_not_collide(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "x" / "photo.jpg")
+    make_image(tmp_path / "Data" / "x" / "photo.png", color=(9, 9, 9))
+    library = Library(root=tmp_path)
+    by_name = {entry.path.name: entry for entry in library.all_entries()}
+
+    jpg_thumb = library.make_thumbnail(by_name["photo.jpg"], (0, 0, 0.5, 0.5))
+    png_thumb = library.make_thumbnail(by_name["photo.png"], (0.5, 0.5, 1, 1))
+
+    assert jpg_thumb != png_thumb
+    assert jpg_thumb.exists() and png_thumb.exists()
+    assert by_name["photo.jpg"].thumb_path == jpg_thumb
+    assert by_name["photo.png"].thumb_path == png_thumb
+
+
+def test_adding_an_existing_image_keeps_its_name(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.rename(entry, "قطة")
+
+    found = library.entry_for_path(image)
+    assert found is not None and found.rel_path == entry.rel_path
+    assert found.name == "قطة"
+    # ملف خارج Data ليس له سجل
+    assert library.entry_for_path(tmp_path / "outside.jpg") is None
+
+
+def test_move_rolls_back_when_index_write_fails(tmp_path: Path, monkeypatch) -> None:
+    make_image(tmp_path / "Data" / "a" / "2026-01-01_101010.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.make_thumbnail(entry, (0, 0, 1, 1))
+    old_path = entry.path
+    old_thumb = entry.thumb_path
+
+    class FailingConnection:
+        def __init__(self, real):
+            self._real = real
+
+        def execute(self, sql, *args):
+            if sql.strip().startswith("UPDATE items"):
+                raise sqlite3.OperationalError("simulated failure")
+            return self._real.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def __enter__(self):
+            return self._real.__enter__()
+
+        def __exit__(self, *exc_info):
+            return self._real.__exit__(*exc_info)
+
+    # الاتصال صار لكل خيط، فالاعتراض يقع على اتصال هذا الخيط
+    real = library.conn
+    monkeypatch.setattr(library._local, "conn", FailingConnection(real))
+    with pytest.raises(sqlite3.OperationalError):
+        library.move_to_category(entry, "b")
+    monkeypatch.setattr(library._local, "conn", real)
+
+    # الملف والمصغرة عادا إلى مكانهما، والفهرس ما زال يشير إلى المسار القديم
+    assert old_path.exists()
+    assert old_thumb is not None and old_thumb.exists()
+    assert entry.rel_path == "a/2026-01-01_101010.jpg"
+    assert not (tmp_path / "Data" / "b" / "2026-01-01_101010.jpg").exists()
+    library.close()
+    again = Library(root=tmp_path)
+    assert again.entries["a/2026-01-01_101010.jpg"].name == entry.name
+
+
+# ---------------------------------------------------------------------------
+# الترقيم والتحميل الكسول
+# ---------------------------------------------------------------------------
+
+
+def test_index_is_not_fully_loaded_at_startup(tmp_path: Path) -> None:
+    for day in range(1, 21):
+        make_image(tmp_path / "Data" / "d" / f"2026-12-{day:02d}_010101.jpg")
+    first = Library(root=tmp_path)
+    first.close()
+
+    # إقلاع عادي: لا يُبنى كائن لكل صورة
+    library = Library(root=tmp_path, scan_now=False)
+    assert dict.__len__(library.entries) == 0
+    assert library.count() == 20
+    # وأول طلب لصفحة يبني صفحة واحدة فقط
+    page = library.query_page(0, 5)
+    assert len(page) == 5
+    assert dict.__len__(library.entries) == 0
+    # وأي استخدام كامل (اختبارات، كود قديم) يحمّل الكل
+    assert len(library.entries) == 20
+
+
+def test_query_page_has_no_gaps_or_repeats(tmp_path: Path) -> None:
+    for index in range(25):
+        make_image(
+            tmp_path / "Data" / "d" / f"2026-12-{(index % 28) + 1:02d}_{index:06d}.jpg",
+            color=(index, 10, 20),
+        )
+    library = Library(root=tmp_path)
+    everything = library.all_entries()
+    assert library.count_matching() == 25
+
+    seen: list[str] = []
+    offset = 0
+    while True:
+        page = library.query_page(offset, 10)
+        if not page:
+            break
+        seen.extend(entry.rel_path for entry in page)
+        offset += len(page)
+
+    assert seen == [entry.rel_path for entry in everything]
+    assert len(set(seen)) == 25
+
+
+def test_count_matching_respects_category_and_query(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "طبيعة" / "جبال" / "2026-11-01_090000.jpg")
+    make_image(tmp_path / "Data" / "طبيعة" / "2026-11-02_090000.jpg")
+    make_image(tmp_path / "Data" / "مدينة" / "2026-12-03_090000.jpg")
+    library = Library(root=tmp_path)
+
+    assert library.count_matching() == 3
+    assert library.count_matching("طبيعة") == 2
+    assert library.count_matching("طبيعة/جبال") == 1
+    assert library.count_matching(query="2026-12") == 1
+    assert library.count_matching("طبيعة", "2026-11") == 2
+    assert library.count_matching(query="لا يوجد") == 0
+
+
+def test_dedupe_filter_hides_all_but_the_newest(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "d" / "2026-12-07_022624.jpg")
+    make_image(tmp_path / "Data" / "d" / "2026-12-08_022624.jpg", color=(1, 2, 3))
+    make_image(tmp_path / "Data" / "d" / "2026-12-09_022624.jpg", color=(4, 5, 6))
+    library = Library(root=tmp_path)
+    paths = sorted(entry.rel_path for entry in library.all_entries())
+    library.link_duplicates(paths)
+
+    excluded = library.dedupe_excluded()
+    assert sorted(excluded) == sorted(paths[:2])
+    assert library.count_matching(exclude=excluded) == 1
+    page = library.query_page(0, 10, exclude=excluded)
+    assert [entry.rel_path for entry in page] == [paths[2]]
+
+
+def test_stored_date_wins_over_a_renamed_file(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "d" / "2026-12-07_022624.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    assert entry.date == datetime(2026, 12, 7, 2, 26, 24)
+
+    # إعادة تسمية الملف بتاريخ آخر لا تغيّر التاريخ المحفوظ
+    renamed = image.with_name("2025-01-02_030405.jpg")
+    image.rename(renamed)
+    library.scan()
+    entry = library.entries["d/2025-01-02_030405.jpg"]
+    assert entry.date == datetime(2026, 12, 7, 2, 26, 24)
+
+    # وإعادة القراءة من الاسم إجراء صريح
+    assert library.reread_date(entry) == datetime(2025, 1, 2, 3, 4, 5)
+    assert entry.date == datetime(2025, 1, 2, 3, 4, 5)
+    library.close()
+    again = Library(root=tmp_path)
+    assert again.entries["d/2025-01-02_030405.jpg"].date == datetime(2025, 1, 2, 3, 4, 5)
+
+
+def test_root_images_show_as_their_own_category(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "2026-12-07_022624.jpg")
+    make_image(tmp_path / "Data" / "d" / "2026-12-08_022624.jpg", color=(1, 2, 3))
+    library = Library(root=tmp_path)
+
+    assert "" in library.categories()
+    assert library.category_counts()[""] == 1
+    assert [entry.rel_path for entry in library.entries_in("")] == [
+        "2026-12-07_022624.jpg"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# المصغرات: تلقائية عند الإضافة، وبحجم بطاقة
+# ---------------------------------------------------------------------------
+
+
+def test_import_creates_a_thumbnail_and_a_card_without_cropping(tmp_path: Path) -> None:
+    source = make_image(tmp_path / "outside" / "big.jpg", size=(1600, 1200))
+    library = Library(root=tmp_path)
+    entry = library.add_image(source, "صورة", datetime(2026, 1, 2, 3, 4, 5))
+
+    assert entry.thumb_path is None
+    thumb = library.ensure_thumbnail(entry)
+    assert thumb is not None and thumb.exists()
+    assert entry.thumb_path == thumb
+    card = entry.card_path
+    assert card is not None and card.exists()
+    assert card != thumb
+
+    with Image.open(thumb) as image:
+        assert max(image.size) <= 600
+    with Image.open(card) as image:
+        assert max(image.size) <= 320
+    assert card.stat().st_size < thumb.stat().st_size
+
+
+def test_a_new_crop_rewrites_the_card_thumbnail(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(900, 600))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.ensure_thumbnail(entry)
+    card = entry.card_path
+    assert card is not None
+    before = card.stat().st_mtime_ns
+
+    library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+
+    after = entry.card_path
+    assert after is not None and after.stat().st_mtime_ns != before
+    with Image.open(entry.thumb_path) as thumb, Image.open(after) as small:
+        assert thumb.size[0] < thumb.size[1]  # القص الرأسي محفوظ
+        assert max(small.size) <= 320
+
+
+def test_fill_missing_thumbs_works_through_the_backlog(tmp_path: Path) -> None:
+    for index in range(5):
+        make_image(
+            tmp_path / "Data" / "d" / f"2026-01-0{index + 1}_030405.jpg",
+            size=(800, 600),
+            color=(index * 20, 30, 40),
+        )
+    library = Library(root=tmp_path)
+    assert library.count_missing_thumbs() == 5
+
+    assert library.fill_missing_thumbs(3) == 3
+    assert library.count_missing_thumbs() == 2
+    assert library.fill_missing_thumbs(10) == 2
+    assert library.count_missing_thumbs() == 0
+    assert all(entry.card_path is not None for entry in library.all_entries())
+
+
+def test_same_stem_images_get_different_card_files(tmp_path: Path) -> None:
+    make_image(tmp_path / "Data" / "x" / "photo.jpg", size=(800, 600))
+    make_image(tmp_path / "Data" / "x" / "photo.png", size=(800, 600), color=(1, 2, 3))
+    library = Library(root=tmp_path)
+    for entry in library.all_entries():
+        library.ensure_thumbnail(entry)
+    cards = {str(entry.card_path) for entry in library.all_entries()}
+    assert len(cards) == 2
+
+
+def test_cards_never_reopen_the_original(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    image = make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.ensure_thumbnail(entry)
+    card = entry.card_path
+    assert card is not None and card.exists()
+
+    # الأصل غير قابل للقراءة: أي محاولة لفتحه سترفع استثناء
+    os.chmod(image, 0)
+    try:
+        assert library.ensure_thumbnail(entry) == entry.thumb_path
+        assert entry.card_path == card
+        assert "Thumbnails" in str(entry.card_path)
+    finally:
+        os.chmod(image, stat.S_IRUSR | stat.S_IWUSR)
+
+
+# ---------------------------------------------------------------------------
+# السلة والاسترجاع، وقفل النسخة الواحدة
+# ---------------------------------------------------------------------------
+
+
+def test_trash_keeps_metadata_and_restores_it(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.rename(entry, "اسم محفوظ")
+    library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+
+    trashed = library.trash(entry)
+    assert trashed.exists() and not image.exists()
+    assert entry.status == "trashed"
+    assert library.count() == 0
+
+    library.close()
+    again = Library(root=tmp_path)
+    trashed_entry = again.trashed_entries()[0]
+    assert trashed_entry.name == "اسم محفوظ"
+    restored = again.restore_from_trash(trashed_entry)
+    assert restored.path.exists() and restored.status == "ok"
+    assert restored.name == "اسم محفوظ"
+    assert restored.crop == [0, 0, 400, 600]
+
+
+def test_purge_removes_the_file_for_good(tmp_path: Path) -> None:
+    image = make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(400, 300))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.ensure_thumbnail(entry)
+    thumb, card = entry.thumb_path, entry.card_path
+    library.trash(entry)
+    trashed_path = library.trashed_entries()[0]
+
+    library.purge(trashed_path)
+
+    assert library.trashed_entries() == []
+    assert library.row(entry.rel_path) is None
+    assert not image.exists()
+    assert thumb is not None and not thumb.exists()
+    assert card is not None and not card.exists()
+
+
+def test_empty_trash_clears_everything(tmp_path: Path) -> None:
+    for index in range(3):
+        make_image(tmp_path / "Data" / "d" / f"2026-01-0{index + 1}_030405.jpg")
+    library = Library(root=tmp_path)
+    for entry in library.all_entries():
+        library.trash(entry)
+    assert len(library.trashed_entries()) == 3
+    assert library.empty_trash() == 3
+    assert library.trashed_entries() == []
+    assert library.count("trashed") == 0
+
+
+def test_single_instance_lock_refuses_a_second_window(tmp_path: Path) -> None:
+    from core import SingleInstance
+
+    first = SingleInstance(tmp_path / ".imagelib.lock")
+    second = SingleInstance(tmp_path / ".imagelib.lock")
+    assert first.acquire() is True
+    assert second.acquire() is False
+    first.release()
+    assert second.acquire() is True
+    second.release()

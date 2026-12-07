@@ -20,3 +20,6 @@ Data/
 
 # Nested unrelated repository
 ImageLib/
+
+.ruff_cache/
+.mypy_cache/

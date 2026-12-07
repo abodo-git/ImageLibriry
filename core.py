@@ -1,18 +1,64 @@
-"""منطق مكتبة الصور: فحص مجلد Data، البيانات الوصفية، وإنشاء الصور المصغرة."""
+"""منطق مكتبة الصور: فهرس SQLite، فحص مجلد Data، البيانات الوصفية، والصور المصغرة.
+
+الفهرس (``library.db``) هو المصدر الوحيد للبيانات الوصفية: الاسم، التاريخ،
+مسار المصغرة، منطقة القص، مجموعات التكرار، وبصمة المحتوى.
+
+ملف ``library.json`` القديم يُقرأ مرة واحدة فقط عند الترقية:
+- تُنسخ منه نسخة إلى ``backups/`` قبل أي شيء.
+- تُستورد بياناته إلى الفهرس.
+- يُعاد تسميته إلى ``library.json.migrated`` حتى لا يُقرأ مرة أخرى.
+وإذا كان تالفاً يُنقل إلى ``library.json.corrupt-<طابع زمني>`` ويبدأ الفهرس
+فارغاً مع تسجيل ذلك في جدول meta، بدل أن يُكتب فوقه.
+
+أمان البيانات:
+- إذا كان مجلد Data غير موجود أو غير قابل للقراءة فلا يُحذف أي سجل ولا
+  يُعلَّم أي سجل كمفقود: يُعاد 0 وتصبح ``data_available`` مساوية False.
+- الملفات التي اختفت من Data تُعلَّم ``status='missing'`` وتبقى بياناتها
+  الوصفية (الاسم والتاريخ والقص ومجموعة التكرار) محفوظة حتى يعيد المستخدم
+  الملف أو يتخلى عنه صراحةً عبر ``forget``.
+
+قاعدة التاريخ: التاريخ يُقرأ من اسم الملف مرة واحدة عند الإدخال، وبعدها
+التاريخ المحفوظ هو المرجع ولا يغيّره الفحص أبداً، حتى لو أُعيد تسمية الملف.
+من يريد إعادة القراءة من الاسم يستخدم ``reread_date`` صراحةً.
+
+التحميل الكسول: ``Library.__init__`` لا يبني كائنات الصور كلها. ``entries``
+خريطة تقرأ الصف من الفهرس عند أول طلب، والشبكة تقرأ صفحة واحدة عبر
+``query_page``. ولهذا يبدأ التطبيق بسرعة حتى مع عشرات آلاف الصور.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
+import sqlite3
+import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
-BASE_DIR = Path(__file__).resolve().parent
+
+def _app_dir() -> Path:
+    """مجلد البرنامج: مجلد الملف المصدر، أو مجلد الـ exe بعد التجميد.
+
+    داخل exe مجمّع بـ PyInstaller يكون ``__file__`` في مجلد مؤقت يُحذف عند
+    الإغلاق، فلو بُني المسار منه لضاعت Data والفهرس مع كل تشغيل.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+BASE_DIR = _app_dir()
+
+SCHEMA_VERSION = 1
 
 # امتدادات الصور المدعومة
 IMAGE_EXTENSIONS = {
@@ -49,6 +95,63 @@ _TIMESTAMP_RE = re.compile(
 )
 
 _LRM = "\u200e"  # علامة اتجاه من اليسار لليمين لعرض التواريخ داخل واجهة عربية
+
+# بصمة المحتوى تقرأ أول 128 كيلوبايت فقط. الملفات المتطابقة تتشارك الحجم
+# والبداية، وهذا يكفي لاقتراح المكررات؛ ولا يُحذف شيء أبداً على بصمة جزئية:
+# الحذف كمكرر يتطلب بصمة كاملة (``full_hash``) أولاً.
+HASH_SAMPLE = 128 * 1024
+
+# مقاسات المصغرات: واحدة تُعرض في التفاصيل والقص، وأصغر للبطاقات في الشبكة.
+# بطاقة واحدة لا تحتاج صورة بعرض 600 بكسل، وشبكة من 120 بطاقة تستهلك ذاكرة
+# أكبر بذلك الفرق.
+THUMB_SIZE = 600
+CARD_SIZE = 320
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS items (
+    rel_path     TEXT PRIMARY KEY,
+    folder       TEXT NOT NULL DEFAULT '',
+    name         TEXT NOT NULL,
+    date         TEXT NOT NULL,
+    thumb        TEXT,
+    card         TEXT,
+    crop         TEXT,
+    content_hash TEXT,
+    trash_path   TEXT,
+    size         INTEGER NOT NULL DEFAULT 0,
+    mtime        REAL NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL DEFAULT 'ok',
+    added_at     TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS thumb_failures (
+    rel_path TEXT PRIMARY KEY,
+    error    TEXT NOT NULL,
+    at       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS duplicate_groups (
+    id INTEGER PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS duplicate_members (
+    group_id INTEGER NOT NULL REFERENCES duplicate_groups(id) ON DELETE CASCADE,
+    rel_path TEXT NOT NULL,
+    PRIMARY KEY (group_id, rel_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_items_status_date ON items(status, date);
+CREATE INDEX IF NOT EXISTS idx_items_folder ON items(folder);
+CREATE INDEX IF NOT EXISTS idx_items_hash ON items(content_hash);
+CREATE INDEX IF NOT EXISTS idx_items_thumb ON items(status, thumb);
+CREATE INDEX IF NOT EXISTS idx_members_rel ON duplicate_members(rel_path);
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +216,106 @@ def default_name(path: Path, date: datetime) -> str:
     return stem
 
 
+def folder_of(rel_path: str) -> str:
+    """مجلد الصورة داخل Data، أو "" إذا كانت في الجذر."""
+    parent = Path(rel_path).parent.as_posix()
+    return "" if parent == "." else parent
+
+
+def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
+    """بصمة المحتوى: الحجم + SHA-256 لأول ``sample`` بايت، أو None عند الفشل."""
+    digest = hashlib.sha256()
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            remaining = sample
+            while remaining > 0:
+                chunk = handle.read(min(remaining, 1 << 16))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                remaining -= len(chunk)
+    except OSError:
+        return None
+    return f"{size}:{digest.hexdigest()}"
+
+
+def full_hash(path: Path) -> str | None:
+    """بصمة كاملة للملف. مطلوبة قبل أي حذف بدعوى التكرار."""
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def card_path_of(thumb_path: Path | None) -> Path | None:
+    """مسار مصغرة البطاقة المشتقة من مصغرة الصورة، أو None."""
+    if thumb_path is None:
+        return None
+    return thumb_path.with_name(f"{thumb_path.stem}.card{thumb_path.suffix}")
+
+
+def is_network_path(path: Path) -> bool:
+    """هل يقع المسار على مشاركة شبكية (UNC على ويندوز)؟"""
+    text = str(path)
+    return text.startswith("\\\\") or text.startswith("//")
+
+
+class SingleInstance:
+    """قفل ملف يمنع نافذتين من امتلاك الفهرس نفسه في الوقت نفسه."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._handle: BinaryIO | None = None
+
+    def acquire(self) -> bool:
+        """يعيد True إذا صار القفل لنا، وFalse إذا كان البرنامج يعمل بالفعل."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # المقبض يبقى مفتوحاً ما دام القفل مطلوباً، فمدير السياق لا يصلح هنا
+        handle = open(self.path, "a+b")  # noqa: SIM115
+        try:
+            if os.name == "nt":
+                import msvcrt  # noqa: PLC0415
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()).encode("ascii"))
+        handle.flush()
+        self._handle = handle
+        return True
+
+    def release(self) -> None:
+        if self._handle is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt  # noqa: PLC0415
+
+                self._handle.seek(0)
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self._handle.close()
+        self._handle = None
+
+
 # ---------------------------------------------------------------------------
 # عنصر صورة
 # ---------------------------------------------------------------------------
@@ -127,7 +330,12 @@ class Entry:
     date: datetime
     path: Path
     thumb_path: Path | None = None
+    card_thumb: Path | None = None
     crop: list[int] | None = None
+    content_hash: str | None = None
+    size: int = 0
+    mtime: float = 0.0
+    status: str = "ok"
 
     @property
     def display_date(self) -> str:
@@ -135,7 +343,89 @@ class Entry:
 
     @property
     def has_thumbnail(self) -> bool:
-        return self.thumb_path is not None and self.thumb_path.exists()
+        # لا نلمس القرص هنا: وجود المصغرة معروف من الفهرس، والمصغرة المفقودة
+        # تُصلَح أثناء الفحص (scan) لا أثناء رسم الشبكة.
+        return self.thumb_path is not None
+
+    @property
+    def missing(self) -> bool:
+        """ملفها اختفى من Data لكن بياناتها الوصفية محفوظة."""
+        return self.status == "missing"
+
+    @property
+    def hidden(self) -> bool:
+        """أُزيلت من المكتبة مع بقاء ملفها في Data (قبر لا يُحييه الفحص)."""
+        return self.status == "hidden"
+
+    @property
+    def card_path(self) -> Path | None:
+        """مصغرة البطاقة كما هي في الفهرس، بلا أي نداء على القرص."""
+        return self.card_thumb
+
+
+class _EntryMap(dict):
+    """خريطة السجلات: تُبنى الصفوف من الفهرس عند الطلب لا عند الإقلاع.
+
+    الواجهة تطلب صفحة واحدة، فلا معنى لبناء عشرات الآلاف من الكائنات قبل
+    رسم أول صورة. أي استخدام يقوم بالتكرار على الخريطة (اختبارات، كود قديم)
+    يحمّل الكل أولاً، فتبقى الدلالة كما كانت.
+    """
+
+    def __init__(self, library: Library) -> None:
+        super().__init__()
+        self._library = library
+
+    def __getitem__(self, key: str) -> Entry:
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        row = self._library.row(key)
+        if row is None:
+            raise KeyError(key)
+        entry = self._library.entry_from_row(row)
+        dict.__setitem__(self, key, entry)
+        return entry
+
+    def get(self, key: str, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __contains__(self, key) -> bool:
+        return dict.__contains__(self, key) or self._library.row(str(key)) is not None
+
+    def _load_all(self) -> None:
+        self._library.fill(self)
+
+    def __len__(self) -> int:
+        self._load_all()
+        return dict.__len__(self)
+
+    def __iter__(self):
+        self._load_all()
+        return dict.__iter__(self)
+
+    def __eq__(self, other) -> bool:
+        self._load_all()
+        return dict.__eq__(self, other)
+
+    def __ne__(self, other) -> bool:
+        return not self.__eq__(other)
+
+    def keys(self):
+        self._load_all()
+        return dict.keys(self)
+
+    def values(self):
+        self._load_all()
+        return dict.values(self)
+
+    def items(self):
+        self._load_all()
+        return dict.items(self)
+
+    def __repr__(self) -> str:  # pragma: no cover - للتشخيص فقط
+        return f"<EntryMap cached={dict.__len__(self)}>"
 
 
 # ---------------------------------------------------------------------------
@@ -144,200 +434,719 @@ class Entry:
 
 
 class Library:
-    """تدير صور مجلد Data وملف البيانات الوصفية library.json."""
+    """تدير صور مجلد Data وفهرسها في library.db."""
 
-    def __init__(self, root: Path = BASE_DIR) -> None:
+    def __init__(self, root: Path = BASE_DIR, *, scan_now: bool = True) -> None:
         self.root = Path(root)
         self.data_dir = self.root / "Data"
         self.thumbs_dir = self.root / "Thumbnails"
         self.preview_dir = self.thumbs_dir / ".preview"
-        self.library_file = self.root / "library.json"
-        self.entries: dict[str, Entry] = {}
-        self.duplicate_groups: list[list[str]] = []
-        self.load()
-        self.scan()
+        self.db_file = self.root / "library.db"
+        self.backups_dir = self.root / "backups"
+        self.trash_dir = self.root / "Trash"
+        self.legacy_file = self.root / "library.json"
 
-    # -- التخزين ----------------------------------------------------------
+        self.entries: _EntryMap = _EntryMap(self)
+        self.duplicate_groups: list[list[str]] = []
+        self.data_available = True
+        self.network_share = is_network_path(self.root)
+        self.notices: list[str] = []
+        self._dirs: list[str] = []
+        self._conn: sqlite3.Connection | None = None
+        # sqlite3 يرفض استخدام اتصال من خيط غير الذي أنشأه، وخيط المصغرات
+        # وخيط المسح يحتاجان الفهرس. لكل خيط اتصاله، والملف واحد في WAL.
+        self._local = threading.local()
+        self._conns: list[sqlite3.Connection] = []
+        self._conns_lock = threading.Lock()
+
+        self._open()
+        self.duplicate_groups = self._load_groups()
+        if self.network_share:
+            self.notices.append(
+                "المكتبة على مشاركة شبكية. فهرس SQLite على مشاركة شبكة قد "
+                "يتلف بصمت عند انقطاع الاتصال؛ يُفضَّل مجلد محلي."
+            )
+        if scan_now:
+            self.scan()
+
+    # -- الفهرس -----------------------------------------------------------
+
+    def _connect(self) -> sqlite3.Connection:
+        """اتصال جديد لنفس الملف، بإعدادات WAL نفسها، مسجّل حتى يُغلق معنا."""
+        conn = sqlite3.connect(self.db_file, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        with self._conns_lock:
+            self._conns.append(conn)
+        return conn
+
+    def _open(self) -> None:
+        fresh = not self.db_file.exists()
+        conn = self._connect()
+        self._conn = conn
+        self._local.conn = conn
+        conn.executescript(_SCHEMA)
+        self._ensure_columns()
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        conn.commit()
+        if fresh:
+            self._migrate_legacy()
+
+    def _ensure_columns(self) -> None:
+        """يضيف الأعمدة الجديدة لقواعد بيانات أُنشئت بنسخة أقدم."""
+        conn = self.conn
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
+        if "card" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN card TEXT")
+            conn.commit()
+        if "folder" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+            rows = list(conn.execute("SELECT rel_path FROM items"))
+            conn.executemany(
+                "UPDATE items SET folder = ? WHERE rel_path = ?",
+                [(folder_of(row["rel_path"]), row["rel_path"]) for row in rows],
+            )
+            conn.commit()
+
+    def close(self) -> None:
+        """يغلق كل اتصالات الفهرس (الاختبارات، وعند إغلاق التطبيق)."""
+        with self._conns_lock:
+            conns, self._conns = list(self._conns), []
+        for conn in conns:
+            with contextlib.suppress(sqlite3.Error):
+                conn.close()
+        self._conn = None
+        self._local = threading.local()
+
+    def close_thread_connection(self) -> None:
+        """يغلق اتصال الخيط الحالي وحده: خيط الخلفية يغلقه حين ينتهي."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        with self._conns_lock:
+            if conn in self._conns:
+                self._conns.remove(conn)
+        with contextlib.suppress(sqlite3.Error):
+            conn.close()
+        self._local = threading.local()
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """اتصال هذا الخيط: يُنشأ عند أول استخدام، ولا يُشارك بين الخيوط."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            if self._conn is None:
+                self._open()
+                conn = self._local.conn
+            else:
+                conn = self._connect()
+                self._local.conn = conn
+        return conn
+
+    def _meta(self, key: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    def row(self, rel_path: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM items WHERE rel_path = ?", (rel_path,)
+        ).fetchone()
+
+    def fill(self, target: dict) -> None:
+        """يحمّل كل السجلات في الخريطة (للاختبارات والكود الذي ي iterating)."""
+        for row in self.conn.execute("SELECT * FROM items ORDER BY rel_path"):
+            if not dict.__contains__(target, row["rel_path"]):
+                dict.__setitem__(target, row["rel_path"], self.entry_from_row(row))
+
+    def _migrate_legacy(self) -> None:
+        """يستورد library.json مرة واحدة عند إنشاء الفهرس، ثم يزيله من الطريق."""
+        legacy = self.legacy_file
+        if not legacy.exists():
+            return
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
+        backup = self.backups_dir / f"library-{stamp}.json"
+        with contextlib.suppress(OSError):
+            shutil.copy2(legacy, backup)
+
+        try:
+            raw = json.loads(legacy.read_text(encoding="utf-8"))
+            items = raw.get("items") or {}
+            groups = raw.get("duplicates") or []
+            if not isinstance(items, dict):
+                raise ValueError("items ليس قاموساً")
+        except (OSError, json.JSONDecodeError, ValueError, AttributeError):
+            target = legacy.with_name(f"library.json.corrupt-{stamp}")
+            try:
+                legacy.replace(target)
+                self.notices.append(
+                    "ملف library.json غير صالح؛ نُقل إلى "
+                    f"{target.name} ولم يُحذف شيء من الصور."
+                )
+            except OSError:
+                self.notices.append("ملف library.json غير صالح وتعذر نقله.")
+            self._set_meta("legacy_corrupt", stamp)
+            self.conn.commit()
+            return
+
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        imported = 0
+        with self.conn:
+            for rel_path, item in items.items():
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    date = datetime.fromisoformat(str(item["date"]))
+                except (KeyError, ValueError):
+                    date = None
+                name = str(item.get("name") or Path(str(rel_path)).stem)
+                thumb = item.get("thumb")
+                crop = item.get("crop")
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO items("
+                    "rel_path, folder, name, date, thumb, crop, content_hash, size,"
+                    " mtime, status, added_at, updated_at) "
+                    "VALUES(?, ?, ?, ?, ?, ?, NULL, 0, 0, 'ok', ?, ?)",
+                    (
+                        str(rel_path),
+                        folder_of(str(rel_path)),
+                        name,
+                        (date or datetime.fromtimestamp(0)).isoformat(sep=" "),
+                        str(thumb) if thumb else None,
+                        json.dumps(crop) if crop else None,
+                        now,
+                        now,
+                    ),
+                )
+                imported += 1
+
+            for index, group in enumerate(groups, start=1):
+                members = [str(path) for path in group]
+                if len(members) < 2:
+                    continue
+                self.conn.execute(
+                    "INSERT INTO duplicate_groups(id) VALUES(?)", (index,)
+                )
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
+                    "VALUES(?, ?)",
+                    [(index, member) for member in members],
+                )
+
+            self._set_meta("legacy_imported", stamp)
+            self._set_meta("legacy_items", str(imported))
+
+        with contextlib.suppress(OSError):
+            legacy.replace(legacy.with_name("library.json.migrated"))
+        self.notices.append(
+            f"تم نقل بيانات {imported} صورة من library.json إلى الفهرس، "
+            f"ونُسخت نسخة احتياطية في {backup.name}."
+        )
+
+    # -- التحميل ----------------------------------------------------------
 
     def load(self) -> None:
-        if not self.library_file.exists():
-            return
+        """يعيد بناء الخريطة من الفهرس كاملة (تُستخدم عند الحاجة لكل السجلات)."""
+        dict.clear(self.entries)
+        self.fill(self.entries)
+        self.duplicate_groups = self._load_groups()
+
+    def entry_from_row(self, row: sqlite3.Row) -> Entry:
+        thumb = row["thumb"]
+        crop = row["crop"]
         try:
-            raw = json.loads(self.library_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
+            date = datetime.fromisoformat(row["date"])
+        except ValueError:
+            date = datetime.fromtimestamp(0)
+        return Entry(
+            rel_path=row["rel_path"],
+            name=row["name"],
+            date=date,
+            path=self.data_dir / Path(row["rel_path"]),
+            thumb_path=(self.root / thumb) if thumb else None,
+            card_thumb=(self.root / row["card"]) if row["card"] else None,
+            crop=json.loads(crop) if crop else None,
+            content_hash=row["content_hash"],
+            size=row["size"],
+            mtime=row["mtime"],
+            status=row["status"],
+        )
 
-        for rel_path, item in (raw.get("items") or {}).items():
-            try:
-                date = datetime.fromisoformat(str(item["date"]))
-            except (KeyError, ValueError):
-                continue
-            thumb = item.get("thumb")
-            self.entries[rel_path] = Entry(
-                rel_path=rel_path,
-                name=str(item.get("name") or Path(rel_path).stem),
-                date=date,
-                path=self.data_dir / Path(rel_path),
-                thumb_path=self.root / thumb if thumb else None,
-                crop=item.get("crop"),
-            )
+    def _load_groups(self) -> list[list[str]]:
+        groups: dict[int, list[str]] = {}
+        for row in self.conn.execute(
+            "SELECT group_id, rel_path FROM duplicate_members ORDER BY group_id, rel_path"
+        ):
+            groups.setdefault(row["group_id"], []).append(row["rel_path"])
+        return [members for members in groups.values() if len(members) > 1]
 
-        for group in raw.get("duplicates") or []:
-            members = [
-                str(path)
-                for path in group
-                if str(path) in self.entries
-            ]
-            if len(members) > 1:
-                self.duplicate_groups.append(members)
+    def _save_groups(self) -> None:
+        """يعيد كتابة مجموعات التكرار في الفهرس من الذاكرة (عددها صغير)."""
+        with self.conn:
+            self.conn.execute("DELETE FROM duplicate_members")
+            self.conn.execute("DELETE FROM duplicate_groups")
+            for index, group in enumerate(self.duplicate_groups, start=1):
+                self.conn.execute("INSERT INTO duplicate_groups(id) VALUES(?)", (index,))
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
+                    "VALUES(?, ?)",
+                    [(index, member) for member in group],
+                )
 
     def save(self) -> None:
-        payload = {
-            "version": 1,
-            "items": {
-                rel: {
-                    "name": entry.name,
-                    "date": entry.date.isoformat(sep=" "),
-                    "thumb": (
-                        entry.thumb_path.relative_to(self.root).as_posix()
-                        if entry.thumb_path is not None
-                        else None
-                    ),
-                    "crop": entry.crop,
-                }
-                for rel, entry in sorted(self.entries.items())
-            },
-            "duplicates": self.duplicate_groups,
-        }
-        self.library_file.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.library_file.with_suffix(".json.tmp")
-        temp.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        """يحفظ أي تغيير معلّق. الكتابة تحدث فوراً مع كل عملية، فالنداء للتوافق."""
+        self.conn.commit()
+
+    # -- الكتابة على سجل واحد --------------------------------------------
+
+    def _insert_entry(
+        self,
+        rel_path: str,
+        name: str,
+        date: datetime,
+        *,
+        thumb: str | None = None,
+        crop: list[int] | None = None,
+        content_hash: str | None = None,
+        size: int = 0,
+        mtime: float = 0.0,
+        status: str = "ok",
+    ) -> None:
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        self.conn.execute(
+            "INSERT OR REPLACE INTO items("
+            "rel_path, folder, name, date, thumb, crop, content_hash, size, mtime,"
+            " status, added_at, updated_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                rel_path,
+                folder_of(rel_path),
+                name,
+                date.isoformat(sep=" "),
+                thumb,
+                json.dumps(crop) if crop else None,
+                content_hash,
+                size,
+                mtime,
+                status,
+                now,
+                now,
+            ),
         )
-        temp.replace(self.library_file)
+
+    def _touch(self, rel_path: str, **fields) -> None:
+        """يحدّث حقولاً محددة في سجل واحد."""
+        if not fields:
+            return
+        fields["updated_at"] = datetime.now().isoformat(sep=" ", timespec="seconds")
+        assignments = ", ".join(f"{key} = ?" for key in fields)
+        self.conn.execute(
+            f"UPDATE items SET {assignments} WHERE rel_path = ?",
+            (*fields.values(), rel_path),
+        )
+
+    def _thumb_rel(self, path: Path | None) -> str | None:
+        if path is None:
+            return None
+        try:
+            return path.relative_to(self.root).as_posix()
+        except ValueError:
+            return None
+
+    def _stored(self, entry: Entry) -> Entry:
+        """السجل الحيّ في الذاكرة لنفس المسار (بعد الفحص تُعاد الكائنات)."""
+        return self.entries.get(entry.rel_path, entry)
 
     # -- الفحص ------------------------------------------------------------
 
+    def _walk(self) -> dict[str, Path]:
+        """كل ملفات الصور داخل Data، وكل مجلداتها (بما فيها الفارغة).
+
+        يستخدم ``os.scandir`` بدل ``rglob`` لأن DirEntry يحمل نوع العنصر
+        جاهزاً، فيوفّر نداءي نظام لكل ملف على القرص.
+        """
+        found: dict[str, Path] = {}
+        dirs: list[str] = []
+        stack: list[tuple[Path, str]] = [(self.data_dir, "")]
+        while stack:
+            directory, prefix = stack.pop()
+            with os.scandir(directory) as entries:
+                for item in entries:
+                    try:
+                        if item.is_dir(follow_symlinks=False):
+                            relative = f"{prefix}{item.name}"
+                            # لا يمكن دمج الشرطين: stack.append يعمل في الحالتين
+                            if not any(
+                                part.startswith(".") for part in Path(relative).parts
+                            ):
+                                dirs.append(relative)
+                            stack.append((Path(item.path), f"{relative}/"))
+                        elif (
+                            item.is_file(follow_symlinks=False)
+                            and Path(item.name).suffix.lower() in IMAGE_EXTENSIONS
+                        ):
+                            found[f"{prefix}{item.name}"] = Path(item.path)
+                    except OSError:
+                        continue
+        self._dirs = sorted(dirs)
+        return found
+
     def scan(self) -> int:
-        """يضيف الصور الجديدة الموجودة في Data ويعيد عددها."""
-        found: list[Path] = []
-        if self.data_dir.exists():
-            for path in self.data_dir.rglob("*"):
-                if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
-                    found.append(path)
+        """يزامن الفهرس مع مجلد Data ويعيد عدد الصور الجديدة.
 
-        changed = False
-        added = 0
-        seen: set[str] = set()
+        لا يحذف شيئاً: الملفات التي اختفت تُعلَّم ``missing`` فقط، وإذا كان
+        مجلد Data غير متاح لا يُلمس الفهرس إطلاقاً. ولا يغيّر تاريخاً محفوظاً.
+        """
+        self.data_available = self.data_dir.is_dir()
+        if not self.data_available:
+            return 0
+        try:
+            found = self._walk()
+        except OSError:
+            self.data_available = False
+            return 0
 
-        for path in found:
-            rel_path = path.relative_to(self.data_dir).as_posix()
-            seen.add(rel_path)
-            if rel_path in self.entries:
-                continue
-
-            date = parse_timestamp(path.stem)
-            if date is None:
-                date = datetime.fromtimestamp(path.stat().st_mtime)
-            self.entries[rel_path] = Entry(
-                rel_path=rel_path,
-                name=default_name(path, date),
-                date=date,
-                path=path,
+        rows = {
+            row["rel_path"]: row
+            for row in self.conn.execute(
+                "SELECT rel_path, size, mtime, content_hash, status, thumb FROM items"
             )
-            added += 1
-            changed = True
+        }
 
-        # إزالة العناصر التي حُذفت ملفاتها من خارج البرنامج
-        for rel_path in list(self.entries):
-            if rel_path not in seen:
-                if not (self.data_dir / Path(rel_path)).exists():
-                    del self.entries[rel_path]
-                    changed = True
+        # سجلات مفقودة يمكن أن تعود بمسار جديد: إعادة تسمية أو نقل من Explorer.
+        # البصمة تعرّف الصورة، فتعود بياناتها الوصفية معها بدل أن تُفقد.
+        orphans: dict[str, str] = {}
+        for rel_path, row in rows.items():
+            if rel_path in found:
+                continue
+            if row["content_hash"]:
+                orphans.setdefault(row["content_hash"], rel_path)
 
-        # تنظيف مجموعات التكرار من الصور المحذوفة
-        valid = set(self.entries)
-        pruned_groups: list[list[str]] = []
-        for group in self.duplicate_groups:
-            members = [path for path in group if path in valid]
-            if len(members) > 1:
-                pruned_groups.append(members)
-        if pruned_groups != self.duplicate_groups:
-            self.duplicate_groups = pruned_groups
-            changed = True
+        added = 0
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        with self.conn:
+            for rel_path, path in found.items():
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                row = rows.get(rel_path)
+                if row is None:
+                    # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
+                    # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
+                    date = parse_timestamp(path.stem)
+                    if date is None:
+                        date = datetime.fromtimestamp(stat.st_mtime)
+                    name = default_name(path, date)
+                    digest = file_hash(path)
+                    adopted = orphans.pop(digest, None) if digest else None
+                    if adopted is not None:
+                        # نفس المحتوى ظهر بمسار جديد: ننقله بالسجل القديم
+                        # فنحتفظ بالاسم والتاريخ والقص ومجموعة التكرار.
+                        self.conn.execute(
+                            "UPDATE items SET rel_path = ?, folder = ?, size = ?,"
+                            " mtime = ?, status = 'ok', updated_at = ?"
+                            " WHERE rel_path = ?",
+                            (
+                                rel_path,
+                                folder_of(rel_path),
+                                stat.st_size,
+                                stat.st_mtime,
+                                now,
+                                adopted,
+                            ),
+                        )
+                        self.conn.execute(
+                            "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                            (rel_path, adopted),
+                        )
+                        row = self.row(rel_path)
+                        if row is not None:
+                            dict.__setitem__(
+                                self.entries, rel_path, self.entry_from_row(row)
+                            )
+                        continue
+                    self._insert_entry(
+                        rel_path,
+                        name,
+                        date,
+                        content_hash=digest,
+                        size=stat.st_size,
+                        mtime=stat.st_mtime,
+                    )
+                    dict.__setitem__(
+                        self.entries,
+                        rel_path,
+                        Entry(
+                            rel_path=rel_path,
+                            name=name,
+                            date=date,
+                            path=path,
+                            content_hash=digest,
+                            size=stat.st_size,
+                            mtime=stat.st_mtime,
+                        ),
+                    )
+                    added += 1
+                    continue
 
-        if changed:
-            self.save()
+                entry = self.entries.get(rel_path)
+                if row["size"] != stat.st_size or abs(row["mtime"] - stat.st_mtime) > 1e-6:
+                    # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' فقط إذا كان
+                    # مفقوداً؛ الصورة المخفية تبقى مخفية حتى يسترجعها المستخدم.
+                    digest = file_hash(path)
+                    status = "ok" if row["status"] == "missing" else row["status"]
+                    self.conn.execute(
+                        "UPDATE items SET size = ?, mtime = ?, content_hash = ?,"
+                        " status = ?, updated_at = ? WHERE rel_path = ?",
+                        (stat.st_size, stat.st_mtime, digest, status, now, rel_path),
+                    )
+                    if entry is not None:
+                        entry.size = stat.st_size
+                        entry.mtime = stat.st_mtime
+                        entry.content_hash = digest
+                        entry.status = status
+                elif row["status"] == "missing":
+                    self.conn.execute(
+                        "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
+                        (now, rel_path),
+                    )
+                    if entry is not None:
+                        entry.status = "ok"
+
+            # فقط الصور الحاضرة تصبح "مفقودة" عند غياب ملفها. المخفية ملفها
+            # موجود، والمعلّبة (trashed) ملفها في السلة عن قصد.
+            gone = [
+                rel_path
+                for rel_path, row in rows.items()
+                if rel_path not in found and row["status"] == "ok"
+            ]
+            if gone:
+                self.conn.executemany(
+                    "UPDATE items SET status = 'missing', updated_at = ? WHERE rel_path = ?",
+                    [(now, rel_path) for rel_path in gone],
+                )
+                for rel_path in gone:
+                    entry = self.entries.get(rel_path)
+                    if entry is not None:
+                        entry.status = "missing"
+
+            broken_thumbs = [
+                rel_path
+                for rel_path, row in rows.items()
+                if row["thumb"] and not (self.root / row["thumb"]).exists()
+            ]
+            if broken_thumbs:
+                self.conn.executemany(
+                    "UPDATE items SET thumb = NULL, card = NULL, updated_at = ?"
+                    " WHERE rel_path = ?",
+                    [(now, rel_path) for rel_path in broken_thumbs],
+                )
+                for rel_path in broken_thumbs:
+                    entry = self.entries.get(rel_path)
+                    if entry is not None:
+                        entry.thumb_path = None
+                        entry.card_thumb = None
+
+            # مصغرة بطاقة محذوفة وحدها: تُعاد صناعتها من المصغرة عند الطلب.
+            broken_cards = [
+                row["rel_path"]
+                for row in self.conn.execute(
+                    "SELECT rel_path, card FROM items WHERE card IS NOT NULL"
+                )
+                if not (self.root / row["card"]).exists()
+            ]
+            if broken_cards:
+                self.conn.executemany(
+                    "UPDATE items SET card = NULL, updated_at = ? WHERE rel_path = ?",
+                    [(now, rel_path) for rel_path in broken_cards],
+                )
+                for rel_path in broken_cards:
+                    entry = self.entries.get(rel_path)
+                    if entry is not None:
+                        entry.card_thumb = None
+
         return added
 
-    # -- البحث ------------------------------------------------------------
+    # -- الاستعلام --------------------------------------------------------
+
+    def _where(
+        self,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+        status: str = "ok",
+    ) -> tuple[str, list]:
+        clauses = ["status = ?"]
+        params: list = [status]
+        if category is not None:
+            if category == "":
+                clauses.append("folder = ''")
+            else:
+                # التصنيف يشمل مجلداته الفرعية، بمقارنة بادئة دقيقة بلا LIKE
+                # حتى لا تتحول % أو _ في اسم المجلد إلى نمط.
+                clauses.append("(folder = ? OR substr(folder, 1, ?) = ?)")
+                params += [category, len(category) + 1, category + "/"]
+        words = [word for word in query.lower().split() if word]
+        for word in words:
+            clauses.append(
+                "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
+                " OR instr(lower(rel_path), ?) > 0)"
+            )
+            params += [word, word, word]
+        if exclude:
+            clauses.append(
+                "rel_path NOT IN (" + ",".join("?" for _ in exclude) + ")"
+            )
+            params += list(exclude)
+        return " AND ".join(clauses), params
+
+    def query_page(
+        self,
+        offset: int = 0,
+        limit: int = 120,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+    ) -> list[Entry]:
+        """صفحة واحدة من النتائج، الأحدث أولاً، جاهزة للرسم."""
+        where, params = self._where(category, query, exclude)
+        rows = self.conn.execute(
+            f"SELECT * FROM items WHERE {where} ORDER BY date DESC, rel_path ASC"
+            " LIMIT ? OFFSET ?",
+            (*params, int(limit), int(offset)),
+        )
+        return [self.entry_from_row(row) for row in rows]
+
+    def count_matching(
+        self,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+        status: str = "ok",
+    ) -> int:
+        """عدد النتائج المطابقة دون جلبها."""
+        where, params = self._where(category, query, exclude, status)
+        row = self.conn.execute(
+            f"SELECT COUNT(*) AS total FROM items WHERE {where}", params
+        ).fetchone()
+        return int(row["total"]) if row else 0
+
+    def count(self, status: str = "ok") -> int:
+        """عدد السجلات بحالة معيّنة، دون بناء قائمة مرتبة."""
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS total FROM items WHERE status = ?", (status,)
+        ).fetchone()
+        return int(row["total"]) if row else 0
 
     def all_entries(self) -> list[Entry]:
-        """كل الصور مرتبة من الأحدث إلى الأقدم."""
-        return sorted(
-            (entry for entry in self.entries.values() if entry.path.exists()),
-            key=lambda entry: entry.date,
-            reverse=True,
+        """كل الصور الموجودة مرتبة من الأحدث إلى الأقدم."""
+        rows = self.conn.execute(
+            "SELECT * FROM items WHERE status = 'ok' ORDER BY date DESC, rel_path ASC"
         )
+        return [self.entry_from_row(row) for row in rows]
 
-    @staticmethod
-    def folder_of(rel_path: str) -> str:
-        """مجلد الصورة داخل Data، أو "" إذا كانت في الجذر."""
-        parent = Path(rel_path).parent.as_posix()
-        return "" if parent == "." else parent
+    def missing_entries(self) -> list[Entry]:
+        """سجلات اختفت ملفاتها من Data وبياناتها الوصفية محفوظة."""
+        rows = self.conn.execute(
+            "SELECT * FROM items WHERE status = 'missing' ORDER BY date DESC, rel_path ASC"
+        )
+        return [self.entry_from_row(row) for row in rows]
+
+    def hidden_entries(self) -> list[Entry]:
+        """صور أُزيلت من المكتبة وبقي ملفها في Data."""
+        rows = self.conn.execute(
+            "SELECT * FROM items WHERE status = 'hidden' ORDER BY date DESC, rel_path ASC"
+        )
+        return [self.entry_from_row(row) for row in rows]
+
+    def restore(self, entry: Entry) -> None:
+        """يعيد صورة مخفية أو مفقودة إلى المكتبة إن كان ملفها موجوداً."""
+        status = "ok" if entry.path.exists() else "missing"
+        for target in (entry, self._stored(entry)):
+            target.status = status
+        self._touch(entry.rel_path, status=status)
+        self.conn.commit()
+
+    def entry_for_path(self, path: Path) -> Entry | None:
+        """السجل المطابق لملف على القرص، إن كان داخل Data ومسجلاً."""
+        try:
+            rel_path = Path(path).resolve().relative_to(self.data_dir.resolve()).as_posix()
+        except ValueError:
+            return None
+        return self.entries.get(rel_path)
+
+    folder_of = staticmethod(folder_of)
 
     def in_category(self, entry: Entry, category: str | None) -> bool:
         """هل تنتمي الصورة للتصنيف؟ التصنيف يشمل مجلداته الفرعية."""
         if category is None:
             return True
-        folder = self.folder_of(entry.rel_path)
+        folder = folder_of(entry.rel_path)
         if category == "":
             return folder == ""
         return folder == category or folder.startswith(category + "/")
 
     def categories(self) -> list[str]:
         """كل مجلدات Data كتصنيفات، بما فيها الفارغة، والجذر إن احتوى صوراً."""
-        categories: set[str] = set()
-        if self.data_dir.exists():
-            for path in self.data_dir.rglob("*"):
-                if not path.is_dir():
-                    continue
-                relative = path.relative_to(self.data_dir)
-                if any(part.startswith(".") for part in relative.parts):
-                    continue
-                categories.add(relative.as_posix())
-        if any(self.folder_of(entry.rel_path) == "" for entry in self.entries.values()):
+        categories = set(self._dirs)
+        for row in self.conn.execute(
+            "SELECT DISTINCT folder FROM items WHERE status = 'ok'"
+        ):
+            categories.add(row["folder"])
+        if self.conn.execute(
+            "SELECT 1 FROM items WHERE status = 'ok' AND folder = '' LIMIT 1"
+        ).fetchone():
             categories.add("")
         return sorted(categories, key=lambda value: (value != "", value.lower()))
 
+    def category_counts(self) -> dict[str, int]:
+        """عدد الصور الموجودة في كل تصنيف (بما في ذلك المجلدات الفرعية)."""
+        counts: dict[str, int] = {}
+        for row in self.conn.execute(
+            "SELECT folder, COUNT(*) AS total FROM items WHERE status = 'ok'"
+            " GROUP BY folder"
+        ):
+            folder = row["folder"]
+            if not folder:
+                counts[""] = counts.get("", 0) + row["total"]
+                continue
+            parts = folder.split("/")
+            for depth in range(1, len(parts) + 1):
+                key = "/".join(parts[:depth])
+                counts[key] = counts.get(key, 0) + row["total"]
+        return counts
+
     def entries_in(self, category: str | None) -> list[Entry]:
         """صور تصنيف معيّن (أو الكل عند None)."""
-        return [
-            entry
-            for entry in self.all_entries()
-            if self.in_category(entry, category)
-        ]
+        where, params = self._where(category)
+        rows = self.conn.execute(
+            f"SELECT * FROM items WHERE {where} ORDER BY date DESC, rel_path ASC",
+            params,
+        )
+        return [self.entry_from_row(row) for row in rows]
 
     def search(self, query: str, category: str | None = None) -> list[Entry]:
         """بحث نصي في الاسم والتاريخ والمسار ضمن تصنيف محدد أو الكل."""
-        words = [word for word in query.lower().split() if word]
-        entries = self.entries_in(category)
-        if not words:
-            return entries
-
-        results: list[Entry] = []
-        for entry in entries:
-            haystack = " ".join(
-                (
-                    entry.name.lower(),
-                    entry.date.strftime("%Y-%m-%d %H:%M:%S").lower(),
-                    entry.date.strftime("%Y-%m-%d").lower(),
-                    entry.rel_path.lower(),
-                )
-            )
-            if all(word in haystack for word in words):
-                results.append(entry)
-        return results
+        where, params = self._where(category, query)
+        rows = self.conn.execute(
+            f"SELECT * FROM items WHERE {where} ORDER BY date DESC, rel_path ASC",
+            params,
+        )
+        return [self.entry_from_row(row) for row in rows]
 
     # -- العمليات ---------------------------------------------------------
 
@@ -348,7 +1157,7 @@ class Library:
         date: datetime,
         category: str | None = None,
     ) -> Entry:
-        """ينسخ الصورة إلى Data (إن كانت خارجها) ويسجّلها في المكتبة.
+        """ينسخ الصورة إلى Data (إن كانت خارجها) ويسجّلها في الفهرس.
 
         إذا حُدد تصنيف تُوضع الصورة داخله، وإلا تُوضع في مجلد اليوم.
         """
@@ -379,21 +1188,53 @@ class Library:
             shutil.copy2(source, destination)
             rel_path = destination.relative_to(self.data_dir).as_posix()
 
-        entry = self.entries.get(rel_path)
         clean_name = name.strip() or Path(rel_path).stem
+        entry = self.entries.get(rel_path)
+        destination = self.data_dir / Path(rel_path)
+        try:
+            stat = destination.stat()
+            size, mtime = stat.st_size, stat.st_mtime
+        except OSError:
+            size, mtime = 0, 0.0
+
         if entry is None:
+            digest = file_hash(destination)
+            self._insert_entry(
+                rel_path,
+                clean_name,
+                date,
+                content_hash=digest,
+                size=size,
+                mtime=mtime,
+            )
+            self.conn.commit()
             entry = Entry(
                 rel_path=rel_path,
                 name=clean_name,
                 date=date,
-                path=self.data_dir / Path(rel_path),
+                path=destination,
+                content_hash=digest,
+                size=size,
+                mtime=mtime,
             )
-            self.entries[rel_path] = entry
+            dict.__setitem__(self.entries, rel_path, entry)
         else:
             entry.name = clean_name
             entry.date = date
-        self.save()
+            self._touch(rel_path, name=clean_name, date=date.isoformat(sep=" "))
+            self.conn.commit()
         return entry
+
+    def reread_date(self, entry: Entry) -> datetime:
+        """يقرأ التاريخ من اسم الملف من جديد (إجراء صريح فقط)."""
+        parsed = parse_timestamp(Path(entry.rel_path).stem)
+        if parsed is None:
+            try:
+                parsed = datetime.fromtimestamp(entry.path.stat().st_mtime)
+            except OSError:
+                parsed = entry.date
+        self.set_date(entry, parsed)
+        return parsed
 
     def create_category(self, name: str) -> str:
         """ينشئ مجلد تصنيف جديداً داخل Data ويعيد مساره النسبي."""
@@ -406,14 +1247,14 @@ class Library:
                 raise ValueError("اسم التصنيف يحتوي على رموز غير مسموحة")
         rel_path = "/".join(parts)
         (self.data_dir / Path(rel_path)).mkdir(parents=True, exist_ok=True)
+        if rel_path not in self._dirs:
+            self._dirs.append(rel_path)
         return rel_path
 
     def move_to_category(self, entry: Entry, category: str) -> Entry:
-        """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث البيانات."""
+        """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث الفهرس."""
         category = category.strip("/")
-        target_dir = (
-            self.data_dir / Path(category) if category else self.data_dir
-        )
+        target_dir = self.data_dir / Path(category) if category else self.data_dir
         target_dir.mkdir(parents=True, exist_ok=True)
 
         target = target_dir / entry.path.name
@@ -426,32 +1267,71 @@ class Library:
             return entry
 
         old_rel_path = entry.rel_path
+        new_rel_path = target.relative_to(self.data_dir).as_posix()
+        old_thumb = entry.thumb_path
+
         self._preview_file(entry).unlink(missing_ok=True)
         shutil.move(str(entry.path), str(target))
 
-        new_rel_path = target.relative_to(self.data_dir).as_posix()
-        if entry.thumb_path is not None and entry.thumb_path.exists():
-            new_thumb = self.thumbs_dir / Path(new_rel_path).with_suffix(".jpg")
-            new_thumb.parent.mkdir(parents=True, exist_ok=True)
-            if new_thumb != entry.thumb_path:
-                shutil.move(str(entry.thumb_path), str(new_thumb))
-            entry.thumb_path = new_thumb
+        new_thumb: Path | None = None
+        if old_thumb is not None and old_thumb.exists():
+            candidate = self.thumbnail_path_for(new_rel_path)
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            if candidate != old_thumb:
+                shutil.move(str(old_thumb), str(candidate))
+            new_thumb = candidate
+
+        try:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
+                    " updated_at = ? WHERE rel_path = ?",
+                    (
+                        new_rel_path,
+                        folder_of(new_rel_path),
+                        self._thumb_rel(new_thumb),
+                        datetime.now().isoformat(sep=" ", timespec="seconds"),
+                        old_rel_path,
+                    ),
+                )
+                self.conn.execute(
+                    "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                    (new_rel_path, old_rel_path),
+                )
+        except sqlite3.Error:
+            # الفهرس لم يتغيّر: نعيد الملف إلى مكانه حتى لا يبقى مسار قديم فيه.
+            try:
+                shutil.move(str(target), str(entry.path))
+                if new_thumb is not None and new_thumb.exists():
+                    shutil.move(str(new_thumb), str(old_thumb))
+            except OSError:
+                pass
+            raise
 
         entry.path = target
         entry.rel_path = new_rel_path
+        entry.thumb_path = new_thumb
         for group in self.duplicate_groups:
             if old_rel_path in group:
                 group[group.index(old_rel_path)] = new_rel_path
-        self.entries.pop(old_rel_path, None)
-        self.entries[new_rel_path] = entry
-        self.save()
+        if dict.__contains__(self.entries, old_rel_path):
+            dict.__delitem__(self.entries, old_rel_path)
+        dict.__setitem__(self.entries, new_rel_path, entry)
         return entry
 
     def rename(self, entry: Entry, name: str) -> None:
         clean_name = name.strip()
         if clean_name:
             entry.name = clean_name
-            self.save()
+            self._stored(entry).name = clean_name
+            self._touch(entry.rel_path, name=clean_name)
+            self.conn.commit()
+
+    def set_date(self, entry: Entry, date: datetime) -> None:
+        entry.date = date
+        self._stored(entry).date = date
+        self._touch(entry.rel_path, date=date.isoformat(sep=" "))
+        self.conn.commit()
 
     # -- التكرارات --------------------------------------------------------
 
@@ -464,9 +1344,12 @@ class Library:
 
     def link_duplicates(self, rel_paths: list[str]) -> list[str]:
         """يربط عدة صور في مجموعة تكرار واحدة (دون حذف أي منها)."""
-        wanted = list(
-            dict.fromkeys(path for path in rel_paths if path in self.entries)
-        )
+        wanted: list[str] = []
+        for path in rel_paths:
+            if path in wanted:
+                continue
+            if self.row(path) is not None:
+                wanted.append(path)
         if len(wanted) < 2:
             raise ValueError("اختر صورتين على الأقل للربط")
 
@@ -481,7 +1364,7 @@ class Library:
         merged = list(dict.fromkeys(merged))
         remaining.append(merged)
         self.duplicate_groups = remaining
-        self.save()
+        self._save_groups()
         return merged
 
     def unlink_duplicate(self, rel_path: str) -> None:
@@ -492,7 +1375,105 @@ class Library:
                 if len(group) < 2:
                     self.duplicate_groups.pop(index)
                 break
-        self.save()
+        self._save_groups()
+
+    def duplicate_groups_live(self) -> list[list[Entry]]:
+        """مجموعات التكرار التي ما زال عضوان منها على الأقل في المكتبة."""
+        groups: list[list[Entry]] = []
+        for group in self.duplicate_groups:
+            entries = [
+                entry
+                for entry in (self.entries.get(rel_path) for rel_path in group)
+                if entry is not None and entry.status == "ok"
+            ]
+            if len(entries) >= 2:
+                groups.append(entries)
+        return groups
+
+    def keeper_for(self, group: list[str]) -> str:
+        """الصورة التي تُحفظ من مجموعة التكرار: الأقدم تاريخاً، ثم أول مسار.
+
+        الأقدم هو الأصل عادةً، والباقي نسخ عنه. القاعدة مكتوبة هنا حتى تُشرح
+        للمستخدم في سطر واحد بدل أن يبدو الاختيار عشوائياً.
+        """
+        dated = [
+            (row["date"], rel_path)
+            for rel_path in group
+            if (row := self.row(rel_path)) is not None
+        ]
+        if not dated:
+            raise ValueError("لا صور في المجموعة")
+        dated.sort()
+        return dated[0][1]
+
+    def duplicate_groups_live_paths(self) -> list[list[str]]:
+        """مسارات الصور في المجموعات التي ما زال عضوان منها في المكتبة."""
+        return [
+            [entry.rel_path for entry in group] for group in self.duplicate_groups_live()
+        ]
+
+    def verify_duplicate_group(self, group: list[str]) -> tuple[bool, list[str]]:
+        """هل كل أعضاء المجموعة متطابقون فعلاً بالبصمة الكاملة؟
+
+        البصمة الجزئية (الحجم وأول 128 كيلوبايت) تجمع الصور، والبصمة الكاملة
+        وحدها تسمح بالحذف. صورة تعذّرت قراءتها مشكلة، لا تطابق.
+        """
+        digests: dict[str, str] = {}
+        problems: list[str] = []
+        for rel_path in group:
+            entry = self.entries.get(rel_path)
+            if entry is None:
+                problems.append(rel_path)
+                continue
+            digest = full_hash(entry.path)
+            if digest is None:
+                problems.append(rel_path)
+                continue
+            digests[rel_path] = digest
+        if problems:
+            return False, problems
+        if len(set(digests.values())) != 1:
+            first = digests[group[0]]
+            return False, [path for path, digest in digests.items() if digest != first]
+        return True, []
+
+    def dedupe_group(self, group: list[str], keep: str) -> int:
+        """ينقل بقية أعضاء مجموعة التكرار إلى السلة، بعد تحقق كامل أولاً.
+
+        لا ينقل شيئاً إذا لم تتطابق البصمات الكاملة: بصمة جزئية قد تجمع صورتين
+        مختلفتين، والحذف على بصمة جزئية غير مسموح مهما قال الفهرس. النقل إلى
+        السلة يجعل العملية قابلة للتراجع.
+        """
+        live = [path for path in group if self.row(path) is not None]
+        if len(live) < 2:
+            raise ValueError("المجموعة أقل من صورتين")
+        if keep not in live:
+            raise ValueError("الصورة المحفوظة ليست من المجموعة")
+        same, problems = self.verify_duplicate_group(live)
+        if not same:
+            raise ValueError(
+                "البصمة الكاملة لا تتطابق، فلم يُنقل شيء: " + "، ".join(problems)
+            )
+        moved = 0
+        for rel_path in live:
+            if rel_path == keep:
+                continue
+            entry = self.entries.get(rel_path)
+            if entry is None:
+                continue
+            self.trash(entry)
+            moved += 1
+        # بقي عضو واحد في المكتبة، فلم تعد مجموعة
+        for index, existing in enumerate(self.duplicate_groups):
+            if keep in existing:
+                if len(existing) < 2:
+                    self.duplicate_groups.pop(index)
+                else:
+                    self.duplicate_groups[index] = [keep]
+                    self.duplicate_groups.pop(index)
+                break
+        self._save_groups()
+        return moved
 
     def without_duplicates(self, entries: list[Entry]) -> list[Entry]:
         """يبقي صورة واحدة فقط من كل مجموعة تكرار."""
@@ -510,9 +1491,28 @@ class Library:
             result.append(entry)
         return result
 
+    def dedupe_excluded(self) -> list[str]:
+        """المسارات التي يخفيها فلتر «إخفاء المكرر»: كل عضو ليس الأحدث في مجموعته."""
+        excluded: list[str] = []
+        for group in self.duplicate_groups:
+            dated = []
+            for rel_path in group:
+                row = self.conn.execute(
+                    "SELECT date FROM items WHERE rel_path = ?", (rel_path,)
+                ).fetchone()
+                if row is not None:
+                    dated.append((row["date"], rel_path))
+            dated.sort(reverse=True)
+            excluded.extend(rel_path for _, rel_path in dated[1:])
+        return excluded
+
     def remove(self, entry: Entry, delete_file: bool = False) -> None:
-        """يحذف الصورة من المكتبة، ويمكنه حذف ملفها الأصلي أيضاً."""
-        self.entries.pop(entry.rel_path, None)
+        """يزيل الصورة من المكتبة.
+
+        ``delete_file=False`` يضع قبراً (status='hidden') ويترك الملف كما هو،
+        فلا يعيده الفحص التالي إلى المكتبة. ``delete_file=True`` يحذف الملف
+        الأصلي أيضاً.
+        """
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
                 group.remove(entry.rel_path)
@@ -520,11 +1520,128 @@ class Library:
                     self.duplicate_groups.remove(group)
         if entry.thumb_path is not None and entry.thumb_path.exists():
             entry.thumb_path.unlink(missing_ok=True)
-        preview = self._preview_file(entry)
-        preview.unlink(missing_ok=True)
+        entry.thumb_path = None
+        self._stored(entry).thumb_path = None
+        self._preview_file(entry).unlink(missing_ok=True)
         if delete_file:
-            entry.path.unlink(missing_ok=True)
-        self.save()
+            # الحذف من التطبيق يمرّ بالسلة أولاً: يمكن التراجع عنه دائماً.
+            self.trash(entry)
+        else:
+            entry.status = "hidden"
+            self._stored(entry).status = "hidden"
+            self._touch(entry.rel_path, status="hidden", thumb=None)
+            self.conn.commit()
+        self._save_groups()
+
+    def forget(self, entry: Entry) -> None:
+        """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط."""
+        for group in list(self.duplicate_groups):
+            if entry.rel_path in group:
+                group.remove(entry.rel_path)
+                if len(group) < 2:
+                    self.duplicate_groups.remove(group)
+        dict.pop(self.entries, entry.rel_path, None)
+        if entry.thumb_path is not None and entry.thumb_path.exists():
+            entry.thumb_path.unlink(missing_ok=True)
+        self._preview_file(entry).unlink(missing_ok=True)
+        with self.conn:
+            self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
+        self._save_groups()
+
+    # -- السلة ------------------------------------------------------------
+
+    def trash(self, entry: Entry) -> Path:
+        """ينقل ملف الصورة إلى سلة البرنامج (قابلة للاسترجاع) بدل حذفه."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self.trash_dir / stamp / Path(entry.rel_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(entry.path), str(target))
+        entry.status = "trashed"
+        self._stored(entry).status = "trashed"
+        self._touch(entry.rel_path, status="trashed", trash_path=self._thumb_rel(target))
+        self.conn.commit()
+        return target
+
+    def trashed_entries(self) -> list[Entry]:
+        rows = self.conn.execute(
+            "SELECT * FROM items WHERE status = 'trashed' ORDER BY date DESC, rel_path ASC"
+        )
+        return [self.entry_from_row(row) for row in rows]
+
+    def restore_from_trash(self, entry: Entry) -> Entry:
+        """يعيد صورة من السلة إلى Data، ويحفظ اسمه وتاريخه وقصّه."""
+        rel_path = entry.rel_path
+        row = self.row(rel_path)
+        if row is None or not row["trash_path"]:
+            raise ValueError("لا يوجد ملف في السلة لهذه الصورة")
+        source = self.root / row["trash_path"]
+        if not source.exists():
+            raise ValueError("ملف السلة غير موجود")
+        target = self.data_dir / Path(rel_path)
+        counter = 2
+        while target.exists():
+            target = target.with_name(f"{target.stem}_{counter}{target.suffix}")
+            counter += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        new_rel_path = target.relative_to(self.data_dir).as_posix()
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        with self.conn:
+            self.conn.execute(
+                "UPDATE items SET rel_path = ?, folder = ?, status = 'ok',"
+                " trash_path = NULL, updated_at = ? WHERE rel_path = ?",
+                (new_rel_path, folder_of(new_rel_path), now, rel_path),
+            )
+            self.conn.execute(
+                "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                (new_rel_path, rel_path),
+            )
+        for group in self.duplicate_groups:
+            if rel_path in group:
+                group[group.index(rel_path)] = new_rel_path
+        dict.pop(self.entries, rel_path, None)
+        entry.rel_path = new_rel_path
+        entry.path = target
+        entry.status = "ok"
+        dict.__setitem__(self.entries, new_rel_path, entry)
+        return entry
+
+    def purge(self, entry: Entry) -> None:
+        """يحذف ملف الصورة نهائياً (عبر سلة النظام إن أمكن)، ثم يحذف سجلها."""
+        row = self.row(entry.rel_path)
+        target = None
+        if row is not None and row["trash_path"]:
+            target = self.root / row["trash_path"]
+        elif entry.path.exists():
+            target = entry.path
+        if target is not None and target.exists():
+            try:
+                from send2trash import send2trash  # noqa: PLC0415
+
+                send2trash(str(target))
+            except Exception:  # pragma: no cover - يعتمد على النظام
+                target.unlink(missing_ok=True)
+        if entry.thumb_path is not None and entry.thumb_path.exists():
+            entry.thumb_path.unlink(missing_ok=True)
+        if entry.card_thumb is not None and entry.card_thumb.exists():
+            entry.card_thumb.unlink(missing_ok=True)
+        self._preview_file(entry).unlink(missing_ok=True)
+        for group in list(self.duplicate_groups):
+            if entry.rel_path in group:
+                group.remove(entry.rel_path)
+                if len(group) < 2:
+                    self.duplicate_groups.remove(group)
+        dict.pop(self.entries, entry.rel_path, None)
+        with self.conn:
+            self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
+        self._save_groups()
+
+    def empty_trash(self) -> int:
+        """يفرّغ السلة بالكامل ويعيد عدد ما حُذف."""
+        entries = self.trashed_entries()
+        for entry in entries:
+            self.purge(entry)
+        return len(entries)
 
     # -- المصغرات ---------------------------------------------------------
 
@@ -548,12 +1665,149 @@ class Library:
             return output
 
         with Image.open(entry.path) as image:
-            image = ImageOps.exif_transpose(image)
-            image.thumbnail((max_side, max_side))
-            if image.mode not in ("RGB", "RGBA"):
-                image = image.convert("RGBA")
-            image.save(output, "PNG")
+            picture = ImageOps.exif_transpose(image)
+            picture.thumbnail((max_side, max_side))
+            if picture.mode not in ("RGB", "RGBA"):
+                picture = picture.convert("RGBA")
+            picture.save(output, "PNG")
         return output
+
+    def thumbnail_path_for(self, rel_path: str) -> Path:
+        """مسار المصغرة لصورة، لا يتشاركه ملفان أبداً.
+
+        الاسم القديم كان يعتمد على المسار بعد استبدال الامتداد بـ .jpg، فكان
+        photo.jpg و photo.png في المجلد نفسه يتشاركان ملفاً واحداً ويظهر كل
+        منهما بقص الآخر. الآن يحمل اسم الملف بصمة قصيرة من مساره الكامل.
+        """
+        key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
+        return self.thumbs_dir / Path(rel_path).parent / f"{key}.jpg"
+
+    def _write_card(self, entry: Entry, thumb: Path) -> Path | None:
+        """يشتق مصغرة البطاقة من مصغرة الصورة (بلا فك ترميز الأصل مرة أخرى)."""
+        card = card_path_of(thumb)
+        if card is None:
+            return None
+        with Image.open(thumb) as image:
+            picture = image.convert("RGB")
+            picture.thumbnail((CARD_SIZE, CARD_SIZE))
+            card.parent.mkdir(parents=True, exist_ok=True)
+            picture.save(card, "JPEG", quality=82, optimize=True)
+        entry.card_thumb = card
+        self._stored(entry).card_thumb = card
+        self._touch(entry.rel_path, card=self._thumb_rel(card))
+        self.conn.commit()
+        return card
+
+    def ensure_thumbnail(self, entry: Entry) -> Path | None:
+        """يضمن وجود مصغرة للصورة ومصغرة بطاقة مشتقة منها.
+
+        إن لم تكن للصورة مصغرة بعد، تُصنع تلقائياً من منتصفها (أو من منطقة
+        القص المحفوظة إن وُجدت)، فلا تظهر بطاقة بالأصل الكامل ولا يحتاج
+        المستخدم إلى قص كل صورة عند الإضافة.
+        """
+        thumb = entry.thumb_path
+        if thumb is not None and thumb.exists():
+            if entry.card_thumb is None or not entry.card_thumb.exists():
+                try:
+                    self._write_card(entry, thumb)
+                except OSError:
+                    return thumb
+            return thumb
+        if not entry.path.exists():
+            return None
+
+        with Image.open(entry.path) as image:
+            # draft يجعل libjpeg يفكّ ترميز JPEG بمقاس أصغر مباشرةً (1/2 أو 1/4)
+            # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
+            with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
+                image.draft("RGB", (THUMB_SIZE * 2, THUMB_SIZE * 2))
+            picture = ImageOps.exif_transpose(image)
+            width, height = picture.size
+            if entry.crop and len(entry.crop) == 4:
+                box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
+            else:
+                side = min(width, height)
+                left = (width - side) // 2
+                top = (height - side) // 2
+                box = (left, top, left + side, top + side)
+            cropped = picture.crop(box)
+            cropped.thumbnail((THUMB_SIZE, THUMB_SIZE))
+            if cropped.mode in ("RGBA", "LA", "P"):
+                cropped = cropped.convert("RGBA")
+                background = Image.new("RGB", cropped.size, (255, 255, 255))
+                background.paste(cropped, mask=cropped.getchannel("A"))
+                cropped = background
+            else:
+                cropped = cropped.convert("RGB")
+
+            output = self.thumbnail_path_for(entry.rel_path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            cropped.save(output, "JPEG", quality=88, optimize=True)
+
+        entry.thumb_path = output
+        self._stored(entry).thumb_path = output
+        self._write_card(entry, output)
+        self._touch(entry.rel_path, thumb=self._thumb_rel(output))
+        self.conn.commit()
+        return output
+
+    def next_missing_thumbs(self, limit: int = 50) -> list[str]:
+        """أولويات العمل الخلفي: صور بلا مصغرة ولم يفشل صنعها سابقاً.
+
+        السجل نفسه هو مؤشر التقدّم: الصورة تخرج من هذه القائمة بمجرد أن تصير
+        لها مصغرة، فإعادة التشغيل تكمل من حيث توقفت بلا مؤشر منفصل يفسد.
+        """
+        rows = self.conn.execute(
+            "SELECT rel_path FROM items WHERE status = 'ok' AND thumb IS NULL"
+            " AND rel_path NOT IN (SELECT rel_path FROM thumb_failures)"
+            " ORDER BY date DESC LIMIT ?",
+            (int(limit),),
+        )
+        return [row["rel_path"] for row in rows]
+
+    def record_thumb_failure(self, rel_path: str, error: str) -> None:
+        """يتذكر صورة تعذّر صنع مصغرة لها حتى لا تتكرر المحاولة في كل دفعة."""
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO thumb_failures(rel_path, error, at)"
+                " VALUES(?, ?, ?)",
+                (rel_path, error[:300], datetime.now().isoformat(sep=" ", timespec="seconds")),
+            )
+
+    def clear_thumb_failures(self) -> int:
+        row = self.conn.execute("SELECT COUNT(*) AS total FROM thumb_failures").fetchone()
+        with self.conn:
+            self.conn.execute("DELETE FROM thumb_failures")
+        return int(row["total"]) if row else 0
+
+    def count_missing_thumbs(self) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS total FROM items WHERE status = 'ok' AND thumb IS NULL"
+        ).fetchone()
+        return int(row["total"]) if row else 0
+
+    def fill_missing_thumbs(self, limit: int = 200) -> int:
+        """يصنع مصغرات لدفعة من الصور التي لا مصغرة لها، ويعيد عدد ما صُنع."""
+        rows = [
+            {"rel_path": rel_path}
+            for rel_path in self.next_missing_thumbs(limit)
+        ]
+        made = 0
+        for row in rows:
+            entry = self.entries.get(row["rel_path"])
+            if entry is None:
+                entry_row = self.row(row["rel_path"])
+                if entry_row is None:
+                    continue
+                entry = self.entry_from_row(entry_row)
+            try:
+                if self.ensure_thumbnail(entry) is not None:
+                    made += 1
+                else:
+                    self.record_thumb_failure(entry.rel_path, "لم تُصنع المصغرة")
+            except (OSError, ValueError) as exc:
+                self.record_thumb_failure(entry.rel_path, str(exc))
+        return made
 
     def make_thumbnail(
         self, entry: Entry, box: tuple[float, float, float, float], max_side: int = 600
@@ -564,8 +1818,8 @@ class Library:
         top, bottom = sorted((max(0.0, min(1.0, top)), max(0.0, min(1.0, bottom))))
 
         with Image.open(entry.path) as image:
-            image = ImageOps.exif_transpose(image)
-            width, height = image.size
+            picture = ImageOps.exif_transpose(image)
+            width, height = picture.size
             pixels = (
                 round(left * width),
                 round(top * height),
@@ -575,7 +1829,7 @@ class Library:
             if pixels[2] - pixels[0] < 4 or pixels[3] - pixels[1] < 4:
                 raise ValueError("المنطقة المحددة صغيرة جداً")
 
-            cropped = image.crop(pixels)
+            cropped = picture.crop(pixels)
             cropped.thumbnail((max_side, max_side))
 
             # تحويل الصورة إلى RGB للسماح بحفظها بصيغة JPEG
@@ -587,11 +1841,23 @@ class Library:
             else:
                 cropped = cropped.convert("RGB")
 
-            output = self.thumbs_dir / Path(entry.rel_path).with_suffix(".jpg")
+            output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
 
+        old_thumb = entry.thumb_path
+        stored = self._stored(entry)
+        self._write_card(entry, output)
         entry.thumb_path = output
         entry.crop = list(pixels)
-        self.save()
+        stored.thumb_path = output
+        stored.crop = list(pixels)
+        self._touch(
+            entry.rel_path,
+            thumb=self._thumb_rel(output),
+            crop=json.dumps(list(pixels)),
+        )
+        self.conn.commit()
+        if old_thumb is not None and old_thumb != output and old_thumb.exists():
+            old_thumb.unlink(missing_ok=True)
         return output

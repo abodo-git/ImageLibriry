@@ -1,0 +1,76 @@
+"""التحقق الكامل من مجموعات التكرار، في الخلفية.
+
+البصمة الجزئية تجمع الصور، والبصمة الكاملة وحدها تسمح بالحذف. قراءة الملفات
+كلها عملية ثقيلة، فلا تجري على خيط الواجهة، ولا تبدأ من نفسها: تُطلب صراحةً
+عند فتح مراجعة التكرارات فقط، وتُبلّغ عن تقدّمها.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from collections.abc import Callable
+
+from core import Library
+
+Result = tuple[bool, list[str]]
+
+
+class DedupeScanner:
+    """يفحص مجموعات التكرار واحدة بعد أخرى في خيط واحد خلفي."""
+
+    def __init__(
+        self,
+        library: Library,
+        on_progress: Callable[[int, int], None] | None = None,
+        on_done: Callable[[dict[tuple[str, ...], Result]], None] | None = None,
+    ) -> None:
+        self.library = library
+        self.on_progress = on_progress
+        self.on_done = on_done
+        self.results: dict[tuple[str, ...], Result] = {}
+        self.total = 0
+        self.done = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, groups: list[list[str]]) -> None:
+        self.stop()
+        self.results = {}
+        self.total = len(groups)
+        self.done = 0
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, args=(groups,), name="dedupe-scan", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+            self._thread = None
+
+    def _run(self, groups: list[list[str]]) -> None:
+        try:
+            for group in groups:
+                if self._stop.is_set():
+                    return
+                key = tuple(group)
+                try:
+                    result = self.library.verify_duplicate_group(list(group))
+                except Exception:  # pragma: no cover - الفهرس أُغلق
+                    result = (False, list(group))
+                self.results[key] = result
+                self.done += 1
+                if self.on_progress is not None:
+                    with contextlib.suppress(Exception):
+                        self.on_progress(self.done, self.total)
+        finally:
+            self.library.close_thread_connection()
+        if self.on_done is not None:
+            with contextlib.suppress(Exception):
+                self.on_done(self.results)
