@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import flet as ft
 import pytest
 from PIL import Image
 
+import core
 import main as app_module
 from core import Library
+from ui import settings as settings_module
 
 
 class FakeWindow:
@@ -510,6 +513,9 @@ def test_batch_rotate_turns_only_the_selected_images(tmp_path: Path) -> None:
         instance._on_card_click(entries[0])
         instance._on_card_click(entries[1])
         assert len(instance.selected) == 2
+        # الشارة تعرض صح للمختار وإضافة لغير المختار
+        assert instance._badges[entries[0].rel_path].content.icon == ft.Icons.CHECK
+        assert instance._badges[entries[2].rel_path].content.icon == ft.Icons.ADD
 
         instance._batch_rotate(None)
 
@@ -656,33 +662,175 @@ def test_the_crop_actions_stay_inside_the_window(
         library.close()
 
 
-def test_no_expanding_child_inside_a_wrapping_row(tmp_path: Path) -> None:
-    """عنصر متمدد داخل صف يلتف مدّ الصف إلى الفراغ المتبقي وظهر كتلة رمادية."""
-    make_image(tmp_path / "Data" / "d" / "2026-12-08_090000.jpg", size=(1600, 1200))
+def _expanding_children_in_wrapping_rows(control) -> list[str]:
+    """أبناء متمددون داخل صفوف تلتف، وهي التي تمدّ الصف إلى الفراغ المتبقي."""
+    offenders: list[str] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ft.Row) and node.wrap:
+            offenders.extend(
+                type(child).__name__
+                for child in node.controls
+                if getattr(child, "expand", None)
+            )
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return offenders
+
+
+def test_no_screen_stretches_a_wrapping_row(tmp_path: Path) -> None:
+    """عنصر متمدد داخل صف يلتف يغطي الشاشة بكتلة رمادية، كما حدث في القص والتحديد."""
+    make_image(tmp_path / "Data" / "d" / "2026-12-09_090000.jpg", size=(1600, 1200))
     library = Library(root=tmp_path)
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         entry = library.all_entries()[0]
-        instance.show_crop(entry, return_to_detail=False)
 
-        offenders: list[str] = []
-        stack = [instance.root.content]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, ft.Row) and node.wrap:
-                offenders.extend(
-                    type(child).__name__
-                    for child in node.controls
-                    if getattr(child, "expand", None)
-                )
-            for attr in ("content", "controls"):
-                child = getattr(node, attr, None)
-                if isinstance(child, list):
-                    stack.extend(child)
-                elif child is not None:
-                    stack.append(child)
-        assert offenders == []
+        instance.show_library()
+        assert _expanding_children_in_wrapping_rows(instance.root.content) == []
+
+        instance._on_toggle_select_mode(None)
+        instance._on_card_click(entry)
+        assert _expanding_children_in_wrapping_rows(instance.root.content) == []
+
+        instance.show_detail(entry)
+        assert _expanding_children_in_wrapping_rows(instance.root.content) == []
+
+        instance.show_crop(entry, return_to_detail=False)
+        assert _expanding_children_in_wrapping_rows(instance.root.content) == []
+
+        instance.show_add_form(entry.path, entry.date)
+        assert _expanding_children_in_wrapping_rows(instance.root.content) == []
     finally:
         instance.thumbs.stop()
         library.close()
+
+
+# ---------------------------------------------------------------------------
+# مجلد المكتبة: إنشاؤه، واختيار مجلد آخر، وحفظ الاختيار
+# ---------------------------------------------------------------------------
+
+
+def test_a_missing_data_folder_opens_the_create_dialog(tmp_path: Path) -> None:
+    """لا يترك البرنامج المستخدم أمام تحذير بلا زر: حوار فيه الطريقان."""
+    root = tmp_path / "empty"
+    root.mkdir()
+    library = Library(root=root)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        assert not (root / "Data").is_dir()
+        dialog = page.dialogs[-1]
+        assert isinstance(dialog, ft.AlertDialog)
+        assert dialog.modal is True
+        labels = [action.content for action in dialog.actions if isinstance(action.content, str)]
+        assert "إنشاء المجلد" in labels
+        assert "اختيار مجلد آخر" in labels
+        # الحوار يقول أي مجلد بالضبط، لا "مجلد Data" مجهولاً
+        body = " ".join(
+            control.value
+            for control in dialog.content.controls
+            if isinstance(control, ft.Text)
+        )
+        assert str(root / "Data") in body
+        # والتحذير الأحمر نفسه يحمل زراً لا نصاً فقط
+        alert = instance._build_alerts()[0]
+        action = alert.content.controls[-1]
+        assert isinstance(action, ft.TextButton)
+    finally:
+        instance.thumbs.stop()
+        instance.library.close()
+
+
+def test_creating_the_missing_folder_clears_the_red_notice(tmp_path: Path) -> None:
+    root = tmp_path / "empty"
+    root.mkdir()
+    library = Library(root=root)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        assert len(instance._build_alerts()) == 1
+        instance._create_library_folder(None)
+        assert (root / "Data").is_dir()
+        assert instance.library.data_available is True
+        assert instance._build_alerts() == []
+    finally:
+        instance.thumbs.stop()
+        instance.library.close()
+
+
+def test_choosing_another_folder_opens_its_index_and_saves_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مكتبة قائمة تُفتح بفهرسها لا فارغة، والاختيار يُحفظ خارج المكتبة."""
+    settings = tmp_path / "cfg" / "settings.json"
+    monkeypatch.setattr(core, "settings_file", lambda: settings)
+    make_image(tmp_path / "other" / "Data" / "d" / "2026-06-01_120000.jpg")
+    Library(root=tmp_path / "other").close()  # يبني الفهرس أولاً
+
+    root = tmp_path / "empty"
+    root.mkdir()
+    library = Library(root=root)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance._reload_library(tmp_path / "other")
+        assert instance.library.root == tmp_path / "other"
+        assert instance.library.data_available is True
+        assert instance.library.count() == 1
+        assert str(tmp_path / "other") in settings.read_text(encoding="utf-8")
+        # ما اختاره في المكتبة القديمة لا يُنقل إلى الجديدة
+        assert instance.selected == {}
+        assert instance.active_category is None
+    finally:
+        instance.thumbs.stop()
+        instance.library.close()
+
+
+def test_an_unreachable_library_folder_does_not_stop_the_app(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """قرص خارجي منفصل: يُفتح البرنامج مع تحذير يسمّي المسار، لا يسقط."""
+    gone = tmp_path / "gone" / "lib"
+    monkeypatch.setattr(app_module, "load_library_root", lambda default: gone)
+    monkeypatch.setattr(app_module, "BASE_DIR", tmp_path / "app")
+    (tmp_path / "app").mkdir()
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, auto_scan=False)
+    try:
+        assert instance.library.root == tmp_path / "app"
+        assert str(gone) in str(instance._startup_error)
+        assert page.dialogs  # الحوار ما زال معروضاً ليختار المستخدم مجلداً
+    finally:
+        instance.thumbs.stop()
+        instance.library.close()
+
+
+def test_a_folder_that_cannot_be_opened_keeps_the_current_library(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مجلد بلا صلاحية كتابة: رسالة تشرح السبب، والمكتبة الحالية كما هي."""
+    root = tmp_path / "empty"
+    root.mkdir()
+    library = Library(root=root)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(settings_module, "Library", boom)
+    try:
+        instance._reload_library(tmp_path / "readonly")
+        assert instance.library is library
+        assert isinstance(page.dialogs[-1], ft.AlertDialog)
+        assert isinstance(page.dialogs[-2], ft.SnackBar)
+    finally:
+        instance.thumbs.stop()
+        instance.library.close()

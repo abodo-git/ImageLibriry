@@ -909,3 +909,47 @@ def test_scan_ignores_exports_and_exported_names(tmp_path: Path) -> None:
     assert library.scan() == 1
     assert library.count() == 2
     assert library.entry_for_path(hand) is None
+
+
+# ---------------------------------------------------------------------------
+# مجلد المكتبة المحفوظ في إعدادات المستخدم
+# ---------------------------------------------------------------------------
+
+
+def test_the_chosen_library_folder_survives_a_restart(tmp_path: Path) -> None:
+    """الإعداد يُكتب خارج المكتبة ويُقرأ كما هو عند التشغيل التالي."""
+    target = tmp_path / "libs" / "pics"
+    saved = core.save_library_root(target, path=tmp_path / "cfg" / "settings.json")
+    assert saved.is_file()
+    assert core.load_library_root(tmp_path / "default", path=saved) == target
+
+
+def test_a_corrupt_settings_file_falls_back_to_the_default(tmp_path: Path) -> None:
+    """إعداد تالف لا يمنع الإقلاع: يعود البرنامج إلى المجلد الافتراضي."""
+    file = tmp_path / "settings.json"
+    file.write_text("{ليس JSON", encoding="utf-8")
+    assert core.load_library_root(tmp_path / "default", path=file) == tmp_path / "default"
+    missing = tmp_path / "nope.json"
+    assert core.load_library_root(tmp_path / "default", path=missing) == tmp_path / "default"
+
+
+def test_resolve_library_root_takes_a_library_a_data_folder_or_a_new_one(
+    tmp_path: Path,
+) -> None:
+    """ثلاث حالات حقيقية: مكتبة قائمة، مجلد Data نفسه، أو مجلد جديد."""
+    existing = tmp_path / "existing"
+    (existing / "Data").mkdir(parents=True)
+    assert core.resolve_library_root(existing) == existing
+
+    index_only = tmp_path / "indexed"
+    index_only.mkdir()
+    (index_only / "library.db").write_bytes(b"")
+    assert core.resolve_library_root(index_only) == index_only
+
+    data = tmp_path / "plain" / "Data"
+    data.mkdir(parents=True)
+    assert core.resolve_library_root(data) == tmp_path / "plain"
+
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    assert core.resolve_library_root(fresh) == fresh

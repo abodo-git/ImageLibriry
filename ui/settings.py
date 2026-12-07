@@ -1,0 +1,177 @@
+"""مجلد المكتبة: إنشاؤه أول مرة، وتغييره لاحقاً، وحفظ الاختيار خارج المكتبة.
+
+المشكلة التي يحلّها هذا الملف: البرنامج كان يفترض أن مجلد Data موجود بجواره،
+فإن غاب لا يجد المستخدم باباً يدخل منه: تحذير أحمر بلا زر. الآن يُعرض المسار
+الفعلي، ويُعرض إنشاء المجلد أو اختيار مجلد آخر، ويُحفظ الاختيار في ملف
+إعدادات خارج المكتبة (``core.settings_file``) حتى لا يضيع مع المجلد الذي
+يصفه. ومن يفتح مجلد مكتبة قائماً يجد فهرسه كما هو، لا مكتبة فارغة.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import flet as ft
+
+from core import (
+    Library,
+    resolve_library_root,
+    save_library_root,
+    settings_file,
+)
+from thumbs import ThumbWorker
+from ui.base import ScreenBase
+from ui.theme import ACCENT, MUTED, TEXT
+
+
+class SettingsScreen(ScreenBase):
+    """حوار مجلد المكتبة: عرض المسار، إنشاء، اختيار، وحفظ الاختيار."""
+
+    def open_library_dialog(self, *, first_run: bool = False) -> None:
+        """يعرض المسار الحالي والطريقين المتاحين: إنشاء المجلد أو اختياره."""
+        data_dir = self.library.data_dir
+        missing = not data_dir.is_dir()
+        lines: list[ft.Control] = [
+            ft.Text(f"مجلد البيانات: {data_dir}", size=13, color=TEXT, selectable=True),
+        ]
+        if missing:
+            lines.append(
+                ft.Text(
+                    "المجلد غير موجود. أنشئه في هذا المسار، أو اختر مجلداً آخر "
+                    "تسكن فيه مكتبتك.",
+                    size=12,
+                    color=MUTED,
+                )
+            )
+        else:
+            lines.append(
+                ft.Text(
+                    "اختر مجلداً آخر لنقل المكتبة إلى قرص أو مجلد مختلف.",
+                    size=12,
+                    color=MUTED,
+                )
+            )
+        lines.append(
+            ft.Text(f"يُحفظ اختيارك في: {settings_file()}", size=11, color=MUTED)
+        )
+
+        actions: list[ft.Control] = []
+        if missing:
+            actions.append(
+                ft.FilledButton(
+                    "إنشاء المجلد",
+                    icon=ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
+                    on_click=self._create_library_folder,
+                    style=self._button_style(ACCENT, text_color="#1F2937"),
+                )
+            )
+        actions.append(
+            ft.OutlinedButton(
+                "اختيار مجلد آخر",
+                icon=ft.Icons.FOLDER_OPEN_OUTLINED,
+                on_click=self._pick_library_folder,
+            )
+        )
+        actions.append(
+            ft.TextButton(
+                "لاحقاً" if first_run else "إغلاق",
+                on_click=lambda _event: self.page.pop_dialog(),
+            )
+        )
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=first_run,
+                title=ft.Text("مجلد المكتبة"),
+                content=ft.Column(lines, tight=True, spacing=10),
+                actions=actions,
+            )
+        )
+
+    def _create_library_folder(self, _event) -> None:
+        """ينشئ Data في المسار المتوقع ثم يعيد فحص المكتبة."""
+        target = self.library.data_dir
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._error(f"تعذر إنشاء المجلد: {exc}")
+            return
+        self.page.pop_dialog()
+        self._reload_library(self.library.root)
+        self._toast(f"أُنشئ مجلد البيانات: {target}")
+
+    async def _pick_library_folder(self, _event) -> None:
+        """يفتح منتقي المجلدات ويحوّل الاختيار إلى جذر مكتبة."""
+        try:
+            folder = await self.file_picker.get_directory_path(
+                dialog_title="اختر مجلد المكتبة"
+            )
+        except Exception as exc:  # pragma: no cover - يعتمد على البيئة
+            self._error(f"تعذر فتح منتقي المجلدات: {exc}")
+            return
+        if not folder:
+            return
+        self.page.pop_dialog()
+        self._reload_library(resolve_library_root(Path(folder)))
+
+    def _reload_library(self, root: Path) -> None:
+        """يفتح مكتبة في مجلد آخر ويحفظ الاختيار، أو يعيد فحص نفس المجلد."""
+        root = Path(root)
+        if root == self.library.root:
+            added = self.library.scan()
+            self.show_library()
+            if not self.library.data_available:
+                # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
+                self.open_library_dialog()
+            elif added:
+                self._toast(f"تم التحديث: أضيفت {added} صورة جديدة")
+            return
+
+        try:
+            library = Library(root=root, scan_now=False)
+        except (OSError, sqlite3.Error) as exc:
+            # المكتبة الحالية تبقى كما هي، والحوار يعود ليبقى الطريق مفتوحاً:
+            # قرص منفصل أو مجلد بلا صلاحية كتابة ليس نهاية الطريق.
+            self._error(f"تعذر فتح المكتبة في هذا المجلد: {exc}")
+            self.open_library_dialog()
+            return
+
+        self.thumbs.stop()
+        previous = self.library
+        self.library = library
+        self.thumbs = ThumbWorker(
+            library,
+            on_ready=self._on_thumb_ready,
+            entry_for=self._entry_for_thumb,
+        )
+        self.thumbs.start()
+        previous.close()
+        self._forget_library_state()
+
+        note = ""
+        try:
+            save_library_root(root)
+        except OSError as exc:
+            # المكتبة مفتوحة بالفعل، فلا نلغيها لفشل الحفظ، لكن لا نخفي الفشل:
+            # اختيار لا يُحفظ يعود إلى المجلد القديم عند التشغيل التالي.
+            note = f" لكن تعذّر حفظ الاختيار في الإعدادات: {exc}"
+
+        self.show_library()
+        if not library.data_available:
+            self._toast(f"المجلد المختار لا يحتوي على مجلد Data.{note}", error=True)
+            self.open_library_dialog()
+            return
+        self._start_background_scan()
+        self._toast(f"تم فتح المكتبة: {library.data_dir}{note}")
+
+    def _forget_library_state(self) -> None:
+        """يمسح كل ما يشير إلى المكتبة السابقة قبل رسم الشاشة الجديدة."""
+        self.selected.clear()
+        self.crop_queue.clear()
+        self._badges.clear()
+        self._card_slots.clear()
+        self.select_mode = False
+        self.active_category = None
+        self.current = None
+        self.query = ""

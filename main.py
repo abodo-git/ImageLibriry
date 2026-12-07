@@ -6,18 +6,20 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from pathlib import Path
 
 import flet as ft
 
-from core import BASE_DIR, Entry, Library, SingleInstance
+from core import BASE_DIR, Entry, Library, SingleInstance, load_library_root
 from thumbs import ThumbWorker
 from ui.add import AddScreen
 from ui.crop import CropScreen
 from ui.dedupe import DedupeScreen
 from ui.detail import DetailScreen
 from ui.library import LibraryScreen
+from ui.settings import SettingsScreen
 from ui.theme import (
     ACCENT,
     APP_FONT,
@@ -59,7 +61,13 @@ __all__ = [
 
 
 class ImageLibraryApp(
-    LibraryScreen, AddScreen, DetailScreen, TrashScreen, CropScreen, DedupeScreen
+    LibraryScreen,
+    AddScreen,
+    DetailScreen,
+    TrashScreen,
+    CropScreen,
+    DedupeScreen,
+    SettingsScreen,
 ):
     """يجمع الشاشات: المكتبة، التفاصيل، الإضافة، السلة، والقص."""
 
@@ -73,7 +81,9 @@ class ImageLibraryApp(
         self.page = page
         # لا نفحص القرص قبل رسم الشاشة الأولى: الفهرس يكفي للصفحة الأولى،
         # والفحص يجري بعد الظهور في خيط خلفي.
-        self.library = library or Library(scan_now=False)
+        self._startup_error: str | None = None
+        # مجلد المكتبة يُقرأ من إعدادات المستخدم أولاً، ثم مجلد البرنامج.
+        self.library = library or self._open_library()
         self.instance_lock: SingleInstance | None = None
         self.query = ""
         self.current: Entry | None = None
@@ -115,8 +125,30 @@ class ImageLibraryApp(
         self.root = ft.Container(expand=True, bgcolor=BG)
         self.page.add(self.root)
         self.show_library()
+        if not self.library.data_available:
+            # بلا مجلد بيانات لا شيء يعمل: نعرض الطريقين فوراً بدل تحذير بلا زر.
+            self.open_library_dialog(first_run=True)
         if auto_scan:
             self._start_background_scan()
+
+    def _open_library(self) -> Library:
+        """يفتح المكتبة المحفوظة، وإن تعذّر فتحها يفتح مكتبة مجلد البرنامج.
+
+        القرص الخارجي المنفصل يجعل مجلد المكتبة غير موجود، وsqlite يرفض إنشاء
+        فهرسه في مجلد غير موجود. بدل أن يسقط البرنامج عند الإقلاع، تُفتح مكتبة
+        مجلد البرنامج مع تحذير يسمّي المسار الذي فشل، فيبقى للمستخدم طريق إلى
+        زر اختيار المجلد بدل شاشة مغلقة.
+        """
+        root = load_library_root(BASE_DIR)
+        try:
+            return Library(root=root, scan_now=False)
+        except (OSError, sqlite3.Error) as exc:
+            self._startup_error = f"تعذر فتح المكتبة في {root}: {exc}"
+            library = Library(root=BASE_DIR, scan_now=False)
+            library.notices.append(
+                self._startup_error + " — اختر مجلد المكتبة من زر الإعدادات."
+            )
+            return library
 
     # ------------------------------------------------------------------
     # الفحص في الخلفية

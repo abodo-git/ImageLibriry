@@ -76,6 +76,71 @@ def _app_dir() -> Path:
 
 BASE_DIR = _app_dir()
 
+SETTINGS_APP_NAME = "ImageLibriry"
+
+
+def settings_file() -> Path:
+    """ملف إعدادات المستخدم، خارج المكتبة عمداً.
+
+    لو كُتب الاختيار داخل المكتبة لاختفى مع المجلد الذي يصفه: يضيع العنوان في
+    اللحظة التي ينقل فيها المستخدم مجلده أو ينفصل قرص خارجي، فيعود البرنامج
+    إلى مجلد البرنامج ويظن أن المكتبة مفقودة. لذلك يُحفظ في مجلد إعدادات
+    النظام: ``%APPDATA%\\ImageLibriry`` على ويندوز، و``~/.config/imagelibiry``
+    على لينكس (أو ``XDG_CONFIG_HOME`` إن كان مضبوطاً).
+    """
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Roaming"
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME")
+        root = Path(base) if base else Path.home() / ".config"
+    return root / SETTINGS_APP_NAME / "settings.json"
+
+
+def load_library_root(default: Path, *, path: Path | None = None) -> Path:
+    """يقرأ مجلد المكتبة المحفوظ، أو الافتراضي إن لم يوجد إعداد صالح.
+
+    أي خطأ في الملف (JSON تالف، قيمة غير نصية) يعود إلى الافتراضي بدل أن يمنع
+    الإقلاع: إعداد تالف لا يجوز أن يصير عطلاً يمنع فتح البرنامج.
+    """
+    file = Path(path) if path is not None else settings_file()
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return Path(default)
+    value = data.get("library_root") if isinstance(data, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return Path(default)
+    return Path(value)
+
+
+def save_library_root(root: Path, *, path: Path | None = None) -> Path:
+    """يحفظ مجلد المكتبة ويعيد مسار الملف الذي كُتب فيه."""
+    file = Path(path) if path is not None else settings_file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"library_root": str(Path(root))}
+    file.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return file
+
+
+def resolve_library_root(picked: Path) -> Path:
+    """يحوّل المجلد الذي اختاره المستخدم إلى جذر مكتبة.
+
+    ثلاث حالات حقيقية: مجلد مكتبة قائم (فيه Data أو library.db)، أو مجلد Data
+    نفسه (اختيار بديهي لأن الرسالة تتكلم عن Data)، أو مجلد جديد تُنشأ تحته
+    Data. الأول والثاني لا يغيّران شيئاً على القرص؛ الثالث لا ينشئ شيئاً حتى
+    يضغط المستخدم زر الإنشاء.
+    """
+    picked = Path(picked)
+    if (picked / "Data").is_dir() or (picked / "library.db").is_file():
+        return picked
+    if picked.name.lower() == "data" and picked.parent != picked:
+        return picked.parent
+    return picked
+
+
 SCHEMA_VERSION = 1
 
 # امتدادات الصور المدعومة
@@ -526,7 +591,9 @@ class Library:
 
         self.entries: _EntryMap = _EntryMap(self)
         self.duplicate_groups: list[list[str]] = []
-        self.data_available = True
+        # الحالة تُقرأ من القرص الآن لا بعد أول فحص: من يبني المكتبة
+        # بـ scan_now=False (الإقلاع) يحتاج أن يعرف فوراً أن المجلد غائب.
+        self.data_available = self.data_dir.is_dir()
         self.network_share = is_network_path(self.root)
         self.notices: list[str] = []
         self._dirs: list[str] = []

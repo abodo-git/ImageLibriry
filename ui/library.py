@@ -103,11 +103,17 @@ class LibraryScreen(ScreenBase):
         if not self.library.data_available:
             alerts.append(
                 self._alert(
-                    "مجلد Data غير موجود أو غير قابل للقراءة. "
-                    "لم يُحذف أي شيء من الفهرس؛ أعد المجلد ثم اضغط تحديث.",
+                    f"مجلد البيانات غير موجود أو غير قابل للقراءة: "
+                    f"{self.library.data_dir} — لم يُحذف أي شيء من الفهرس.",
                     bgcolor="#FEF2F2",
                     color="#991B1B",
                     icon=ft.Icons.FOLDER_OFF_OUTLINED,
+                    action=ft.TextButton(
+                        "إنشاء أو اختيار مجلد",
+                        icon=ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
+                        on_click=lambda _event: self.open_library_dialog(),
+                        style=ft.ButtonStyle(color="#991B1B"),
+                    ),
                 )
             )
         else:
@@ -144,16 +150,26 @@ class LibraryScreen(ScreenBase):
         return alerts
 
     @staticmethod
-    def _alert(message: str, *, bgcolor: str, color: str, icon: ft.IconData) -> ft.Control:
+    def _alert(
+        message: str,
+        *,
+        bgcolor: str,
+        color: str,
+        icon: ft.IconData,
+        action: ft.Control | None = None,
+    ) -> ft.Control:
+        row: list[ft.Control] = [
+            ft.Icon(icon, size=18, color=color),
+            ft.Text(message, size=12, color=color, expand=True),
+        ]
+        if action is not None:
+            row.append(action)
         return ft.Container(
             bgcolor=bgcolor,
             border_radius=12,
             padding=ft.Padding.symmetric(horizontal=14, vertical=10),
             content=ft.Row(
-                [
-                    ft.Icon(icon, size=18, color=color),
-                    ft.Text(message, size=12, color=color, expand=True),
-                ],
+                row,
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -199,6 +215,12 @@ class LibraryScreen(ScreenBase):
                         icon=ft.Icons.ADD,
                         on_click=self._on_add,
                         style=self._button_style(ACCENT, text_color="#1F2937"),
+                    ),
+                    ft.IconButton(
+                        ft.Icons.SETTINGS_OUTLINED,
+                        tooltip="مجلد المكتبة",
+                        icon_color="#FFFFFF",
+                        on_click=lambda _event: self.open_library_dialog(),
                     ),
                     ft.IconButton(
                         ft.Icons.REFRESH,
@@ -483,10 +505,12 @@ class LibraryScreen(ScreenBase):
 
     @staticmethod
     def _paint_badge(badge: ft.Container, chosen: bool) -> None:
+        """يعلّم البطاقة كمختارة: علامة صح، أو علامة إضافة لما لم يُحدَّد بعد."""
         badge.bgcolor = ACCENT if chosen else "#FFFFFFCC"
         badge.border = ft.Border.all(1, ACCENT if chosen else BORDER)
         icon = badge.content
         if isinstance(icon, ft.Icon):
+            icon.icon = ft.Icons.CHECK if chosen else ft.Icons.ADD
             icon.color = "#1F2937" if chosen else "#94A3B8"
 
     def _selection_bar(self) -> ft.Control:
@@ -498,7 +522,8 @@ class LibraryScreen(ScreenBase):
             content=ft.Row(
                 [
                     ft.Text(f"تم تحديد {count}", size=12, color="#FFFFFF"),
-                    ft.Container(expand=True),
+                    # بلا عنصر متمدد: صف يلتف يحتوي عنصراً متمدداً يمتد إلى
+                    # ارتفاع الفراغ المتبقي ويغطي الشبكة بكتلة رمادية.
                     ft.TextButton(
                         "تدوير",
                         icon=ft.Icons.ROTATE_RIGHT,
