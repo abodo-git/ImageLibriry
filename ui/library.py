@@ -66,12 +66,13 @@ class LibraryScreen(ScreenBase):
         self.count_text = ft.Text("", size=13, color=MUTED)
         self.list_area = ft.Column(expand=True, spacing=0)
 
+        summary = self.library.summary_counts()
         self.root.content = self._page_shell(
             self._build_header(),
-            *self._build_alerts(),
+            *self._build_alerts(summary),
             ft.Row(
                 [
-                    self._build_sidebar(),
+                    self._build_sidebar(summary),
                     ft.Column(
                         [
                             ft.Row([self.search_field]),
@@ -102,9 +103,11 @@ class LibraryScreen(ScreenBase):
         self._refresh_list(update=False)
         self.page.update()
 
-    def _build_alerts(self) -> list[ft.Control]:
+    def _build_alerts(self, summary: dict[str, int] | None = None) -> list[ft.Control]:
         """تحذيرات البيانات: مجلد غير متاح، ملفات مفقودة، أو نتيجة ترقية."""
         alerts: list[ft.Control] = []
+        if summary is None:
+            summary = self.library.summary_counts()
         if not self.library.data_available:
             alerts.append(
                 self._alert(
@@ -122,7 +125,7 @@ class LibraryScreen(ScreenBase):
                 )
             )
         else:
-            missing = self.library.count("missing")
+            missing = summary["missing"]
             if missing:
                 alerts.append(
                     self._alert(
@@ -132,8 +135,8 @@ class LibraryScreen(ScreenBase):
                         icon=ft.Icons.FILE_PRESENT_OUTLINED,
                     )
                 )
-        pending_thumbs = self.library.count_missing_thumbs()
-        if pending_thumbs and self.library.count():
+        pending_thumbs = summary["pending"]
+        if pending_thumbs and summary["ok"]:
             alerts.append(
                 self._alert(
                     f"جاري تجهيز المصغرات: بقي {pending_thumbs} صورة.",
@@ -244,28 +247,50 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
-    def _build_sidebar(self) -> ft.Control:
-        """شريط التصنيفات: الكل + كل مجلدات Data مع عدد الصور."""
-        counts = self.library.category_counts()
-        tiles: list[ft.Control] = [
-            self._category_tile(
-                None,
-                "الكل",
-                self.library.count(),
-                ft.Icons.PHOTO_LIBRARY_OUTLINED,
-            )
-        ]
-        for category in self.library.categories():
-            tiles.append(
-                self._category_tile(
-                    category,
-                    category or "بدون تصنيف",
-                    counts.get(category, 0),
-                    ft.Icons.FOLDER_OUTLINED,
-                )
-            )
+    def _build_sidebar(self, summary: dict[str, int] | None = None) -> ft.Control:
+        """شريط التصنيفات: الكل + كل مجلدات Data مع عدد الصور.
 
-        return ft.Container(
+        بناء 280 بطاقة في كل رسم كان يكلّف مئة مللي ثانية، وأثناء تجهيز
+        المصغرات يتغيّر العدد مع كل دفعة فيُعاد البناء دائماً. البطاقات لا
+        تتغيّر إلا إذا تغيّرت التصنيفات أو التصنيف المختار، فالعدد وحده يُكتب
+        في مكانه.
+        """
+        if summary is None:
+            summary = self.library.summary_counts()
+        counts = self.library.category_counts()
+        categories = self.library.categories()
+        duplicates = len(self.library.duplicate_groups_live())
+        trashed = self.library.count("trashed")
+        signature = (tuple(categories), self.active_category)
+        cache = getattr(self, "_sidebar_cache", None)
+        if cache is not None and cache[0] == signature:
+            cached = cache[2]
+            cached["all"].value = str(summary["ok"])
+            for category in categories:
+                cached[category].value = str(counts.get(category, 0))
+            cached["trash"].value = str(trashed)
+            cached["dupes"].value = str(duplicates)
+            return cache[1]
+        texts: dict[str, ft.Text] = {}
+        all_tile = self._category_tile(
+            None,
+            "الكل",
+            summary["ok"],
+            ft.Icons.PHOTO_LIBRARY_OUTLINED,
+        )
+        texts["all"] = self._count_text_of(all_tile)
+        tiles: list[ft.Control] = [all_tile]
+        for category in categories:
+            tile = self._category_tile(
+                category,
+                category or "بدون تصنيف",
+                counts.get(category, 0),
+                ft.Icons.FOLDER_OUTLINED,
+            )
+            texts[category] = self._count_text_of(tile)
+            tiles.append(tile)
+
+        sidebar = ft.Container(
             width=270,
             bgcolor=CARD,
             border_radius=16,
@@ -307,10 +332,8 @@ class LibraryScreen(ScreenBase):
                                     color="#94A3B8",
                                 ),
                                 ft.Text("التكرارات", size=13, color=TEXT, expand=True),
-                                ft.Text(
-                                    str(len(self.library.duplicate_groups_live())),
-                                    size=11,
-                                    color=MUTED,
+                                texts.setdefault(
+                                    "dupes", ft.Text(str(duplicates), size=11, color=MUTED)
                                 ),
                             ],
                             spacing=8,
@@ -325,10 +348,8 @@ class LibraryScreen(ScreenBase):
                             [
                                 ft.Icon(ft.Icons.DELETE_OUTLINE, size=17, color="#94A3B8"),
                                 ft.Text("السلة", size=13, color=TEXT, expand=True),
-                                ft.Text(
-                                    str(self.library.count("trashed")),
-                                    size=11,
-                                    color=MUTED,
+                                texts.setdefault(
+                                    "trash", ft.Text(str(trashed), size=11, color=MUTED)
                                 ),
                             ],
                             spacing=8,
@@ -340,6 +361,8 @@ class LibraryScreen(ScreenBase):
                 spacing=4,
             ),
         )
+        self._sidebar_cache = (signature, sidebar, texts)
+        return sidebar
 
     def _category_tile(
         self,
@@ -347,8 +370,9 @@ class LibraryScreen(ScreenBase):
         label: str,
         count: int,
         icon: ft.IconData,
-    ) -> ft.Control:
+    ) -> ft.Container:
         selected = self.active_category == category
+        count_text = ft.Text(str(count), size=11, color=MUTED)
         return ft.Container(
             border_radius=10,
             bgcolor="#EFF6FF" if selected else None,
@@ -370,12 +394,20 @@ class LibraryScreen(ScreenBase):
                         color=PRIMARY if selected else TEXT,
                         weight=ft.FontWeight.W_600 if selected else None,
                     ),
-                    ft.Text(str(count), size=11, color=MUTED),
+                    count_text,
                 ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+
+    def _count_text_of(self, tile: ft.Container) -> ft.Text:
+        """نص العدد في آخر صف بطاقة التصنيف، ليُحدَّث بلا إعادة بناء البطاقة."""
+        row = tile.content
+        assert isinstance(row, ft.Row), "بطاقة التصنيف بلا صف"
+        last = row.controls[-1]
+        assert isinstance(last, ft.Text), "آخر عنصر في بطاقة التصنيف ليس نصاً"
+        return last
 
     def _select_category(self, category: str | None) -> None:
         self.active_category = category
@@ -442,13 +474,18 @@ class LibraryScreen(ScreenBase):
     def _refresh_list(self, update: bool = True) -> None:
         """يعيد ضبط النتائج ويبني الصفحة الأولى فقط."""
         self._exclude = self.library.dedupe_excluded() if self.hide_duplicates else []
-        self._total = self.library.count_matching(self.active_category, self.query, self._exclude)
         self._loaded = 0
         self._card_slots.clear()
         self._badges.clear()
         self.selected.clear()
         self.grid.controls = []
-        self._append_page(update=False)
+        page, total = self.library.page_with_total(
+            0, PAGE_SIZE, self.active_category, self.query, self._exclude
+        )
+        self._total = total
+        if page:
+            self.grid.controls.extend(self._card(entry) for entry in page)
+            self._loaded = len(page)
         self._sync_list_area()
         scope = self._scope_label()
         suffix = " · بدون المكرر" if self.hide_duplicates else ""
@@ -464,7 +501,9 @@ class LibraryScreen(ScreenBase):
         """يضيف الصفحة التالية إلى الشبكة."""
         if self._loaded >= self._total:
             return
-        page = self.library.query_page(
+        # نفس مسار الصفحة الأولى: نتيجة البحث محفوظة في المكتبة، فالصفحة
+        # التالية لا تعيد مسح الجدول.
+        page, _total = self.library.page_with_total(
             self._loaded,
             PAGE_SIZE,
             self.active_category,

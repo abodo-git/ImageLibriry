@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS duplicate_members (
 
 CREATE INDEX IF NOT EXISTS idx_items_status_date ON items(status, date);
 CREATE INDEX IF NOT EXISTS idx_items_folder ON items(folder);
+-- تغطية: GROUP BY folder مع شرط الحالة يُقرأ من الفهرس وحده
+CREATE INDEX IF NOT EXISTS idx_items_status_folder ON items(status, folder);
 CREATE INDEX IF NOT EXISTS idx_items_hash ON items(content_hash);
 CREATE INDEX IF NOT EXISTS idx_items_thumb ON items(status, thumb);
 CREATE INDEX IF NOT EXISTS idx_members_rel ON duplicate_members(rel_path);
@@ -626,6 +628,10 @@ class Library:
         self.data_available = self.data_dir.is_dir()
         self.network_share = is_network_path(self.root)
         self.notices: list[str] = []
+        # ذاكرة مسارات نتيجة البحث الأخيرة: المسح الكامل يُدفع مرة واحدة،
+        # والصفحات التالية والرسم المتكرر يقرآن منها. تُبطَل بأي تغيير في
+        # الفهرس لأن total_changes يزيد مع كل كتابة.
+        self._filtered_cache: tuple[tuple, int, list[str]] | None = None
         self._dirs: list[str] = []
         self._conn: sqlite3.Connection | None = None
         # sqlite3 يرفض استخدام اتصال من خيط غير الذي أنشأه، وخيط المصغرات
@@ -1329,6 +1335,69 @@ class Library:
         )
         return [self.entry_from_row(row) for row in rows]
 
+    def page_with_total(
+        self,
+        offset: int = 0,
+        limit: int = 120,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+    ) -> tuple[list[Entry], int]:
+        """صفحة وإجماليها. عند وجود فلتر انتقائي يُحسبان في استعلام واحد.
+
+        بلا فلتر يكون العدّ رخيصاً (فهرس) والمسح الكامل للعدّ داخل نفس
+        الاستعلام مكلفاً، فالمسار السريع يبقى استعلامين. ومع بحث أو استثناء
+        يكون المسح هو التكلفة نفسها، فحساب العدّ معه يوفّر مسحاً كاملاً ثانياً.
+        """
+        if query.strip() or exclude:
+            paths = self.filtered_paths(category, query, exclude)
+            window = paths[int(offset) : int(offset) + int(limit)]
+            return (self._rows_for_paths(window), len(paths))
+        rows = self.query_page(offset, limit, category, query, exclude)
+        return (rows, self.count_matching(category, query, exclude))
+
+    def filtered_paths(
+        self,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+    ) -> list[str]:
+        """مسارات النتائج بالترتيب. المسح الكامل يُدفع مرة واحدة لكل بحث.
+
+        كل صفحة تمرير كانت تعيد مسح الجدول كله لأن instr على نص لا يستخدم
+        فهرساً؛ ومع بحث من كلمتين صار المسح الواحد مئتي مللي ثانية. حفظ
+        المسارات يجعل الصفحة الثانية والرسم المتكرر بلا مسح.
+        """
+        key = (category, query, tuple(exclude or ()))
+        stamp = self.conn.total_changes
+        cached = self._filtered_cache
+        if cached is not None and cached[0] == key and cached[1] == stamp:
+            return cached[2]
+        where, params = self._where(category, query, exclude)
+        rows = self.conn.execute(
+            f"SELECT rel_path FROM items WHERE {where}"
+            " ORDER BY date DESC, rel_path ASC",
+            params,
+        ).fetchall()
+        paths = [row["rel_path"] for row in rows]
+        self._filtered_cache = (
+            (key, stamp, paths) if len(paths) <= self.SEARCH_CACHE_LIMIT else None
+        )
+        return paths
+
+    def _rows_for_paths(self, paths: list[str]) -> list[Entry]:
+        """سجلات المسارات المعطاة بنفس ترتيبها، بقراءة بالمفتاح لا بمسح."""
+        if not paths:
+            return []
+        placeholders = ",".join("?" * len(paths))
+        rows = {
+            row["rel_path"]: row
+            for row in self.conn.execute(
+                f"SELECT * FROM items WHERE rel_path IN ({placeholders})", paths
+            )
+        }
+        return [self.entry_from_row(rows[path]) for path in paths if path in rows]
+
     def count_matching(
         self,
         category: str | None = None,
@@ -1399,16 +1468,16 @@ class Library:
         return folder == category or folder.startswith(category + "/")
 
     def categories(self) -> list[str]:
-        """كل مجلدات Data كتصنيفات، بما فيها الفارغة، والجذر إن احتوى صوراً."""
+        """كل مجلدات Data كتصنيفات، بما فيها الفارغة، والجذر إن احتوى صوراً.
+
+        استعلام واحد بدل ثلاثة: DISTINCT يعيد المجلد الجذري كقيمة "" إذا كان
+        فيه صور، فلا حاجة إلى استعلام EXISTS منفصل.
+        """
         categories = set(self._dirs)
         for row in self.conn.execute(
             "SELECT DISTINCT folder FROM items WHERE status = 'ok'"
         ):
             categories.add(row["folder"])
-        if self.conn.execute(
-            "SELECT 1 FROM items WHERE status = 'ok' AND folder = '' LIMIT 1"
-        ).fetchone():
-            categories.add("")
         return sorted(categories, key=lambda value: (value != "", value.lower()))
 
     def category_counts(self) -> dict[str, int]:
@@ -2115,6 +2184,10 @@ class Library:
         self._stored(entry).thumb_path = output
         self._write_card(entry, output, cropped)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
+        # نجحت المصغرة: لا سبب لبقاء الصورة في قائمة الفشل
+        self.conn.execute(
+            "DELETE FROM thumb_failures WHERE rel_path = ?", (entry.rel_path,)
+        )
         self.conn.commit()
         return output
 
@@ -2268,9 +2341,10 @@ class Library:
         لها مصغرة، فإعادة التشغيل تكمل من حيث توقفت بلا مؤشر منفصل يفسد.
         """
         rows = self.conn.execute(
-            "SELECT rel_path FROM items WHERE status = 'ok' AND thumb IS NULL"
-            " AND rel_path NOT IN (SELECT rel_path FROM thumb_failures)"
-            " ORDER BY date DESC LIMIT ?",
+            "SELECT i.rel_path FROM items i"
+            " LEFT JOIN thumb_failures f ON f.rel_path = i.rel_path"
+            " WHERE i.status = 'ok' AND i.thumb IS NULL AND f.rel_path IS NULL"
+            " ORDER BY i.date DESC LIMIT ?",
             (int(limit),),
         )
         return [row["rel_path"] for row in rows]
@@ -2290,6 +2364,37 @@ class Library:
             self.conn.execute("DELETE FROM thumb_failures")
         return int(row["total"]) if row else 0
 
+    # المصغرات الناقصة: العدّ من الفهرس، وخصم ما فشل صنعه ببحث بالمفتاح في
+    # جدول صغير. صيغة NOT IN كانت تُسقط الفهرس وتكلّف ثلاثين مللي ثانية.
+    # أكبر نتيجة بحث تُحفظ مساراتها: بحث يطابق كل الصور لا يستحق الاحتفاظ
+    # بمئة ألف مسار في الذاكرة.
+    SEARCH_CACHE_LIMIT = 20000
+
+    # ثابت: صف في thumb_failures يعني صورة بلا مصغرة، لأن نجاح المصغرة يحذف
+    # صفّها (ensure_thumbnail). لذلك الطرح يعطي العدد بدقة بمسحين على الفهارس.
+    _PENDING_SQL = (
+        "(SELECT COUNT(*) FROM items WHERE status = 'ok' AND thumb IS NULL)"
+        " - (SELECT COUNT(*) FROM thumb_failures)"
+    )
+
+    def summary_counts(self) -> dict[str, int]:
+        """عدّادات الشاشة الأولى في استعلام واحد: الكل، المفقود، وقيد التجهيز.
+
+        ثلاثة استعلامات منفصلة كانت تكلف عشرات المللي ثانية على مئة ألف صورة
+        في كل رسم للشاشة، وهي عدّادات تُقرأ معاً دائماً.
+        """
+        row = self.conn.execute(
+            "SELECT"
+            " (SELECT COUNT(*) FROM items WHERE status = 'ok') AS ok,"
+            " (SELECT COUNT(*) FROM items WHERE status = 'missing') AS missing,"
+            f" {self._PENDING_SQL} AS pending"
+        ).fetchone()
+        return {
+            "ok": int(row["ok"] or 0),
+            "missing": int(row["missing"] or 0),
+            "pending": int(row["pending"] or 0),
+        }
+
     def count_missing_thumbs(self) -> int:
         """الصور التي ما زالت تنتظر مصغرة، لا التي فشل صنعها نهائياً.
 
@@ -2297,8 +2402,7 @@ class Library:
         فيظل شريط "جاري تجهيز المصغرات" معروضاً على مكتبة منتهية.
         """
         row = self.conn.execute(
-            "SELECT COUNT(*) AS total FROM items WHERE status = 'ok' AND thumb IS NULL"
-            " AND rel_path NOT IN (SELECT rel_path FROM thumb_failures)"
+            f"SELECT {self._PENDING_SQL} AS total"
         ).fetchone()
         return int(row["total"]) if row else 0
 
