@@ -776,27 +776,74 @@ class LibraryScreen(ScreenBase):
         self._exit_select_mode()
         self.show_crop(first, return_to_detail=False)
 
+    def _batch_progress_dialog(
+        self, title: str, total: int
+    ) -> tuple[ft.ProgressBar, ft.Text, threading.Event]:
+        """حوار عمل طويل: شريط، ونص يقول أين وصل، وإيقاف يعمل في الأثناء."""
+        stop = threading.Event()
+        bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
+        status = ft.Text(f"0 من {total}", size=12, color=MUTED)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text(title),
+                content=ft.Column([bar, status], tight=True, spacing=8),
+                actions=[
+                    ft.TextButton(
+                        "إيقاف",
+                        on_click=lambda _event: self._stop_batch(stop, status),
+                    )
+                ],
+            )
+        )
+        return bar, status, stop
+
+    def _stop_batch(self, stop: threading.Event, status: ft.Text) -> None:
+        stop.set()
+        status.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
+
+    def _batch_progress(self, bar: ft.ProgressBar, status: ft.Text):
+        def report(done: int, total: int, name: str) -> None:
+            bar.value = (done / total) if total else None
+            status.value = f"{done} من {total}" + (f" — {name}" if name else "")
+            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+                self.page.update()
+
+        return report
+
     def _batch_export(self, _event) -> None:
         entries = self._batch_entries()
         if not entries:
             return
-        written = 0
-        failed: list[str] = []
-        for entry in entries:
-            try:
-                self.library.export_entry(entry)
-                written += 1
-            except Exception as exc:
-                failed.append(f"{entry.name}: {exc}")
         self._exit_select_mode()
-        self._refresh_list()
-        if failed:
-            self._error(
-                f"صُدّرت {photo_count(written)}، وتعذّر {photo_count(len(failed))}: "
-                f"{failed[0]}"
+        bar, status, stop = self._batch_progress_dialog("تصدير المحدد", len(entries))
+        progress = self._batch_progress(bar, status)
+
+        def work() -> None:
+            report = self.library.export_entries(
+                entries, progress=progress, should_stop=stop.is_set
             )
+            self.page.pop_dialog()
+            self._refresh_list()
+            if report.cancelled:
+                self._toast(
+                    f"أُوقف التصدير بعد {photo_count(report.written)}"
+                    f" من {photo_count(report.planned)}. ما صُدّر مكتوب كما هو"
+                )
+            elif report.failed:
+                self._error(
+                    f"صُدّرت {photo_count(report.written)}، وتعذّر"
+                    f" {photo_count(report.failed)}: {report.failure}"
+                )
+            else:
+                self._toast(f"صُدّرت {photo_count(report.written)} إلى مجلد Edited")
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            work()
         else:
-            self._toast(f"صُدّرت {photo_count(written)} إلى مجلد Edited")
+            runner(work)
 
     def _batch_delete(self, _event) -> None:
         entries = self._batch_entries()
@@ -805,14 +852,40 @@ class LibraryScreen(ScreenBase):
 
         def confirm(_event) -> None:
             self.page.pop_dialog()
-            for entry in entries:
-                self.library.trash(entry)
             self._exit_select_mode()
-            self._refresh_list()
-            self._toast_undo(
-                f"نُقلت {photo_count(len(entries))} إلى السلة",
-                lambda: self._undo_batch_trash(entries),
-            )
+            bar, status, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
+            progress = self._batch_progress(bar, status)
+
+            def work() -> None:
+                report = self.library.trash_entries(
+                    entries, progress=progress, should_stop=stop.is_set
+                )
+                self.page.pop_dialog()
+                self._refresh_list()
+                if not report.done:
+                    if report.failure:
+                        self._error(f"تعذّر الحذف: {report.failure}")
+                    return
+                if report.cancelled:
+                    message = (
+                        f"أُوقف الحذف بعد {photo_count(report.trashed)}"
+                        f" من {photo_count(report.planned)}"
+                    )
+                elif report.failed:
+                    message = (
+                        f"نُقلت {photo_count(report.trashed)} إلى السلة،"
+                        f" وتعذّر {photo_count(report.failed)}: {report.failure}"
+                    )
+                else:
+                    message = f"نُقلت {photo_count(report.trashed)} إلى السلة"
+                # التراجع يستعيد ما نُقل فعلاً، لا كل ما كان محدداً.
+                self._toast_undo(message, lambda: self._undo_batch_trash(report.done))
+
+            runner = getattr(self.page, "run_thread", None)
+            if runner is None:  # صفحة اختبار بلا خيوط
+                work()
+            else:
+                runner(work)
 
         dialog = ft.AlertDialog(
             modal=True,

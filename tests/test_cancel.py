@@ -86,3 +86,64 @@ def test_a_rescan_can_be_stopped_and_marks_nothing_missing(tmp_path: Path) -> No
     assert report.planned == 5
     assert library.count("missing") == 0
     library.close()
+
+
+def test_exporting_a_selection_can_be_stopped_and_keeps_what_it_wrote(
+    tmp_path: Path,
+) -> None:
+    """إيقاف التصدير: ما كُتب يبقى مكتوباً كاملاً، والباقي لا يُمسّ."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = Library(root=root, scan_now=False)
+    source = tmp_path / "خارج" / "مجلد"
+    for index in range(4):
+        make_image(source / f"2026-01-0{index + 1}_101010.jpg", (10 * index, 20, 30))
+    library.import_folder(source)
+    entries = library.all_entries()
+
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2
+
+    report = library.export_entries(entries, should_stop=stop)
+
+    assert report.cancelled
+    assert report.written == 2
+    assert report.planned == 4
+    assert len(list(library.edited_dir.rglob("*.jpg"))) == 2
+    library.close()
+
+
+def test_trashing_a_selection_can_be_stopped_and_undo_restores_only_what_moved(
+    tmp_path: Path,
+) -> None:
+    """إيقاف الحذف: ما نُقل وحده هو ما يعيده التراجع، والباقي لم يُمسّ."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = Library(root=root, scan_now=False)
+    source = tmp_path / "خارج" / "مجلد"
+    for index in range(4):
+        make_image(source / f"2026-01-0{index + 1}_101010.jpg", (10 * index, 20, 30))
+    library.import_folder(source)
+    entries = library.all_entries()
+
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2
+
+    report = library.trash_entries(entries, should_stop=stop)
+
+    assert report.cancelled
+    assert report.trashed == 2
+    assert len(report.done) == 2
+    assert library.count("ok") == 2
+    assert library.count("trashed") == 2
+
+    for entry in report.done:
+        library.restore_from_trash(entry)
+    assert library.count("ok") == 4
+    library.close()

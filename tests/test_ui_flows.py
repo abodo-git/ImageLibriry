@@ -1270,3 +1270,37 @@ def test_a_rescan_that_finishes_says_what_changed(app) -> None:
     instance._rescan_now()
     message = page.dialogs[-1].content.value
     assert message.startswith("أُعيدت القراءة")
+
+
+def _select_all(instance, library) -> list:
+    entries = library.all_entries()
+    for entry in entries:
+        instance.selected[entry.rel_path] = entry
+    instance.select_mode = True
+    return entries
+
+
+def test_batch_export_says_what_it_wrote_and_to_where(app) -> None:
+    """التصدير الجماعي: حوار تقدّم يُفتح ويُغلق، والرسالة تقول العدد والوجهة."""
+    instance, page, library = app
+    entries = _select_all(instance, library)
+    instance._batch_export(None)
+
+    assert page.dialogs[-1].content.value == (
+        f"صُدّرت {photo_count(len(entries))} إلى مجلد Edited"
+    )
+    assert len(list(library.edited_dir.rglob("*.jpg"))) == len(entries)
+
+
+def test_batch_delete_confirms_and_undo_brings_them_back(app) -> None:
+    instance, page, library = app
+    entries = _select_all(instance, library)
+    instance._batch_delete(None)
+    _confirm(page.dialogs[-1])
+
+    assert library.count("trashed") == len(entries)
+    snack = page.dialogs[-1]
+    assert isinstance(snack, ft.SnackBar)
+    assert snack.action == "تراجع"
+    snack.on_action(None)
+    assert library.count("ok") == len(entries)

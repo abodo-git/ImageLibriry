@@ -870,6 +870,29 @@ class ImportReport:
         return self.added + self.skipped + self.failed
 
 
+@dataclass
+class TrashReport:
+    """نتيجة حذف مجموعة إلى السلة: ما نُقل فعلاً، وما فشل، وهل أُوقف."""
+
+    trashed: int = 0
+    failed: int = 0
+    failure: str = ""
+    planned: int = 0
+    cancelled: bool = False
+    done: list[Entry] = field(default_factory=list)
+
+
+@dataclass
+class ExportReport:
+    """نتيجة تصدير مجموعة: ما كُتب، وما فشل وسببه، وهل أُوقف في منتصفه."""
+
+    written: int = 0
+    failed: int = 0
+    failure: str = ""
+    planned: int = 0
+    cancelled: bool = False
+
+
 class Library:
     """تدير صور مجلد Data وفهرسها في library.db."""
 
@@ -2377,6 +2400,35 @@ class Library:
 
     # -- السلة ------------------------------------------------------------
 
+    def trash_entries(
+        self,
+        entries: list[Entry],
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> TrashReport:
+        """ينقل مجموعة صور إلى السلة واحدة بعد الأخرى، ويقبل الإيقاف بينها.
+
+        الإيقاف لا يفقد شيئاً: كل صورة نُقلت هي ملف كامل في السلة، والباقي لم
+        يُمسّ. التقرير يعيد ما نُقل فعلاً، فالتراجع يستعيده وحده.
+        """
+        report = TrashReport(planned=len(entries))
+        for index, entry in enumerate(entries):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, len(entries), entry.name)
+            try:
+                self.trash(entry)
+                report.trashed += 1
+                report.done.append(entry)
+            except (OSError, ValueError) as error:
+                if not report.failure:
+                    report.failure = describe_io_error(error)
+                report.failed += 1
+        return report
+
     def trash(self, entry: Entry) -> Path:
         """ينقل ملف الصورة إلى سلة البرنامج (قابلة للاسترجاع) بدل حذفه."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -2698,6 +2750,34 @@ class Library:
         self._delete_previews(entry)
         self.ensure_thumbnail(entry)
         return entry
+
+    def export_entries(
+        self,
+        entries: list[Entry],
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> ExportReport:
+        """يصدّر مجموعة صور واحدة بعد الأخرى، ويقبل الإيقاف بين صورة وأخرى.
+
+        التصدير في الواجهة كان يمشي على خيط الرسم: ألف صورة تعني نافذة
+        متجمدة بلا تقدّم ولا إيقاف. هنا يُنادى من خيط، وما كُتب يبقى مكتوباً.
+        """
+        report = ExportReport(planned=len(entries))
+        for index, entry in enumerate(entries):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, len(entries), entry.name)
+            try:
+                self.export_entry(entry)
+                report.written += 1
+            except (OSError, ValueError) as error:
+                if not report.failure:
+                    report.failure = describe_io_error(error)
+                report.failed += 1
+        return report
 
     def export_entry(
         self,
