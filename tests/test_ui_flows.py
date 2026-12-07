@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import sqlite3
 import threading
@@ -837,6 +838,52 @@ def test_undo_after_a_batch_delete_puts_the_sidebar_numbers_back(tmp_path: Path)
         assert library.count("trashed") == 0
         sidebar = instance._sidebar_cache[2]
         assert (sidebar["all"].value, sidebar["trash"].value) == ("3", "0")
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_an_undo_that_cannot_restore_says_which_and_why(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """تراجع يعيد صورتين ويفشل في الثالثة: لا يمرّ صامتاً."""
+    library = _three_images(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        instance._on_toggle_select_mode(None)
+        entries = library.all_entries()
+        instance._on_card_click(entries[0])
+        instance._on_card_click(entries[1])
+        instance._batch_delete(None)
+        page.dialogs[-1].actions[1].on_click(None)
+        toast = page.dialogs[-1]
+        assert isinstance(toast, ft.SnackBar)
+
+        real_restore = library.restore_from_trash
+        calls = {"count": 0}
+
+        def flaky(entry):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError(errno.EACCES, "Permission denied")
+            return real_restore(entry)
+
+        monkeypatch.setattr(library, "restore_from_trash", flaky)
+        toast.on_action(None)
+
+        assert library.count("trashed") == 1
+        texts = [
+            item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)
+        ]
+        said = [text for text in texts if "تعذّرت" in text]
+        assert said, texts
+        assert entries[0].name in said[-1] or entries[1].name in said[-1]
+        assert "لا صلاحية" in said[-1]
+        assert "أعد المحاولة من السلة" in said[-1]
+        sidebar = instance._sidebar_cache[2]
+        assert sidebar["trash"].value == "1"
     finally:
         instance.thumbs.stop()
         library.close()

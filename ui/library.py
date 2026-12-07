@@ -12,6 +12,7 @@ import flet as ft
 
 from core import (
     Entry,
+    describe_io_error,
     format_date_ltr,
     parse_timestamp,
     photo_count,
@@ -926,10 +927,32 @@ class LibraryScreen(ScreenBase):
         self.page.show_dialog(dialog)
 
     def _undo_batch_trash(self, entries: list[Entry]) -> None:
+        """يرجع ما نُقل، ويقول ما لم يرجع ولماذا.
+
+        كان يبتلع كل خطأ: تُضغط «تراجع» فتعود صورتان وتبقى الثالثة في السلة
+        بلا كلمة. التراجع الصامت أسوأ من رسالة فشل، لأن المستخدم يظن أن كل شيء
+        عاد.
+        """
+        restored = 0
+        failures: list[str] = []
         for entry in entries:
-            with contextlib.suppress(Exception):
+            try:
                 self.library.restore_from_trash(entry)
+                restored += 1
+            except (OSError, ValueError) as error:
+                failures.append(f"«{entry.name}»: {describe_io_error(error)}")
         self._refresh_list()
+        if not failures:
+            self._toast(f"{photo_verb('استُعيد')} {photo_count(restored)}")
+            return
+        shown = "؛ ".join(failures[:3])
+        if len(failures) > 3:
+            shown += f"؛ و{photo_count(len(failures) - 3)} غيرها"
+        self._error(
+            f"{photo_verb('استُعيد')} {photo_count(restored)}،"
+            f" و{photo_verb('تعذّر')} {photo_count(len(failures))}: {shown}"
+            " — أعد المحاولة من السلة"
+        )
 
     def _footer(self) -> ft.Control:
         remaining = max(0, self._total - self._loaded)
