@@ -211,18 +211,39 @@ class DetailScreen(ScreenBase):
         )
 
         preview_note = ""
+        building = False
+        ready: Path | None = None
         try:
             # المعاينة تحمل الدوران والتسوية، فالشاشة تعرض ما سيراه عند التصدير
-            preview_src = str(self.library.preview_path(entry))
+            ready = self.library.cached_preview_path(entry)
         except Exception as exc:
             # السقوط إلى الأصل يعني عرضاً بلا دوران ولا تسوية وبلا سبب: من رفع
             # صورة مائلة يراها مائلة كما كانت ويظن أن تعديله لم يُحفظ.
-            preview_src = str(entry.path)
             preview_note = (
                 failure_text("تجهيز المعاينة", exc, entry.name)
                 + " المعروضة نسخة الأصل كما حُفظت، بلا دوران أو تسوية؛"
                 " والتصدير يطبّق التعديلات على أي حال."
             )
+        if ready is not None:
+            preview_src = str(ready)
+        else:
+            # لا تُعرض مصغّرة على أنها الصورة: البديل مصحوب بإعلان، والكاملة
+            # تُبنى في الخلف - 164ms لصورة 12 ميغابكسل و404ms لـ48 كانت تجمّد
+            # النافذة والصورة السابقة ما زالت على الشاشة بلا كلمة.
+            building = not preview_note
+            preview_src = str(entry.card_path or entry.thumb_path or entry.path)
+            if building:
+                preview_note = (
+                    "تُجهَّز المعاينة الكاملة في الخلف. ما تراه الآن مصغّرة مؤقتة،"
+                    " لا الصورة بدقتها."
+                )
+        remembered = getattr(self, "_preview_failure", None)
+        if remembered is not None and remembered[0] == entry.rel_path:
+            # فشل البناء في الخلف يُقال على الشاشة كما كان يُقال حين كان البناء
+            # في المقدمة، وتُعرض نسخة الأصل بدل مصغّرة تُوهم أنها الصورة.
+            preview_note = remembered[1]
+            preview_src = str(entry.path)
+            building = False
 
         note: list[ft.Control] = []
         if preview_note:
@@ -254,6 +275,47 @@ class DetailScreen(ScreenBase):
             info,
         )
         self.page.update()
+        if building:
+            self._build_preview_in_background(entry)
+
+    def _build_preview_in_background(self, entry: Entry) -> None:
+        """يبني المعاينة على خيط عمل، ويعيد الشاشة على الصورة الحقيقية.
+
+        الفحص يتحقق أن الشاشة ما زالت على الصورة نفسها: من فتح صورة أخرى في
+        الأثناء لا تُستبدل صورته بمعاينة الصورة السابقة.
+        """
+
+        def work() -> None:
+            try:
+                path = self.library.preview_path(entry)
+            except Exception as exc:
+                message = (
+                    failure_text("تجهيز المعاينة", exc, entry.name)
+                    + " المعروضة نسخة الأصل كما حُفظت، بلا دوران أو تسوية؛"
+                    " والتصدير يطبّق التعديلات على أي حال."
+                )
+                self.on_ui_thread(lambda: self._preview_failed(entry, message))
+                return
+            self.on_ui_thread(lambda: self._show_built_preview(entry, path))
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            work()
+        else:
+            runner(work)
+
+    def _preview_failed(self, entry: Entry, message: str) -> None:
+        """يقول على الشاشة سبب تعذّر المعاينة، لا في رسالة عابرة وحدها."""
+        self._preview_failure = (entry.rel_path, message)
+        if self.current is entry:
+            self.show_detail(entry)
+        else:
+            self._error(message)
+
+    def _show_built_preview(self, entry: Entry, _path: Path) -> None:
+        """يعيد رسم الشاشة بعد أن صارت المعاينة جاهزة (ومنها تُقرأ من القرص)."""
+        if self.current is entry:
+            self.show_detail(entry)
 
     def _export(self, entry: Entry, folder: Path | None) -> None:
         """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار."""

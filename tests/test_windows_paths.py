@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path, PureWindowsPath
 
 import core
@@ -25,6 +26,42 @@ def test_a_windows_path_survives_the_settings_file(tmp_path: Path) -> None:
     assert str(win) not in raw
     assert json.loads(raw)["library_root"] == str(win)
     assert core.load_library_root(tmp_path / "default", path=saved) == Path(str(win))
+
+
+def _spelling(value: Path) -> str:
+    """كتابة المسار بعد توحيد الفاصل وحالة الأحرف: للمقارنة لا للفتح."""
+    return os.path.normcase(str(value).replace("\\", "/").rstrip("/"))
+
+
+def same_file(left: object, right: object) -> bool:
+    """هل المساران ملفٌّ واحد؟ الفاصل وحالة الأحرف لا يصنعان ملفاً آخر.
+
+    البرنامج يضع src = str(path)، فيكتب ويندوز "\\" بينما الاختبار يكتب "/".
+    مقارنة النصين تفشل هناك ولو كان الملف نفسه، فتُقارن المسارات كمسارات.
+    """
+    a, b = Path(str(left)), Path(str(right))
+    if a == b:
+        return True
+    return _spelling(a) == _spelling(b)
+
+
+def contains_file(sources: list[str], path: object) -> bool:
+    """هل بين ما عرضه البرنامج مسارٌ لهذا الملف؟"""
+    return any(same_file(source, path) for source in sources)
+
+
+def posix_spelled_paths(directory: Path, skip: str = "") -> list[str]:
+    """أسطر تقارن مساراً بكتابة POSIX وحدها، وهي تفشل على ويندوز وحدها."""
+    offenders: list[str] = []
+    for source in sorted(directory.glob("test_*.py")):
+        if source.name == skip:
+            continue
+        for number, line in enumerate(
+            source.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if ".as_posix()" in line:
+                offenders.append(f"{source.name}:{number}")
+    return offenders
 
 
 def raw_text_path_searches(directory: Path, *, skip: str = "") -> list[str]:
@@ -62,3 +99,23 @@ def test_the_guard_itself_catches_the_pattern(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert raw_text_path_searches(tmp_path) == ["test_bad.py:1"]
+
+
+def test_the_same_file_spelled_two_ways_compares_equal() -> None:
+    """نفس الملف بفاصلين مختلفين: يُقارن مساواةً، لا نصاً."""
+    assert same_file(r"C:\Users\abdalla\Pictures\a.jpg", "C:/Users/abdalla/Pictures/a.jpg")
+    assert not same_file("C:/Users/abdalla/Pictures/a.jpg", "C:/Users/abdalla/Pictures/b.jpg")
+
+
+def test_no_test_spells_a_path_the_posix_way() -> None:
+    """قاعدة: مسار البرنامج يُقارن بمساعد واحد، لا بكتابة POSIX."""
+    assert posix_spelled_paths(Path(__file__).parent, skip=Path(__file__).name) == []
+
+
+def test_the_guard_catches_the_posix_spelling(tmp_path: Path) -> None:
+    """الحارس يمسك الشكل فعلاً: حارس لا يفشل أبداً ليس حارساً."""
+    bad = tmp_path / "test_bad.py"
+    bad.write_text("assert expected.as_posix() in images\n", encoding="utf-8")
+    good = tmp_path / "test_good.py"
+    good.write_text("assert contains_file(images, expected)\n", encoding="utf-8")
+    assert posix_spelled_paths(tmp_path) == ["test_bad.py:1"]

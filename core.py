@@ -2950,6 +2950,9 @@ class Library:
         بلا فائدة مرئية. الحد 1600 لم يكن المشكلة قط.
         """
         self.preview_dir.mkdir(parents=True, exist_ok=True)
+        ready = self.cached_preview_path(entry)
+        if ready is not None:
+            return ready
         rotation = entry.rotate % 4
         tilt = entry.angle
         # بصمة محتوى الأصل بدل طابعه الزمني: كتابتان داخل نبضة ساعة واحدة
@@ -2979,6 +2982,25 @@ class Library:
             if stale != output:
                 stale.unlink(missing_ok=True)
         return output
+
+    def cached_preview_path(self, entry: Entry) -> Path | None:
+        """المعاينة إن كانت مبنية، بلا بناء ولا فتح للصورة نفسها.
+
+        الشاشة تسأل أولاً: موجودة تُعرض فوراً، وغائبة تُبنى في الخلف بدل أن
+        تتجمد النافذة 164ms لصورة 12 ميغابكسل و404ms لصورة 48.
+        """
+        if not self.preview_dir.is_dir():
+            return None
+        prefix = preview_key(
+            entry.rel_path,
+            entry.rotate % 4,
+            entry.angle,
+            file_hash(entry.path) or "unknown",
+        )
+        for existing in self.preview_dir.glob(f"{prefix}-*.jpg"):
+            if existing.stat().st_size > 0:
+                return existing
+        return None
 
     def preview_stats(self) -> tuple[int, int]:
         """عدد ملفات المعاينة وحجمها بالبايت، لعرضهما قبل التنظيف."""
