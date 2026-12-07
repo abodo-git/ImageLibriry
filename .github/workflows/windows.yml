@@ -1,9 +1,8 @@
 name: Windows build
 
-# Only a tag builds a release, and only a manual dispatch checks a candidate branch. A push to main is
-# the same tree the branch gate already passed, so it used to spend a full Windows run for nothing.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -13,6 +12,9 @@ permissions:
 jobs:
   gate:
     name: Tests, ruff, mypy
+    # A push to main is the same tree the branch gate already passed, so it would spend a full Windows
+    # run for nothing. Tags still build, and a manual dispatch still checks a candidate branch.
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +32,7 @@ jobs:
   build:
     name: Standalone exe
     needs: gate
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
