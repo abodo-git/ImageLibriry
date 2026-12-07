@@ -801,7 +801,7 @@ def test_empty_trash_clears_everything(tmp_path: Path) -> None:
     for entry in library.all_entries():
         library.trash(entry)
     assert len(library.trashed_entries()) == 3
-    assert library.empty_trash() == 3
+    assert library.empty_trash().deleted == 3
     assert library.trashed_entries() == []
     assert library.count("trashed") == 0
 

@@ -8,7 +8,7 @@ from core import (
     Entry,
     photo_count,
 )
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failed_name
 from ui.theme import (
     DANGER,
     MUTED,
@@ -52,10 +52,35 @@ class TrashScreen(ScreenBase):
             rows.append(ft.Text("السلة فارغة.", size=12, color=MUTED))
 
         def confirm_empty(_event) -> None:
-            count = self.library.empty_trash()
             self.page.pop_dialog()
-            self.show_library()
-            self._toast(f"حُذف نهائياً: {photo_count(count)}")
+            bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))
+            progress = self.progress_reporter(bar, count, name)
+
+            def work() -> None:
+                report = self.library.empty_trash(
+                    progress=progress, should_stop=stop.is_set
+                )
+                self.page.pop_dialog()
+                self.show_library()
+                if report.cancelled:
+                    self._toast(
+                        f"أُوقف تفريغ السلة بعد {photo_count(report.deleted)}"
+                        f" من {photo_count(report.planned)}، والباقي في السلة"
+                    )
+                elif report.failed:
+                    self._error(
+                        f"حُذف نهائياً {photo_count(report.deleted)}، وتعذّر"
+                        f" {photo_count(report.failed)}: {failed_name(report)}"
+                        f" — {report.failure}"
+                    )
+                else:
+                    self._toast(f"حُذف نهائياً: {photo_count(report.deleted)}")
+
+            runner = getattr(self.page, "run_thread", None)
+            if runner is None:  # صفحة اختبار بلا خيوط
+                work()
+            else:
+                runner(work)
 
         def cancel_empty(_event) -> None:
             self.page.pop_dialog()

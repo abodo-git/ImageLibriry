@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,15 +13,23 @@ import flet as ft
 from core import (
     Entry,
     Library,
+    isolate_ltr,
+    progress_count,
 )
 from thumbs import ThumbWorker
 from ui.theme import (
     BG,
     BORDER,
     DANGER,
+    MUTED,
     PRIMARY,
     TEXT,
 )
+
+
+def failed_name(report) -> str:
+    """اسم أول صورة فشلت، معزولاً، أو «الصور» إن لم يُعرف اسمها."""
+    return isolate_ltr(report.failure_name) if report.failure_name else "الصور"
 
 
 class ScreenBase:
@@ -111,6 +121,66 @@ class ScreenBase:
 
     def _error(self, message: str) -> None:
         self._toast(message, error=True)
+
+    # ------------------------------------------------------------------
+    # حوار العمل الطويل: شريط، وعدّ، واسم في سطره، وإيقاف
+    # ------------------------------------------------------------------
+    def progress_dialog(
+        self, title: str, total: int
+    ) -> tuple[ft.ProgressBar, ft.Text, ft.Text, threading.Event]:
+        """حوار عمل طويل: شريط بعرض الحوار، وعدّ، واسم في سطره، وإيقاف.
+
+        الاسم لا يُدمج في سطر العدّ: اسم طويل كان يمدّ السطر إلى حد البطاقة
+        فيُقطع بلا علامة، ويخلط العربية بالاسم اللاتيني في سطر واحد. هنا سطر
+        مستقل، من اليسار، مقطوع بعلامة، ونصه الكامل في التلميح.
+        """
+        stop = threading.Event()
+        bar = ft.ProgressBar(value=0, color=PRIMARY, bgcolor="#E2E8F0")
+        count = ft.Text(progress_count(0, total), size=12, color=MUTED)
+        name = ft.Text(
+            "",
+            size=11,
+            color=MUTED,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            text_align=ft.TextAlign.LEFT,
+        )
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text(title),
+                content=ft.Column(
+                    [bar, count, name],
+                    tight=True,
+                    spacing=6,
+                    width=380,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إيقاف",
+                        on_click=lambda _event: self.stop_progress(stop, count),
+                    )
+                ],
+            )
+        )
+        return bar, count, name, stop
+
+    def stop_progress(self, stop: threading.Event, count: ft.Text) -> None:
+        stop.set()
+        count.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            self.page.update()
+
+    def progress_reporter(self, bar: ft.ProgressBar, count: ft.Text, name: ft.Text):
+        def report(done: int, total: int, label: str) -> None:
+            bar.value = (done / total) if total else None
+            count.value = progress_count(done, total)
+            name.value = label
+            name.tooltip = label or None
+            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+                self.page.update()
+
+        return report
 
     # ------------------------------------------------------------------
     # أدوات بناء مشتركة

@@ -424,6 +424,11 @@ def isolate_rtl(text: str) -> str:
     return "\u202b" + text + "\u202c"
 
 
+def isolate_ltr(text: str) -> str:
+    """يعزل اسماً لاتينياً داخل جملة عربية (LRI…PDI) فلا يزحزح كلماتها."""
+    return "\u2066" + text + "\u2069"
+
+
 def progress_count(done: int, total: int) -> str:
     """عدّ التقدّم «14 من 40» معزولاً كي لا يظهر الرقمان معكوسين."""
     return isolate_rtl(f"{done} من {total}")
@@ -891,9 +896,22 @@ class TrashReport:
     trashed: int = 0
     failed: int = 0
     failure: str = ""
+    failure_name: str = ""
     planned: int = 0
     cancelled: bool = False
     done: list[Entry] = field(default_factory=list)
+
+
+@dataclass
+class TrashEmptyReport:
+    """نتيجة تفريغ السلة: ما حُذف نهائياً، وما فشل، وهل أُوقف في منتصفه."""
+
+    deleted: int = 0
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+    planned: int = 0
+    cancelled: bool = False
 
 
 @dataclass
@@ -903,6 +921,7 @@ class ExportReport:
     written: int = 0
     failed: int = 0
     failure: str = ""
+    failure_name: str = ""
     planned: int = 0
     cancelled: bool = False
 
@@ -2440,6 +2459,7 @@ class Library:
             except (OSError, ValueError) as error:
                 if not report.failure:
                     report.failure = describe_io_error(error)
+                    report.failure_name = entry.name
                 report.failed += 1
         return report
 
@@ -2529,12 +2549,35 @@ class Library:
             self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
         self._save_groups()
 
-    def empty_trash(self) -> int:
-        """يفرّغ السلة بالكامل ويعيد عدد ما حُذف."""
+    def empty_trash(
+        self,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> TrashEmptyReport:
+        """يفرّغ السلة صورة بعد صورة، ويقبل الإيقاف بينها.
+
+        الإفراغ هو الفعل الوحيد الذي لا رجعة فيه، وكان يمشي على خيط الرسم:
+        مئات الصور تعني نافذة متجمدة أثناء حذف لا يمكن التراجع عنه. الإيقاف
+        آمن هنا لأن كل صورة تُحذف وحدها: ما بقي في السلة يبقى سليماً.
+        """
         entries = self.trashed_entries()
-        for entry in entries:
-            self.purge(entry)
-        return len(entries)
+        report = TrashEmptyReport(planned=len(entries))
+        for index, entry in enumerate(entries):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, len(entries), entry.name)
+            try:
+                self.purge(entry)
+                report.deleted += 1
+            except (OSError, ValueError) as error:
+                if not report.failure:
+                    report.failure = describe_io_error(error)
+                    report.failure_name = entry.name
+                report.failed += 1
+        return report
 
     # -- المصغرات ---------------------------------------------------------
 
@@ -2790,6 +2833,8 @@ class Library:
             except (OSError, ValueError) as error:
                 if not report.failure:
                     report.failure = describe_io_error(error)
+                    # الاسم مع السبب: "تعذّر صورتان" وحدها لا تقول أي صورة
+                    report.failure_name = entry.name
                 report.failed += 1
         return report
 
