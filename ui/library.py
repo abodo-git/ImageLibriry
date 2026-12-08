@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import flet as ft
 
@@ -1389,11 +1389,7 @@ class LibraryScreen(ScreenBase):
 
     def _justified_row(self, items: list[Entry], row: JustifiedRow) -> ft.Control:
         tiles: list[ft.Control] = [
-            ft.Container(
-                width=width,
-                height=row.height,
-                content=self._card(items[index], justified=True),
-            )
+            self._card(items[index], justified=True, size=(width, row.height))
             for index, width in zip(row.indices, row.widths, strict=True)
         ]
         return ft.Row(tiles, spacing=JUSTIFIED_GAP)
@@ -2015,7 +2011,13 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
-    def _card(self, entry: Entry, *, justified: bool = False) -> ft.Control:
+    def _card(
+        self,
+        entry: Entry,
+        *,
+        justified: bool = False,
+        size: tuple[float, float] | None = None,
+    ) -> ft.Control:
         # البطاقة تعرض مصغرة صغيرة مخصّصة لها، لا الأصل الكامل: شبكة من 120
         # بطاقة كانت تفكّ ترميز 120 صورة كاملة.
         fit = None if self._thumb_fit() == THUMB_FIT_COVER else self.library.fit_thumbnail(entry)
@@ -2054,7 +2056,8 @@ class LibraryScreen(ScreenBase):
                 image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
             )
             slot_media = base_media
-        media: ft.Control = base_media
+        # الإطار قد يكون حاوية أو وسيط الوضع الكامل، وكلاهما يُقاس بنفس الواجهة
+        media: Any = base_media
         overlays: list[ft.Control] = []
         group = self.library.duplicate_group_of(entry.rel_path)
         if group:
@@ -2160,7 +2163,15 @@ class LibraryScreen(ScreenBase):
             self.thumbs.request(entry)
 
         if justified:
+            # الصف يحدّد مقاس البطاقة، والمساحة تُقاس صراحةً: Stack بلا مقاس
+            # داخل حاوية بلا مقاس لا يرسم صورته، فتظهر البطاقة بيضاء.
+            width, height = size if size is not None else (None, None)
+            media.expand = False
+            media.width = width
+            media.height = height
             return ft.Container(
+                width=width,
+                height=height,
                 bgcolor=CARD,
                 border_radius=12,
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,

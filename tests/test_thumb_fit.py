@@ -170,3 +170,61 @@ def test_the_aspect_cache_is_used_for_every_tile(tmp_path: Path, monkeypatch) ->
         assert isinstance(instance.aspects, AspectCache)
     finally:
         finish(instance, library)
+
+
+def test_a_justified_tile_carries_its_own_size(tmp_path: Path, monkeypatch) -> None:
+    """Stack بلا مقاس داخل حاوية بلا مقاس لا يرسم صورته: البطاقة تظهر بيضاء."""
+    monkeypatch.setattr(core, "settings_file", lambda: tmp_path / "settings.json")
+    library = library_with_shapes(tmp_path)
+    instance = open_app(library)
+    try:
+        instance._thumb_fit_value = library_module.THUMB_FIT_JUSTIFIED
+        entry = library.all_entries()[0]
+        card = instance._card(entry, justified=True, size=(300.0, 180.0))
+        assert card.width == 300.0 and card.height == 180.0
+        media = card.content
+        assert media.width == 300.0 and media.height == 180.0, (
+            "المساحة بلا مقاس، فالصورة لا تُرسم"
+        )
+        assert media.expand is False
+    finally:
+        finish(instance, library)
+
+
+def test_the_blur_card_shows_the_full_thumbnail(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(core, "settings_file", lambda: tmp_path / "settings.json")
+    library = library_with_shapes(tmp_path)
+    instance = open_app(library)
+    try:
+        instance._thumb_fit_value = library_module.THUMB_FIT_BLUR
+        entry = library.all_entries()[0]
+        fit = library.ensure_fit_thumbnail(entry)
+        assert fit is not None
+        instance._card(entry)
+        media = instance._card_slots[entry.rel_path][1]
+        assert str(media.picture.image.src).endswith(".fit.jpg"), (
+            "الوضع الكامل يعرض المربعة المقصوصة"
+        )
+        assert media.background.image.src == media.picture.image.src
+    finally:
+        finish(instance, library)
+
+
+def test_the_card_asks_the_worker_for_the_full_thumbnail(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(core, "settings_file", lambda: tmp_path / "settings.json")
+    library = library_with_shapes(tmp_path)
+    instance = open_app(library)
+    try:
+        entry = library.all_entries()[0]
+        fit = library.fit_thumbnail_path_for(entry.rel_path)
+        fit.unlink(missing_ok=True)
+        instance._thumb_fit_value = library_module.THUMB_FIT_JUSTIFIED
+        instance.thumbs.fit_wanted = True
+        instance._card(entry, justified=True, size=(200.0, 150.0))
+        assert entry.rel_path in instance.thumbs._queued, (
+            "الوضع يحتاج المصغرة الكاملة ولم يطلبها من العامل"
+        )
+    finally:
+        finish(instance, library)
