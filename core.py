@@ -1048,6 +1048,14 @@ class SingleInstance:
 
 
 @dataclass
+class CategoryNode:
+    """تصنيف في الشجرة: مساره الكامل وأبناؤه المباشرون."""
+
+    path: str
+    children: list[CategoryNode] = field(default_factory=list)
+
+
+@dataclass
 class Entry:
     """صورة واحدة داخل المكتبة."""
 
@@ -2946,26 +2954,218 @@ class Library:
         self.set_date(entry, parsed, time_known)
         return parsed
 
-    def create_category(self, name: str) -> str:
-        """ينشئ مجلد تصنيف جديداً داخل Data ويعيد مساره النسبي."""
+    def _clean_category(self, name: str) -> str:
+        """اسم التصنيف كما سيصير مساراً: يُنقّى ويُفحص قبل أن يلمس القرص.
+
+        اسم التصنيف يصير مجلداً على القرص، فقواعده قواعد اسم ملف: ما يصلح
+        مفتاحاً في الفهرس قد لا يصلح مجلداً. مكان واحد، فالإنشاء وإعادة التسمية
+        يمرّان من الفحص نفسه.
+        """
         clean = name.strip().replace("\\", "/").strip("/")
         parts = [part.strip() for part in clean.split("/") if part.strip()]
         if not parts:
             raise ValueError("اكتب اسماً للتصنيف")
         for part in parts:
-            # اسم التصنيف يصير مجلداً على القرص، فقواعده قواعد اسم ملف:
-            # ما يصلح مفتاحاً في الفهرس قد لا يصلح مجلداً.
             if not is_safe_file_name(part):
                 raise ValueError(
                     "اسم التصنيف لا يصلح مجلداً: لا يُستخدم فيه : أو * أو ? أو < "
                     "أو > أو |، ولا ينتهي بنقطة أو مسافة، ولا يكون اسماً محجوزاً "
                     "مثل CON أو NUL."
                 )
-        rel_path = "/".join(parts)
+        return "/".join(parts)
+
+    def create_category(self, name: str) -> str:
+        """ينشئ مجلد تصنيف جديداً داخل Data ويعيد مساره النسبي."""
+        rel_path = self._clean_category(name)
         (self.data_dir / Path(rel_path)).mkdir(parents=True, exist_ok=True)
         if rel_path not in self._dirs:
             self._dirs.append(rel_path)
         return rel_path
+
+    def rename_category(self, old: str, new: str) -> int:
+        """يعيد تسمية تصنيف: المجلد وكل صفوف الفهرس في معاملة واحدة.
+
+        الاسم مسار على القرص، فإعادة التسمية نقل حقيقي. والترتيب مقصود: يُنقل
+        المجلد، ثم تُنقل مصغّراته، ثم يُكتب الفهرس مرة واحدة؛ وإن فشل أي خطوة
+        يُعاد المجلد ومصغّراته إلى أسمائها القديمة. الحاصل أن انقطاعاً في المنتصف
+        يترك الاسم القديم أو الجديد، ولا يترك نصف تسمية.
+
+        يعيد عدد الصور التي تغيّر مسارها.
+        """
+        old = old.strip().strip("/")
+        if not old:
+            raise ValueError("الجذر ليس تصنيفاً يُعاد تسميته")
+        target_rel = self._clean_category(new)
+        if target_rel == old:
+            return 0
+        source = self.data_dir / Path(old)
+        target = self.data_dir / Path(target_rel)
+        if not source.is_dir():
+            raise ValueError(f"لا يوجد تصنيف اسمه «{old}»")
+        if target.exists():
+            raise ValueError(f"التصنيف «{target_rel}» موجود بالفعل")
+
+        rows = list(
+            self.conn.execute(
+                "SELECT rel_path, thumb FROM items WHERE folder = ? OR folder LIKE ?",
+                (old, old + "/%"),
+            )
+        )
+        moves = [
+            (row["rel_path"], target_rel + row["rel_path"][len(old) :], row["thumb"])
+            for row in rows
+        ]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(target)
+        moved_thumbs: list[tuple[Path, Path]] = []
+        try:
+            for _old_rel, new_rel, thumb in moves:
+                if not thumb:
+                    continue
+                old_thumb = self.root / thumb
+                new_thumb = self.thumbnail_path_for(new_rel)
+                if old_thumb.exists() and old_thumb != new_thumb:
+                    new_thumb.parent.mkdir(parents=True, exist_ok=True)
+                    old_thumb.rename(new_thumb)
+                    moved_thumbs.append((new_thumb, old_thumb))
+            with self.conn:
+                now = datetime.now().isoformat(sep=" ", timespec="seconds")
+                for old_rel, new_rel, thumb in moves:
+                    thumb_after = self.thumbnail_path_for(new_rel) if thumb else None
+                    self.conn.execute(
+                        "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
+                        " updated_at = ? WHERE rel_path = ?",
+                        (
+                            new_rel,
+                            folder_of(new_rel),
+                            self._thumb_rel(thumb_after),
+                            now,
+                            old_rel,
+                        ),
+                    )
+                    self.conn.execute(
+                        "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                        (new_rel, old_rel),
+                    )
+        except Exception:
+            for new_thumb, old_thumb in reversed(moved_thumbs):
+                with contextlib.suppress(OSError):
+                    if new_thumb.exists():
+                        old_thumb.parent.mkdir(parents=True, exist_ok=True)
+                        new_thumb.rename(old_thumb)
+            with contextlib.suppress(OSError):
+                if target.exists() and not source.exists():
+                    target.rename(source)
+            raise
+
+        self._renamed_paths(old, target_rel, moves)
+        return len(moves)
+
+    def _renamed_paths(
+        self, old: str, target_rel: str, moves: list[tuple[str, str, str | None]]
+    ) -> None:
+        """يتبع القرص في الذاكرة: نفس الكائنات بمسارات جديدة، بلا إعادة فحص."""
+        for old_rel, new_rel, thumb in moves:
+            entry = dict.get(self.entries, old_rel)
+            if entry is None:
+                continue
+            dict.__delitem__(self.entries, old_rel)
+            entry.rel_path = new_rel
+            entry.path = self.data_dir / Path(new_rel)
+            entry.thumb_path = self.thumbnail_path_for(new_rel) if thumb else None
+            dict.__setitem__(self.entries, new_rel, entry)
+        for group in self.duplicate_groups:
+            for index, rel_path in enumerate(group):
+                if rel_path in {old_rel for old_rel, _new, _thumb in moves}:
+                    group[index] = next(
+                        new_rel
+                        for old_rel, new_rel, _thumb in moves
+                        if old_rel == rel_path
+                    )
+        self._dirs = sorted(
+            {
+                target_rel + path[len(old) :]
+                if path == old or path.startswith(old + "/")
+                else path
+                for path in self._dirs
+            }
+        )
+
+    def delete_category(
+        self,
+        category: str,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> TrashReport:
+        """يحذف تصنيفاً: صوره إلى سلة البرنامج، والمجلد بعده إن صار فارغاً.
+
+        الحذف لا يمحو صورة: كل صورة تحته تذهب إلى السلة حيث التراجع قائم، ثم
+        تُزال المجلدات الفارغة فقط. ملف ليس صورة يبقى، ويبقى مجلده معه: هذا
+        الحذف يتعامل مع مكتبة الصور، لا مع قرص المستخدم.
+
+        تصنيف فيه تصنيفات فرعية يُعامل كتصنيف واحد: كل صوره تُعدّ وتُنقل، لأن
+        إبقاء الفرعيّات بلا أب يترك تصنيفات لا يعرفها الشريط الجانبي.
+        """
+        category = category.strip().strip("/")
+        if not category:
+            raise ValueError("الجذر ليس تصنيفاً يُحذف")
+        folder = self.data_dir / Path(category)
+        entries = [
+            entry
+            for entry in self.all_entries()
+            if entry.rel_path.startswith(category + "/")
+        ]
+        report = self.trash_entries(
+            entries, progress=progress, should_stop=should_stop
+        )
+        if report.cancelled:
+            return report
+        if folder.is_dir():
+            for path in sorted(
+                folder.rglob("*"), key=lambda item: len(item.parts), reverse=True
+            ):
+                if path.is_dir():
+                    with contextlib.suppress(OSError):
+                        path.rmdir()
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        self._dirs = sorted(
+            path
+            for path in self._dirs
+            if path != category and not path.startswith(category + "/")
+        )
+        return report
+
+    def category_tree(self) -> list[CategoryNode]:
+        """التصنيفات شجرة لا قائمة: كل عقدة مسارها وأبناؤها المباشرون.
+
+        الشريط الجانبي كان يعرض المسارات مسطّحة، فـ«طبيعة/جبال» بطاقة مستقلة عن
+        «طبيعة» بلا أب. الشجرة تُبنى من المسارات نفسها، فلا جدول جديد ولا عمود
+        جديد: الأب هو ما قبل آخر شرطة. وأب لم يُنشأ مجلدُه (بقيت صورته الوحيدة
+        في الفرع) يظهر عقدة أيضاً، وإلا صار الفرع يتيماً لا يُرى.
+        """
+        children: dict[str, list[str]] = {}
+        known: set[str] = set()
+        for category in self.categories():
+            if not category:
+                continue
+            known.add(category)
+            parent = category.rpartition("/")[0]
+            if parent:
+                known.add(parent)
+                children.setdefault(parent, []).append(category)
+
+        def build(path: str) -> CategoryNode:
+            return CategoryNode(
+                path=path,
+                children=[
+                    build(child) for child in sorted(children.get(path, []))
+                ],
+            )
+
+        roots = sorted(path for path in known if "/" not in path)
+        return [build(root) for root in roots]
 
     def move_to_category(self, entry: Entry, category: str) -> Entry:
         """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث الفهرس."""
