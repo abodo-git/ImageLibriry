@@ -55,7 +55,9 @@ class Recorder:
         if self._handle is not None:
             return self._handle
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = self.path.open("a", encoding="utf-8")
+        # newline="\n": على ويندوز كان كل سطر يُكتب \r\n فيزيد حجم الملف
+        # بايتاً عن المحسوب، فيصير رقم الحجم في آخر سطر كاذباً على جهازه وحده.
+        self._handle = self.path.open("a", encoding="utf-8", newline="\n")
         return self._handle
 
     def write(self, line: str) -> None:

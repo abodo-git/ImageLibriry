@@ -82,3 +82,13 @@ def test_the_closing_line_names_the_real_file_size(tmp_path) -> None:
     assert last.startswith("log: written path=")
     printed = int(last.rsplit("bytes=", 1)[1])
     assert printed == os.stat(tmp_path / "capture.log").st_size
+
+
+def test_no_carriage_returns_whatever_the_platform(tmp_path) -> None:
+    """السجل بايت واحد لكل سطر: تحويل نهايات الأسطر يكذّب رقم الحجم على ويندوز."""
+    import recorder as recorder_module
+
+    log = recorder_module.Recorder(tmp_path / "capture.log")
+    log.write("step: one ok")
+    log.close()
+    assert b"\r\n" not in (tmp_path / "capture.log").read_bytes()
