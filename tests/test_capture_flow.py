@@ -1,4 +1,4 @@
-"""الالتقاط بنافذة tk: كل طريق ينتهي بعودة البرنامج وبجملة، والحواف لا تأخذ الفأر."""
+"""الالتقاط بنافذة tk: كل طريق ينتهي بعودة البرنامج وبجملة، والصورة بعده بلا تعتيم."""
 
 from __future__ import annotations
 
@@ -226,31 +226,10 @@ def test_the_share_is_written_in_words(share: float, text: str) -> None:
     assert share_text(share) == text
 
 
-# ---- المحدِّد: هندسة الحواف -------------------------------------------------
+# ---- المحدِّد: كما في برنامجه -------------------------------------------------
 def test_normalise_orders_the_corners_and_rejects_a_speck() -> None:
     assert selector.normalise((300, 200), (100, 50)) == (100, 50, 300, 200)
     assert selector.normalise((10, 10), (12, 12)) is None
-
-
-@pytest.mark.parametrize(
-    "start,end",
-    [((100, 100), (400, 300)), ((400, 300), (100, 100)), ((400, 100), (100, 300))],
-)
-def test_the_edges_never_cover_the_pointer(start, end) -> None:
-    """الحواف الأربع خارج المستطيل: لا تقع على بكسل المؤشر في أي اتجاه سحب."""
-    box = selector.normalise(start, end)
-    assert box is not None
-    for geometry in selector.edge_geometries(box):
-        assert not selector.contains(geometry, start)
-        assert not selector.contains(geometry, end)
-
-
-def test_the_edges_never_overlap_the_box_itself() -> None:
-    box = (100, 100, 400, 300)
-    left, top, right, bottom = box
-    for geometry in selector.edge_geometries(box):
-        for point in [(left, top), (right, bottom), (left, bottom), (right, top)]:
-            assert not selector.contains(geometry, point)
 
 
 def test_the_alpha_is_one_constant_above_zero() -> None:
@@ -319,3 +298,51 @@ def test_the_packaged_tk_check_reports_loaded(tmp_path: Path) -> None:
     code = tk_check.run(["x", "--check-tk", str(report)])
     assert code == 0
     assert report.read_text(encoding="utf-8").splitlines()[-1] == "result: loaded"
+
+
+def test_the_shot_after_the_selector_holds_no_dim(tmp_path: Path) -> None:
+    """التصوير بعد إغلاق نافذة tk: بكسل المنطقة كما كان، بلا تعتيم من النافذة."""
+    if not (shutil.which("xvfb-run") and shutil.which("xdotool")):
+        pytest.skip("يحتاج xvfb-run وxdotool")
+    try:
+        import tkinter  # noqa: F401
+    except ImportError:
+        pytest.skip("لا tkinter")
+    script = tmp_path / "after.py"
+    script.write_text(
+        "import os, subprocess, sys, threading, time, tkinter\n"
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r})\n"
+        "import capture, selector\n"
+        "desk = tkinter.Tk()\n"
+        "desk.overrideredirect(True)\n"
+        "desk.geometry('1200x850+0+0')\n"
+        "desk.configure(bg='#c81e1e')\n"
+        "desk.update()\n"
+        "time.sleep(0.4)\n"
+        "def drag():\n"
+        "    time.sleep(1.5)\n"
+        "    for cmd in (['mousemove','300','200'],['mousedown','1'],['mousemove','400','300'],"
+        "['mousemove','500','400'],['mouseup','1']):\n"
+        "        subprocess.run(['xdotool']+cmd); time.sleep(0.3)\n"
+        "threading.Thread(target=drag, daemon=True).start()\n"
+        "box = selector.select_region(give_up_ms=15000)\n"
+        "print('BOX', box)\n"
+        "time.sleep(0.4)\n"
+        "inside = capture.grab(capture.Rect(300, 200, 200, 200)).convert('RGB')\n"
+        "outside = capture.grab(capture.Rect(0, 0, 100, 100)).convert('RGB')\n"
+        "print('INSIDE', inside.getpixel((100, 100)), inside.getpixel((1, 1)))\n"
+        "print('OUTSIDE', outside.getpixel((50, 50)))\n"
+        "sys.stdout.flush()\n"
+        "os._exit(0)\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        ["xvfb-run", "-a", "-s", "-screen 0 1200x850x24", sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    out = done.stdout + done.stderr
+    assert "BOX (300, 200, 500, 400)" in done.stdout, out
+    assert "INSIDE (200, 30, 30) (200, 30, 30)" in done.stdout, out
+    assert "OUTSIDE (200, 30, 30)" in done.stdout, out

@@ -1,13 +1,12 @@
-"""اختيار منطقة من الشاشة بنافذة tkinter، كما في برنامجه الذي يعمل على جهازه.
+"""اختيار منطقة من الشاشة بنافذة tkinter، كما في برنامجه task_check تماماً.
 
-لماذا ليس طبقة Flet: نافذة Flet شفافة بألفا صفر في كل بكسل، وويندوز يمرّر
-الفأر عبر بكسل ألفاه صفر، فسحبه كان يحدّد ملفات Explorer تحتها. نافذة tk
-بشفافية كاملة النافذة (``-alpha``) تستقبل الفأر في كل مكان، وهي الطريقة التي
-يعمل بها برنامجه (task_check) عنده.
+نافذة واحدة بملء الشاشة، فوق كل شيء، بشفافية كاملة النافذة ``-alpha`` ورمادية،
+مؤشر تصويب، ومستطيل أحمر بخط 3 على الـcanvas. الضغط والسحب والإفلات على الـcanvas،
+وEsc أو الزر الأيمن يلغيان، وتُدمَّر النافذة عند الانتهاء ثم يُصوَّر.
 
-المستطيل المرئي لا يُرسم داخل هذه النافذة: قيمة ``-alpha`` تضرب كل ما فيها،
-فعند قيمة منخفضة يختفي المستطيل معها. يُرسم بأربع نوافذ رفيعة فوقها، تقع
-خارج المستطيل بحيث لا تغطي بكسل المؤشر أبداً، فلا تأخذ الفأر من نافذة السحب.
+لماذا ليس طبقة Flet: نافذة Flet شفافة بألفا صفر في كل بكسل، وويندوز يمرّر الفأر
+عبر بكسل ألفاه صفر، فسحبه حدّد 12 ملفاً في Explorer تحتها. نافذة tk بألفا
+النافذة كلها تستقبل الفأر في كل مكان، وبها يعمل برنامجه عنده.
 """
 
 from __future__ import annotations
@@ -15,11 +14,10 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-# شفافية النافذة كلها. قيمته 0.3 في برنامجه (رمادي خفيف مرئي)؛ ما يقارب الصفر
-# لا يُرى لكنه يبقى يستقبل الفأر. ثابت واحد يُغيَّر في مكان واحد.
+# شفافية النافذة كلها: قيمة برنامجه. ثابت واحد.
 ALPHA = 0.3
-EDGE = 3
-EDGE_COLOUR = "#F97316"
+OUTLINE = "red"
+OUTLINE_WIDTH = 3
 MIN_SIDE = 5
 # مهلة أمان: لا نافذة تبقى على الشاشة أكثر من هذا مهما حدث.
 GIVE_UP_MS = 120_000
@@ -36,42 +34,21 @@ def normalise(start: tuple[int, int], end: tuple[int, int]) -> Box | None:
     return (left, top, right, bottom)
 
 
-def edge_geometries(box: Box, edge: int = EDGE) -> list[tuple[int, int, int, int]]:
-    """أربع نوافذ (x, y, w, h) خارج المستطيل، لا تلمس أي بكسل منه.
-
-    المؤشر دائماً على حافة المستطيل (هو أحد طرفي السحب)، فما وقع خارج الحافة
-    بمقدار بكسل لا يكون تحت المؤشر، ولا تأخذ النافذة الرفيعة الفأر.
-    """
-    left, top, right, bottom = box
-    width = right - left + 1
-    height = bottom - top + 1
-    return [
-        (left - edge, top - edge, width + 2 * edge, edge),  # أعلى
-        (left - edge, bottom + 1, width + 2 * edge, edge),  # أسفل
-        (left - edge, top, edge, height),  # يسار
-        (right + 1, top, edge, height),  # يمين
-    ]
-
-
-def contains(geometry: tuple[int, int, int, int], point: tuple[int, int]) -> bool:
-    x, y, width, height = geometry
-    return x <= point[0] < x + width and y <= point[1] < y + height
-
-
 def select_region(
     *, alpha: float = ALPHA, tk_module: Any = None, give_up_ms: int = GIVE_UP_MS
 ) -> Box | None:
-    """يعرض نافذة ملء الشاشة ويعيد المنطقة بالبكسل الفعلي، أو None عند الإلغاء.
+    """يعرض النافذة ويعيد المنطقة بالبكسل الفعلي، أو None عند الإلغاء.
 
-    Esc والزر الأيمن يلغيان. يجب أن يُنادى من الخيط نفسه الذي يُستعمل فيه
-    tk، وأن تكون العملية واعية بالدقة قبل ذلك كي تكون الإحداثيات فعلية.
+    يجب أن يُنادى من الخيط نفسه الذي يُستعمل فيه tk، وبعد أن تصير العملية واعية
+    بالدقة كي تكون الإحداثيات فعلية. تُدمَّر النافذة قبل أن تعود الدالة.
     """
     tk = tk_module
     if tk is None:
         import tkinter as tk  # noqa: PLC0415 - يُستورد عند الحاجة فقط
 
     result: dict[str, Box | None] = {"box": None}
-    state: dict[str, Any] = {"start": None, "edges": []}
+    start: dict[str, int | None] = {"x": None, "y": None}
+    outline: dict[str, Any] = {"id": None}
 
     root = tk.Tk()
     try:
@@ -83,45 +60,33 @@ def select_region(
         canvas = tk.Canvas(root, bg="gray", highlightthickness=0, cursor="crosshair")
         canvas.pack(fill=tk.BOTH, expand=True)
 
-        def destroy_edges() -> None:
-            for edge in state["edges"]:
-                with contextlib.suppress(Exception):
-                    edge.destroy()
-            state["edges"] = []
+        def on_press(event: Any) -> None:
+            start["x"], start["y"] = event.x_root, event.y_root
 
-        def draw(box: Box) -> None:
-            geometries = edge_geometries(box)
-            if not state["edges"]:
-                for _ in geometries:
-                    edge = tk.Toplevel(root)
-                    edge.overrideredirect(True)
-                    edge.attributes("-topmost", True)
-                    edge.configure(bg=EDGE_COLOUR)
-                    state["edges"].append(edge)
-            for edge, (x, y, w, h) in zip(state["edges"], geometries, strict=True):
-                edge.geometry(f"{max(w, 1)}x{max(h, 1)}+{x}+{y}")
+        def on_drag(event: Any) -> None:
+            if start["x"] is None or start["y"] is None:
+                return
+            if outline["id"] is not None:
+                canvas.delete(outline["id"])
+            outline["id"] = canvas.create_rectangle(
+                start["x"] - root.winfo_rootx(),
+                start["y"] - root.winfo_rooty(),
+                event.x_root - root.winfo_rootx(),
+                event.y_root - root.winfo_rooty(),
+                outline=OUTLINE,
+                width=OUTLINE_WIDTH,
+            )
 
         def finish(box: Box | None) -> None:
             result["box"] = box
-            destroy_edges()
             with contextlib.suppress(Exception):
                 root.destroy()
 
-        def on_press(event: Any) -> None:
-            state["start"] = (event.x_root, event.y_root)
-
-        def on_drag(event: Any) -> None:
-            if state["start"] is None:
-                return
-            box = normalise(state["start"], (event.x_root, event.y_root))
-            if box is not None:
-                draw(box)
-
         def on_release(event: Any) -> None:
-            if state["start"] is None:
+            if start["x"] is None or start["y"] is None:
                 return
-            box = normalise(state["start"], (event.x_root, event.y_root))
-            state["start"] = None
+            box = normalise((start["x"], start["y"]), (event.x_root, event.y_root))
+            start["x"] = start["y"] = None
             if box is not None:
                 finish(box)
 
@@ -133,9 +98,6 @@ def select_region(
         root.after(give_up_ms, lambda: finish(None))
         root.wait_window()
     finally:
-        for edge in state["edges"]:
-            with contextlib.suppress(Exception):
-                edge.destroy()
         with contextlib.suppress(Exception):
             root.destroy()
     return result["box"]
