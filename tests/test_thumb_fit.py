@@ -58,7 +58,9 @@ def test_the_chosen_mode_is_saved_and_comes_back(tmp_path: Path, monkeypatch) ->
     library = library_with_shapes(tmp_path)
     instance = open_app(library)
     try:
-        assert instance._thumb_fit() == library_module.THUMB_FIT_COVER
+        assert instance._thumb_fit() == library_module.THUMB_FIT_BLUR, (
+            "الافتراضي كامل: الصورة كلها بخلفية مموّهة"
+        )
         instance._set_thumb_fit(library_module.THUMB_FIT_JUSTIFIED)
         assert instance._thumb_fit() == library_module.THUMB_FIT_JUSTIFIED
         assert core.load_setting("thumbnail_fit") == "justified"
@@ -74,7 +76,7 @@ def test_the_chosen_mode_is_saved_and_comes_back(tmp_path: Path, monkeypatch) ->
         finish(instance, library)
 
 
-def test_a_stored_value_that_is_not_a_mode_falls_back_to_cover(
+def test_a_stored_value_that_is_not_a_mode_falls_back_to_the_default(
     tmp_path: Path, monkeypatch
 ) -> None:
     settings = tmp_path / "settings.json"
@@ -83,7 +85,9 @@ def test_a_stored_value_that_is_not_a_mode_falls_back_to_cover(
     library = library_with_shapes(tmp_path)
     instance = open_app(library)
     try:
-        assert instance._thumb_fit() == library_module.THUMB_FIT_COVER
+        assert instance._thumb_fit() == library_module.THUMB_FIT_BLUR, (
+            "الافتراضي كامل: الصورة كلها بخلفية مموّهة"
+        )
     finally:
         finish(instance, library)
 

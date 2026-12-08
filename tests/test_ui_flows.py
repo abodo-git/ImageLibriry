@@ -296,8 +296,16 @@ def test_emptying_the_trash_states_the_count_and_asks_twice(tmp_path: Path) -> N
         library.close()
 
 
-def test_cropping_changes_the_card_the_grid_holds(tmp_path: Path) -> None:
-    """الخطأ الذي رآه على جهازه: القص يُحفظ ويبقى القص القديم في الشبكة."""
+def test_cropping_changes_the_card_the_grid_holds(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الخطأ الذي رآه على جهازه: القص يُحفظ ويبقى القص القديم في الشبكة.
+
+    الوضع يُثبَّت على المقصوص هنا: الاختبار عن تبديل البطاقة بعد القص، لا عن
+    الوضع الافتراضي، وفي «كامل» تعرض الشبكة المصغرة الكاملة لا بطاقة القص.
+    """
+    monkeypatch.setattr(core, "settings_file", lambda: tmp_path / "settings.json")
+    core.save_setting("thumbnail_fit", "cover")
     make_image(tmp_path / "Data" / "d" / "2026-08-01_101010.jpg", size=(800, 600))
     library = Library(root=tmp_path)
     page = FakePage()

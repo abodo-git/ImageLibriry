@@ -840,8 +840,10 @@ class LibraryScreen(ScreenBase):
     def _thumb_fit(self) -> str:
         """كيف تُعرض المصغرة: مقصوصة، أو صفوفاً مبرَّرة، أو كاملة بخلفية مموّهة."""
         if not hasattr(self, "_thumb_fit_value"):
-            stored = load_setting(self.THUMB_FIT_KEY, THUMB_FIT_COVER)
-            self._thumb_fit_value = stored if stored in THUMB_FITS else THUMB_FIT_COVER
+            # الافتراضي «كامل»: الصورة كلها بخلفية مموّهة. اختاره المستخدم
+            # بنفسه، فلا يُعاد إلى المقصوص بلا طلب منه.
+            stored = load_setting(self.THUMB_FIT_KEY, THUMB_FIT_BLUR)
+            self._thumb_fit_value = stored if stored in THUMB_FITS else THUMB_FIT_BLUR
         return self._thumb_fit_value
 
     def _sync_fit_wanted(self) -> None:
@@ -878,8 +880,8 @@ class LibraryScreen(ScreenBase):
         selected = getattr(event, "selected", None) or []
         if isinstance(selected, str):
             selected = [selected]
-        chosen = next(iter(selected), THUMB_FIT_COVER)
-        self._set_thumb_fit(chosen if chosen in THUMB_FITS else THUMB_FIT_COVER)
+        chosen = next(iter(selected), THUMB_FIT_BLUR)
+        self._set_thumb_fit(chosen if chosen in THUMB_FITS else THUMB_FIT_BLUR)
 
     def _collapsed_categories(self) -> set[str]:
         """العقد المطوية: فارغة تعني كل شيء مفتوح، فلا يختفي تصنيف بلا سبب."""
