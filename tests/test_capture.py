@@ -26,9 +26,15 @@ class FakeIndex:
     def search(self, image, limit: int = 24):  # noqa: ARG002
         return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0)]
 
+    def search_many(self, images, limit: int = 24):  # noqa: ARG002
+        return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0, 0)]
+
 
 class EmptyIndex:
     def search(self, image, limit: int = 24):  # noqa: ARG002
+        return []
+
+    def search_many(self, images, limit: int = 24):  # noqa: ARG002
         return []
 
 
@@ -149,3 +155,50 @@ def test_a_drag_from_corner_to_corner_normalizes() -> None:
     tracker = capture.DragTracker()
     tracker.feed(400, 300, True)
     assert tracker.feed(100, 100, True) == Rect(100, 100, 300, 200)
+
+
+def test_the_selection_is_snapped_to_each_tile_size_from_its_centre() -> None:
+    rect = Rect(100, 200, 400, 300)
+    snapped = capture.snap_candidates(rect)
+    assert [fraction for fraction, _rect in snapped] == list(tiles.LEVELS)
+    for fraction, sub in snapped:
+        assert sub.width == round(400 * fraction)
+        assert sub.height == round(300 * fraction)
+        # الوسط بفارق بكسل واحد مقبول: العرض المقتطع قد يكون وتراً.
+        assert abs(sub.center[0] - rect.center[0]) <= 1
+        assert abs(sub.center[1] - rect.center[1]) <= 1
+
+
+def test_a_drag_larger_than_a_tile_size_still_finds_its_photo(tmp_path) -> None:
+    """السحب الشائع (نحو 80% من الصورة) كان لا يجد شيئاً؛ التقريب يجعله يجد."""
+    from test_tiles import patterned
+
+    from core import Library
+
+    (tmp_path / "Data").mkdir(parents=True)
+    for seed in range(3):
+        patterned(seed).save(tmp_path / "Data" / f"photo-{seed}.jpg", quality=92)
+    library = Library(root=tmp_path, scan_now=False)
+    library.scan()
+    while library.fill_missing_thumbs(50):
+        pass
+    index = tiles.TileIndex(library)
+    index.index_all()
+    source = patterned(1)
+    width, height = source.size
+    region = Rect(0, 0, round(0.8 * width), round(0.8 * height))
+    piece = source.crop(region.box)
+
+    outcome = capture.capture_and_search(
+        capture.Layout([capture.Monitor(0, 0, 1920, 1080)]),
+        region,
+        index,
+        grabber=lambda rect: piece,
+    )
+    try:
+        assert outcome.state == "found", outcome.message
+        assert outcome.matches[0].rel_path.endswith("photo-1.jpg")
+        assert outcome.rect is not None
+        assert outcome.rect.width < region.width
+    finally:
+        library.close()

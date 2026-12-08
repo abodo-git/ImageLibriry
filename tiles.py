@@ -70,6 +70,7 @@ class RegionMatch(NamedTuple):
     distance: int
     correlation: float
     share: float
+    query: int = -1
 
     @property
     def percent(self) -> int:
@@ -281,22 +282,40 @@ class TileIndex:
         verify_r: float = VERIFY_R,
         limit: int = 24,
     ) -> list[RegionMatch]:
-        """الصور التي تحتوي المنطقة، الأقرب أولاً.
+        """الصور التي تحتوي المنطقة، الأقرب أولاً."""
+        return self.search_many([region], bits=bits, verify_r=verify_r, limit=limit)
+
+    def search_many(
+        self,
+        regions: list[Image.Image],
+        *,
+        bits: int = MATCH_BITS,
+        verify_r: float = VERIFY_R,
+        limit: int = 24,
+    ) -> list[RegionMatch]:
+        """عدة استعلامات في مسحة واحدة: السحب يُقارن بعدة مقاسات معاً.
 
         المسح يقرأ البلاطات كلها لأن Hamming لا يُفهرَس في SQLite؛ لذلك
-        يعمل في الخلفية لا داخل الرسم. التحقق هو ما يمنع قبول ما لا يشبه.
+        الاستعلامات تُقارن في المرور نفسه بدل مسحة لكل مقاس.
         """
-        query = dhash(region)
+        queries = [dhash(region) for region in regions]
         # لكل صورة أفضل ثلاثة مواضع: السحب اليدوي لا يطابق حدّ البلاطة تماماً،
         # فالتحقق يجرب أكثر من مستطيل ويأخذ أفضل ارتباط.
-        best: dict[str, list[tuple[int, int, int]]] = {}
+        best: dict[str, list[tuple[int, int, int, int]]] = {}
         cursor = self.conn.execute("SELECT level, pos, hash, rel_path FROM tiles")
         for level, pos, value, rel_path in cursor:
-            gap = distance(query, from_db(int(value)))
+            stored = from_db(int(value))
+            gap = bits + 1
+            which = 0
+            for index, query in enumerate(queries):
+                candidate = distance(query, stored)
+                if candidate < gap:
+                    gap = candidate
+                    which = index
             if gap > bits:
                 continue
             found = best.setdefault(rel_path, [])
-            found.append((gap, level, pos))
+            found.append((gap, level, pos, which))
             if len(found) > 3:
                 found.sort()
                 del found[3:]
@@ -308,30 +327,33 @@ class TileIndex:
         )
         matches: list[RegionMatch] = []
         for rel_path, _gap in ordered[: max(limit * 4, limit)]:
-            checked = self._verify(region, rel_path, sorted(best[rel_path]))
+            checked = self._verify(regions, rel_path, sorted(best[rel_path]))
             if checked is not None:
                 matches.append(checked)
             if len(matches) >= limit:
                 break
-        matches.sort(key=lambda match: (-match.share, match.distance))
+        matches.sort(key=lambda match: (-match.correlation, -match.share))
         return matches
 
     def _verify(
-        self, region: Image.Image, rel_path: str, hits: list[tuple[int, int, int]]
+        self,
+        regions: list[Image.Image],
+        rel_path: str,
+        hits: list[tuple[int, int, int, int]],
     ) -> RegionMatch | None:
-        """أفضل ارتباط بين المنطقة وأي مستطيل بلاطة في هذه الصورة."""
+        """أفضل ارتباط بين أي استعلام وأي مستطيل بلاطة في هذه الصورة."""
         image = self._source_image(rel_path)
         if image is None:
             return None
         width, height = image.size
         levels = all_levels()
         best: RegionMatch | None = None
-        for gap, level, pos in hits:
+        for gap, level, pos, which in hits:
             boxes = levels[level][1]
-            if pos >= len(boxes):
+            if pos >= len(boxes) or which >= len(regions):
                 continue
             piece = image.crop(pixel_box(boxes[pos], width, height))
-            correlation = pearson(region, piece)
+            correlation = pearson(regions[which], piece)
             if correlation < VERIFY_R:
                 continue
             candidate = RegionMatch(
@@ -340,6 +362,7 @@ class TileIndex:
                 distance=gap,
                 correlation=correlation,
                 share=LEVELS[level],
+                query=which,
             )
             if best is None or candidate.correlation > best.correlation:
                 best = candidate

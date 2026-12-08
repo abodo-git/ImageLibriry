@@ -129,6 +129,124 @@ class CaptureError(Exception):
         return str(self)
 
 
+class _MonitorRect(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_ulong),
+        ("rcMonitor", _MonitorRect),
+        ("rcWork", _MonitorRect),
+        ("dwFlags", ctypes.c_ulong),
+    ]
+
+
+def _monitors_windows() -> list[Monitor] | None:
+    try:
+        loader = getattr(ctypes, "WinDLL", None)
+        if loader is None:
+            return None
+        user32 = loader("user32")
+        found: list[Monitor] = []
+
+        def callback(handle, _dc, _rect, _data):
+            info = _MonitorInfo()
+            info.cbSize = ctypes.sizeof(_MonitorInfo)
+            if not user32.GetMonitorInfoW(handle, ctypes.byref(info)):
+                return 1
+            rect = info.rcMonitor
+            scale = 1.0
+            try:
+                shcore = loader("shcore")
+                dpi_x = ctypes.c_uint()
+                dpi_y = ctypes.c_uint()
+                if (
+                    shcore.GetDpiForMonitor(handle, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y))
+                    == 0
+                ):
+                    scale = max(1.0, dpi_x.value / 96.0)
+            except Exception:
+                scale = 1.0
+            found.append(
+                Monitor(
+                    int(rect.left),
+                    int(rect.top),
+                    int(rect.right - rect.left),
+                    int(rect.bottom - rect.top),
+                    scale,
+                    bool(info.dwFlags & 1),
+                )
+            )
+            return 1
+
+        proc = ctypes.WINFUNCTYPE(  # type: ignore[attr-defined]
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.POINTER(_MonitorRect),
+            ctypes.c_double,
+        )(callback)
+        if not user32.EnumDisplayMonitors(None, None, proc, 0):
+            return None
+        return found or None
+    except Exception:
+        return None
+
+
+def _monitors_x11() -> list[Monitor] | None:
+    try:
+        xlib = ctypes.CDLL("libX11.so.6")
+        display = xlib.XOpenDisplay(None)
+        if not display:
+            return None
+        screen = xlib.XDefaultScreen(display)
+        width = int(xlib.XDisplayWidth(display, screen))
+        height = int(xlib.XDisplayHeight(display, screen))
+        xlib.XCloseDisplay(display)
+        return [Monitor(0, 0, width, height, 1.0, True)]
+    except Exception:
+        return None
+
+
+def monitors() -> Layout:
+    """الشاشات الفعلية بترتيبها الحقيقي، لا شاشة واحدة مفترضة.
+
+    أي فشل في قراءة النظام يعود بشاشة واحدة بحجم النافذة، لأن الالتقاط
+    بلا شاشة معروفة أسوأ من التقاط بشاشة واحدة.
+    """
+    if sys.platform.startswith("win"):
+        found = _monitors_windows()
+        if found:
+            return Layout(found)
+    else:
+        found = _monitors_x11()
+        if found:
+            return Layout(found)
+    return Layout([Monitor(0, 0, 1280, 720, 1.0, True)])
+
+
+def snap_candidates(rect: Rect) -> list[tuple[float, Rect]]:
+    """المنطقة نفسها عند كل مقاس بلاطة، مقتطعة من وسطها.
+
+    السحب اليدوي لا يطابق حدّ بلاطة أبداً، فأقرب مقاس هو ما يُبحث به فعلاً،
+    والواجهة ترسم المستطيل المقتطع ليرى المستخدم ما طابقه لا ما رسمه.
+    """
+    found: list[tuple[float, Rect]] = []
+    for fraction in tiles.LEVELS:
+        width = max(1, round(rect.width * fraction))
+        height = max(1, round(rect.height * fraction))
+        left = rect.left + (rect.width - width) // 2
+        top = rect.top + (rect.height - height) // 2
+        found.append((fraction, Rect(left, top, width, height)))
+    return found
+
+
 def _grab_pillow(rect: Rect) -> Image.Image:
     from PIL import ImageGrab
 
@@ -255,12 +373,17 @@ def read_pointer() -> tuple[int, int, bool] | None:
 
 
 class Outcome(NamedTuple):
-    """نتيجة محاولة التقاط: الحالة، والمطابقات، والرسالة إن أخفقنا."""
+    """نتيجة محاولة التقاط: الحالة، والمطابقات، والرسالة إن أخفقنا.
+
+    rect هو ما بحث به البرنامج فعلاً: المنطقة بعد التقريب إلى أقرب مقاس
+    بلاطة، لا المستطيل الذي رسمه المستخدم.
+    """
 
     state: str
     rect: Rect | None
     matches: list[tiles.RegionMatch]
     message: str
+    level: float | None = None
 
 
 def capture_and_search(
@@ -287,7 +410,31 @@ def capture_and_search(
         check_region(image, clamped)
     except CaptureError as error:
         return Outcome(error.reason, clamped, [], error.message)
-    found = index.search(image, limit=limit)
+
+    pieces: list[Image.Image] = []
+    rects: list[Rect] = []
+    for _fraction, sub in snap_candidates(clamped):
+        if sub.width < MIN_REGION or sub.height < MIN_REGION:
+            continue
+        piece = image.crop(
+            (
+                sub.left - clamped.left,
+                sub.top - clamped.top,
+                sub.right - clamped.left,
+                sub.bottom - clamped.top,
+            )
+        )
+        if tiles.region_is_flat(piece):
+            continue
+        pieces.append(piece)
+        rects.append(sub)
+    if not pieces:
+        return Outcome("flat", clamped, [], CaptureError("flat").message)
+
+    found = index.search_many(pieces, limit=limit)
     if not found:
         return Outcome("no_match", clamped, [], CaptureError("no_match").message)
-    return Outcome("found", clamped, found, "")
+    best = found[0]
+    snapped = rects[best.query] if 0 <= best.query < len(rects) else clamped
+    level = tiles.LEVELS[best.level] if 0 <= best.level < len(tiles.LEVELS) else None
+    return Outcome("found", snapped, found, "", level)

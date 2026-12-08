@@ -171,7 +171,14 @@ def run_failures() -> None:
             capture.capture_and_search(
                 layout,
                 Rect(10, 10, 400, 300),
-                type("Empty", (), {"search": lambda self, image, limit=24: []})(),
+                type(
+                    "Empty",
+                    (),
+                    {
+                        "search": lambda self, image, limit=24: [],
+                        "search_many": lambda self, images, limit=24: [],
+                    },
+                )(),
                 grabber=grabber,
             ).state
         ),
