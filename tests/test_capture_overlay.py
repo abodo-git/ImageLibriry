@@ -19,7 +19,7 @@ from test_tiles import patterned
 import capture
 import tiles
 from core import Library
-from ui.capture import CaptureOverlay, share_text
+from ui.capture import UNIFORM_FAILURE, CaptureOverlay, share_text
 
 
 @pytest.fixture()
@@ -135,7 +135,11 @@ def test_a_region_of_one_colour_says_so(index: tiles.TileIndex) -> None:
     instance.tick()
     settle(instance)
     assert not instance.results_box.visible
-    assert instance.status.value == capture.CaptureError.MESSAGES["flat"]
+    assert instance.close_note in {
+        capture.CaptureError.MESSAGES["flat"],
+        UNIFORM_FAILURE,
+    }
+    assert instance._stop.is_set(), "الطبقة بقيت بعد فشل بلا مخرج"
     instance.stop()
 
 
@@ -155,7 +159,8 @@ def test_a_textured_region_that_is_not_in_the_library_says_no_match(
     instance.tick()
     settle(instance)
     assert not instance.results_box.visible
-    assert instance.status.value == capture.CaptureError.MESSAGES["no_match"]
+    assert instance.close_note == capture.CaptureError.MESSAGES["no_match"]
+    assert instance._stop.is_set(), "الطبقة بقيت بعد فشل بلا مخرج"
     instance.stop()
 
 
@@ -166,7 +171,8 @@ def test_the_index_being_built_stops_the_search(index: tiles.TileIndex) -> None:
     instance.tick()
     instance.tick()
     settle(instance)
-    assert instance.status.value == capture.CaptureError.MESSAGES["indexing"]
+    assert instance.close_note == capture.CaptureError.MESSAGES["indexing"]
+    assert instance._stop.is_set(), "الطبقة بقيت بعد فشل بلا مخرج"
     instance.stop()
 
 
@@ -185,8 +191,8 @@ def test_the_overlay_holds_no_image(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     instance = overlay_for(index, desktop, lambda: None)
     assert not hasattr(instance, "image")
-    assert instance.page.bgcolor == "#00000000"
-    assert instance.page.window.bgcolor == "#00000000"
+    assert instance.page.bgcolor == "#01000000"
+    assert instance.page.window.bgcolor == "#01000000"
 
 
 def test_a_failed_region_grab_is_named_in_the_bar(index: tiles.TileIndex) -> None:
@@ -203,7 +209,8 @@ def test_a_failed_region_grab_is_named_in_the_bar(index: tiles.TileIndex) -> Non
     instance.tick()
     instance.tick()
     settle(instance)
-    assert instance.status.value == capture.CaptureError.MESSAGES["grab_failed"]
+    assert instance.close_note == capture.CaptureError.MESSAGES["grab_failed"]
+    assert instance._stop.is_set(), "الطبقة بقيت بعد فشل بلا مخرج"
 
 
 def test_the_overlay_is_sized_from_the_screen_not_from_the_image(index: tiles.TileIndex) -> None:

@@ -34,7 +34,7 @@ from core import (
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
-from ui.capture import CaptureOverlay
+from ui.capture import CAPTURE_CLEAR, CaptureOverlay
 from ui.justified import AspectCache, JustifiedRow, pack_rows
 from ui.labels import photo_verb
 from ui.theme import (
@@ -1436,7 +1436,7 @@ class LibraryScreen(ScreenBase):
         # الجذر نفسه يرسم خلفيته، فتبقى خلف الطبقة الشفافة ويراها المستخدم
         # بدل سطح مكتبه. تُفرَّغ أثناء الالتقاط وتُعاد بعده.
         self._capture_bg = self.root.bgcolor
-        self.root.bgcolor = "#00000000"
+        self.root.bgcolor = CAPTURE_CLEAR
         try:
             content = overlay.start()
         except Exception:
@@ -1471,11 +1471,17 @@ class LibraryScreen(ScreenBase):
         الإعادة في finally: مسار واحد يعود بلا إعادة يترك نافذة شفافة أو
         فارغة، وهي أسوأ من العيب الذي نُصلحه لأنها تبدو كبرنامج انكسر.
         """
+        overlay = getattr(self, "_capture_overlay", None)
+        note = str(getattr(overlay, "close_note", "") or "")
         try:
             self._restore_capture_root()
         finally:
             with contextlib.suppress(Exception):
                 self.page.update()
+        if note:
+            # الجملة تصل بعد عودة البرنامج: طبقة أُغلقت لا تقول شيئاً لأحد.
+            with contextlib.suppress(Exception):
+                self._toast(note, error=True)
 
     def _on_capture_pick(self, rel_path: str) -> None:
         """اختار نتيجة من الطبقة: نبحث عن اسمها في القائمة."""

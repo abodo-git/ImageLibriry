@@ -54,8 +54,8 @@ def app(tmp_path: Path, monkeypatch):
 def test_opening_the_overlay_clears_the_background(app) -> None:
     before = app.root.bgcolor
     app._on_capture(None)
-    assert app.root.bgcolor == "#00000000"
-    assert before != "#00000000"
+    assert app.root.bgcolor == "#01000000"
+    assert before != "#01000000"
 
 
 def test_closing_puts_the_background_back(app) -> None:

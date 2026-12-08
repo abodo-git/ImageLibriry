@@ -28,7 +28,19 @@ POLL_SECONDS = 0.03
 HINT_SECONDS = 2.5
 # الإخفاء يصل إلى المركّب في الرسم التالي، وتصويرٌ قبل ذلك يُصوّر النافذة ظاهرة.
 HIDE_SETTLE_SECONDS = 0.6
+# أطول انتظار لوصول أمر الإخفاء إلى خيط الواجهة قبل التصوير.
+HIDE_CONFIRM_SECONDS = 2.0
+# إن لم يظهر بعد الإفلات شيء ولم تُغلق الطبقة خلال هذه المدة، تُغلق وحدها.
+WATCHDOG_SECONDS = 15.0
+# أشفّ لون لا يمرّ منه الفأر إلى ما تحته: ألفا 1 من 255 لا يُرى، لكنه ليس صفراً.
+CAPTURE_CLEAR = "#01000000"
+UNIFORM_SPREAD = 1.0
 PREPARING = "أجهّز الشاشة…"
+UNIFORM_FAILURE = (
+    "الصورة المأخوذة لون واحد، فلم أبحث بها. "
+    "قد تكون الطبقة لم تغب عن الشاشة. جرّب مرة أخرى."
+)
+WATCHDOG_NOTE = "لم يكتمل البحث في وقته، فأُغلق الالتقاط. جرّب مرة أخرى."
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
 # علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
 MATCH_MARK = "#2563EB"
@@ -78,6 +90,8 @@ class CaptureOverlay:
         self.opened_at = opened_at
         self._drag_started: float | None = None
         self._drag_ended: float | None = None
+        self.close_note = ""
+        self._watchdog: Any = None
         self.indexing = indexing or (lambda: False)
         # كل ما يلمس الشاشة يمر من خيط الواجهة: تحديث من خيط القراءة لا يصل
         # إلى الشاشة أصلاً (قيس: الشريط والنتائج بقيا مخفيين).
@@ -118,7 +132,20 @@ class CaptureOverlay:
         # مسار السجل يُعرض ليُنسخ ويُرسل: ملف لا يعرف أحد مكانه لا يُرسل.
         self.log_line = ft.Text("", size=10, color=MUTED, selectable=True)
         self.results_box = ft.Container(
-            content=ft.Column([self.results, self.log_line], spacing=6, tight=True),
+            content=ft.Column(
+                [
+                    self.results,
+                    ft.Row(
+                        [
+                            self.log_line,
+                            ft.TextButton("إغلاق", on_click=lambda _event: self.cancel()),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                ],
+                spacing=6,
+                tight=True,
+            ),
             visible=False,
             padding=10,
             bgcolor=CARD,
@@ -183,8 +210,8 @@ class CaptureOverlay:
                 self._was_bg = getattr(window, "bgcolor", None)
                 self._was_page_bg = getattr(self.page, "bgcolor", None)
                 if window is not None:
-                    window.bgcolor = "#00000000"
-                self.page.bgcolor = "#00000000"
+                    window.bgcolor = CAPTURE_CLEAR
+                self.page.bgcolor = CAPTURE_CLEAR
             else:
                 if window is not None:
                     window.bgcolor = self._was_bg
@@ -375,6 +402,25 @@ class CaptureOverlay:
         with contextlib.suppress(Exception):
             self.page.update()
 
+    def _start_watchdog(self) -> None:
+        """شبكة أمان: إن لم تظهر نتيجة ولم تُغلق الطبقة، تُغلق وحدها."""
+        self._watchdog = threading.Timer(WATCHDOG_SECONDS, self._watchdog_fired)
+        self._watchdog.daemon = True
+        self._watchdog.start()
+
+    def _stop_watchdog(self) -> None:
+        timer = getattr(self, "_watchdog", None)
+        if timer is not None:
+            timer.cancel()
+            self._watchdog = None
+
+    def _watchdog_fired(self) -> None:
+        if self._cancelled or self._stop.is_set():
+            return
+        self.on_ui(
+            lambda: self._end_with(WATCHDOG_NOTE, "watchdog")
+        )
+
     def _stop_hint_timer(self) -> None:
         if self._hint_timer is not None:
             self._hint_timer.cancel()
@@ -395,6 +441,7 @@ class CaptureOverlay:
     def stop(self) -> None:
         self._stop.set()
         self._stop_hint_timer()
+        self._stop_watchdog()
         window = getattr(self.page, "window", None)
         with contextlib.suppress(Exception):
             if window is not None:
@@ -417,18 +464,20 @@ class CaptureOverlay:
     def _loop(self) -> None:
         while not self._stop.is_set():
             self.tick()
-            if self.tracker.finished:
-                break
             self._stop.wait(self.interval)
 
     # ---- السحب ---------------------------------------------------------
     def tick(self) -> None:
         """قراءة واحدة للمؤشر: تحرّك المستطيل، وعند الإفلات تبحث."""
-        if self._cancelled or self.mapper is None or self.tracker.finished:
+        if self._cancelled or self.mapper is None:
             return
         if self.cancel_reader():
             # الزر الأيمن: إلغاء فقط، ولا شيء آخر يحدث بالنافذة أو بالبرنامج.
-            self.cancel()
+            # يبقى حيّاً بعد الإفلات أيضاً: مخرج لا يعمل إلا قبل السحب يترك من
+            # أنهى سحبه بلا مخرج. وعلى خيط الواجهة لأن النافذة تُلمس منه.
+            self.on_ui(self.cancel)
+            return
+        if self.tracker.finished:
             return
         reading = self.pointer_reader()
         if reading is None:
@@ -482,27 +531,70 @@ class CaptureOverlay:
         self.status.color = TEXT
         self._update()
         window = getattr(self.page, "window", None)
-        with contextlib.suppress(Exception):
-            if window is not None:
-                window.visible = False
-            self.page.update()
+        # الإخفاء على خيط الواجهة لا على خيط القراءة: تحديث من خيط خلفي لا يصل
+        # إلى الشاشة، فكانت النافذة تبقى ظاهرة والتصوير يلتقطها بيضاء. والتصوير
+        # لا يبدأ قبل أن يؤكد خيط الواجهة أنه نفّذ الإخفاء.
+        hidden = threading.Event()
+
+        def hide() -> None:
+            try:
+                with contextlib.suppress(Exception):
+                    if window is not None:
+                        window.visible = False
+                    self.page.update()
+                self._log(
+                    "event",
+                    "hide_done",
+                    visible=getattr(window, "visible", None),
+                )
+            finally:
+                hidden.set()
+
+        self.on_ui(hide)
+        self._stop_watchdog()
+        self._start_watchdog()
         self._grab_thread = threading.Thread(
-            target=self._grab_region, args=(window, rect), daemon=True
+            target=self._grab_region, args=(window, rect, hidden), daemon=True
         )
         self._grab_thread.start()
 
-    def _grab_region(self, window, rect: capture.Rect) -> None:
-        """خيط التصوير: ينتظر خروج الطبقة من الشاشة، ثم يصوّر المنطقة."""
+    @staticmethod
+    def _is_uniform(shot: Any) -> bool:
+        """صورة بلون واحد: ما ظهر فيها سطح المكتب، أو لم يبقَ فيها شيء."""
+        try:
+            from PIL import ImageStat
+
+            stat = ImageStat.Stat(shot.convert("RGB"))
+            return bool(sum(stat.stddev) / 3 < UNIFORM_SPREAD)
+        except Exception:  # noqa: BLE001 - لا نحكم بما لم نستطع قياسه
+            return False
+
+    def _grab_region(
+        self, window, rect: capture.Rect, hidden: threading.Event | None = None
+    ) -> None:
+        """خيط التصوير: ينتظر خروج الطبقة من الشاشة فعلاً، ثم يصوّر المنطقة."""
+        if hidden is not None and not hidden.wait(HIDE_CONFIRM_SECONDS):
+            self._log("event", "hide_not_confirmed", seconds=HIDE_CONFIRM_SECONDS)
         time.sleep(HIDE_SETTLE_SECONDS)
         started = time.monotonic()
         shot = None
         failure = ""
-        try:
-            shot = self.region_grabber(rect)
-        except capture.CaptureError as error:
-            failure = error.message
-        except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
-            failure = str(error)
+        for attempt in (1, 2):
+            try:
+                shot = self.region_grabber(rect)
+                failure = ""
+            except capture.CaptureError as error:
+                shot, failure = None, error.message
+            except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
+                shot, failure = None, str(error)
+            if shot is None or not self._is_uniform(shot):
+                break
+            if attempt == 1:
+                # لون واحد: غالباً لم تغب الطبقة بعد. مهلة أطول ومحاولة أخيرة.
+                self._log("event", "grab_uniform_retry", attempt=attempt)
+                time.sleep(HIDE_SETTLE_SECONDS)
+        if shot is not None and self._is_uniform(shot):
+            shot, failure = None, UNIFORM_FAILURE
         self._log(
             "step",
             "grab",
@@ -544,10 +636,7 @@ class CaptureOverlay:
         except Exception:  # noqa: BLE001 - الطبقة تبقى صالحة للاستخدام
             # استثناء هنا لا يُغلق البرنامج: جملة في الشريط، والسحب يبقى.
             # نص الاستثناء لا يصل إلى المستخدم: يذهب إلى السجل لا إلى الشاشة.
-            self.status.value = "تعذّر إكمال البحث. جرّب السحب مرة أخرى."
-            self.status.color = "#B91C1C"
-            with contextlib.suppress(Exception):
-                self.page.update()
+            self._end_with("تعذّر إكمال البحث. جرّب السحب مرة أخرى.", "search_exception")
 
     def _finish_grab(self, window, rect: capture.Rect, shot, failure: str) -> None:
         if window is not None:
@@ -557,9 +646,9 @@ class CaptureOverlay:
         if self._cancelled:
             return
         if shot is None:
-            self.status.value = failure or capture.CaptureError.MESSAGES["grab_failed"]
-            self.status.color = "#B91C1C"
-            self._update()
+            self._end_with(
+                failure or capture.CaptureError.MESSAGES["grab_failed"], "grab_failed"
+            )
             return
 
         def grabber(chosen: capture.Rect):
@@ -584,6 +673,16 @@ class CaptureOverlay:
             self._log("gap", "drag_end_to_result", time.monotonic() - self._drag_ended)
         self.show(outcome)
 
+    def _end_with(self, note: str, reason: str) -> None:
+        """نهاية بلا نتيجة: الطبقة تُغلق دائماً، والبرنامج يعود، والجملة تصل.
+
+        كانت الطبقة تبقى بعد أي فشل بلا مخرج، فتبقى الشاشة «مجمّدة» حتى
+        يُقتل البرنامج. الآن كل مسار لا نتيجة فيه ينتهي هنا.
+        """
+        self.close_note = note
+        self._log("event", "closing", reason=reason, note=note)
+        self.stop()
+
     # ---- العرض ---------------------------------------------------------
     def show(self, outcome: capture.Outcome) -> None:
         if self._cancelled:
@@ -591,11 +690,9 @@ class CaptureOverlay:
             return
         self._last_outcome = outcome
         if outcome.state != "found":
-            self.status.value = outcome.message
-            self.status.color = "#B91C1C"
-            self.results_box.visible = False
-            self._update()
+            self._end_with(outcome.message, f"state_{outcome.state}")
             return
+        self._stop_watchdog()
         share = outcome.level or 1.0
         count = len(outcome.matches)
         # «الصورة كاملة من الصورة» ليست جملة: الكمال لا يحتاج نسبةً إلى نفسه.
