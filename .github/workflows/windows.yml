@@ -30,6 +30,10 @@ jobs:
   build:
     name: Standalone exe
     needs: gate
+    # الحزمة لا تُبنى من تلقاء نفسها: طلب إيقافها. تعمل فقط عند تشغيل يدوي،
+    # وحتى إصدار بوسم يحتاج تشغيلاً يدوياً على الوسم نفسه (ref = الوسم).
+    # البوابة وحدها تبقى على كل تشغيل، فهي ما يكشف main أحمر قبل أن يصل إليه.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
