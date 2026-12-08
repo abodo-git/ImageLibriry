@@ -1,0 +1,293 @@
+"""التقاط منطقة من الشاشة والبحث عنها في المكتبة.
+
+كل إحداثي في هذا الملف **بكسل فعلي**: ما يعطيه النظام عن الشاشات والمؤشر،
+لا ما يعطيه إطار الواجهة. السبب أن فليت يعمل بوحدات منطقية تتغيّر بتكبير
+الشاشة، والشاشة الثانية قد تكون بتكبير مختلف، وأصل الشاشة العلوية أو اليسرى
+قد يكون سالباً. البكسل الفعلي هو الفضاء الوحيد الذي تصحّ فيه هذه الحالات
+كلها معاً، والمؤشر يُقرأ من النظام لا من أحداث الواجهة، فالسحب يعمل حتى حين
+لا تُسلَّم أحداث الفأرة إلى النافذة.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from PIL import Image
+
+import tiles
+
+# أصغر منطقة تُبحث: أصغر من ذلك لا تحمل تفصيلاً يكفي للتمييز.
+MIN_REGION = 24
+
+
+class Monitor(NamedTuple):
+    """شاشة واحدة بإحداثيات فعلية ونسبة تكبيرها (1.0 = 100%)."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    scale: float = 1.0
+    primary: bool = False
+
+
+class Layout:
+    """ترتيب الشاشات كما يعطيه النظام، وكل الحسابات عليه."""
+
+    def __init__(self, monitors: list[Monitor]) -> None:
+        if not monitors:
+            raise ValueError("لا شاشة معروفة")
+        self.monitors = list(monitors)
+
+    def union(self) -> tuple[int, int, int, int]:
+        """المستطيل الذي يغطي الشاشات كلها، وقد يكون أصله سالباً."""
+        left = min(monitor.x for monitor in self.monitors)
+        top = min(monitor.y for monitor in self.monitors)
+        right = max(monitor.x + monitor.width for monitor in self.monitors)
+        bottom = max(monitor.y + monitor.height for monitor in self.monitors)
+        return (left, top, right - left, bottom - top)
+
+    def monitor_at(self, x: int, y: int) -> Monitor | None:
+        for monitor in self.monitors:
+            if (
+                monitor.x <= x < monitor.x + monitor.width
+                and monitor.y <= y < monitor.y + monitor.height
+            ):
+                return monitor
+        return None
+
+    def scale_at(self, x: int, y: int) -> float:
+        monitor = self.monitor_at(x, y)
+        return monitor.scale if monitor else 1.0
+
+    def logical_size(self, rect: Rect) -> tuple[float, float]:
+        """مقاس المنطقة كما تراه العين على شاشتها، بعد التكبير."""
+        scale = self.scale_at(rect.center[0], rect.center[1]) or 1.0
+        return (rect.width / scale, rect.height / scale)
+
+    def clamp(self, rect: Rect) -> Rect:
+        left, top, width, height = self.union()
+        x1 = max(left, min(left + width, rect.left))
+        y1 = max(top, min(top + height, rect.top))
+        x2 = max(left, min(left + width, rect.right))
+        y2 = max(top, min(top + height, rect.bottom))
+        return Rect.from_points(x1, y1, x2, y2)
+
+
+@dataclass(frozen=True)
+class Rect:
+    left: int
+    top: int
+    width: int
+    height: int
+
+    @classmethod
+    def from_points(cls, x1: int, y1: int, x2: int, y2: int) -> Rect:
+        return cls(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+
+    @property
+    def right(self) -> int:
+        return self.left + self.width
+
+    @property
+    def bottom(self) -> int:
+        return self.top + self.height
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.left + self.width // 2, self.top + self.height // 2)
+
+    @property
+    def box(self) -> tuple[int, int, int, int]:
+        return (self.left, self.top, self.right, self.bottom)
+
+
+class CaptureError(Exception):
+    """سبب عدم إمكان الالتقاط، ورسالته كما تُعرض للمستخدم."""
+
+    MESSAGES = {
+        "too_small": "المنطقة صغيرة جداً. اسحب مستطيلاً أكبر.",
+        "off_screen": "المنطقة خارج الشاشات المعروفة.",
+        "flat": "المنطقة لون واحد، فلا شيء فيها يُقارن.",
+        "grab_failed": "تعذّر تصوير الشاشة. جرّب مرة أخرى.",
+        "indexing": "فهرس البحث قيد البناء. انتظر انتهاءه ثم أعد المحاولة.",
+        "no_match": "لم أجد هذه المنطقة في المكتبة.",
+        "restore_failed": "تعذّر إرجاع نافذة البرنامج. أغلقها وافتحها من جديد.",
+    }
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        self.reason = reason
+        self.detail = detail
+        super().__init__(self.MESSAGES.get(reason, reason) + (f" ({detail})" if detail else ""))
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+def _grab_pillow(rect: Rect) -> Image.Image:
+    from PIL import ImageGrab
+
+    return ImageGrab.grab(bbox=rect.box, all_screens=True)
+
+
+def grab(rect: Rect, grabber: Callable[[Rect], Image.Image] | None = None) -> Image.Image:
+    """تصوير المنطقة بالبكسل الفعلي. أي فشل من النظام يصبح سبباً مفهوماً."""
+    try:
+        shot = (grabber or _grab_pillow)(rect)
+    except CaptureError:
+        raise
+    except Exception as error:  # noqa: BLE001 - أي فشل من النظام سبب واحد للمستخدم
+        raise CaptureError("grab_failed", str(error)) from error
+    if shot is None:
+        raise CaptureError("grab_failed")
+    width, height = shot.size
+    if abs(width - rect.width) > 2 or abs(height - rect.height) > 2:
+        raise CaptureError(
+            "grab_failed", f"النظام أعاد {width}x{height} بدل {rect.width}x{rect.height}"
+        )
+    return shot
+
+
+def check_region(image: Image.Image, rect: Rect | None = None) -> None:
+    """يرفض ما لا يمكن البحث فيه، قبل أي مسح للفهرس."""
+    if rect is not None and (rect.width < MIN_REGION or rect.height < MIN_REGION):
+        raise CaptureError("too_small", f"{rect.width}x{rect.height}")
+    if image.size[0] < MIN_REGION or image.size[1] < MIN_REGION:
+        raise CaptureError("too_small", f"{image.size[0]}x{image.size[1]}")
+    if tiles.region_is_flat(image):
+        raise CaptureError("flat")
+
+
+class DragTracker:
+    """يتبع السحب من قراءات المؤشر: نقطة البداية حيث ضُغط الزر.
+
+    لا يعتمد على أحداث الواجهة، لأنها قد لا تُسلَّم للنافذة أصلاً.
+    """
+
+    def __init__(self) -> None:
+        self.start: tuple[int, int] | None = None
+        self.current: tuple[int, int] | None = None
+        self.finished = False
+
+    def feed(self, x: int, y: int, pressed: bool) -> Rect | None:
+        if pressed and self.start is None:
+            self.start = (x, y)
+            self.current = (x, y)
+            return None
+        if not pressed:
+            if self.start is not None:
+                self.finished = True
+            return self.rect
+        self.current = (x, y)
+        return self.rect
+
+    @property
+    def rect(self) -> Rect | None:
+        if self.start is None or self.current is None:
+            return None
+        return Rect.from_points(*self.start, *self.current)
+
+
+class _WinPoint(ctypes.Structure):
+    """POINT: لا نستورد ctypes.wintypes كي يبقى الملف قابلاً للفحص على لينكس."""
+
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def _read_pointer_windows() -> tuple[int, int, bool] | None:
+    try:
+        loader = getattr(ctypes, "WinDLL", None)
+        if loader is None:
+            return None
+        user32 = loader("user32")
+        point = _WinPoint()
+        if not user32.GetCursorPos(ctypes.byref(point)):
+            return None
+        pressed = bool(user32.GetAsyncKeyState(0x01) & 0x8000)
+        return (int(point.x), int(point.y), pressed)
+    except Exception:
+        return None
+
+
+def _read_pointer_x11() -> tuple[int, int, bool] | None:
+    try:
+        xlib = ctypes.CDLL("libX11.so.6")
+        display = xlib.XOpenDisplay(None)
+        if not display:
+            return None
+        root = xlib.XDefaultRootWindow(display)
+        root_return = ctypes.c_ulong()
+        child_return = ctypes.c_ulong()
+        root_x = ctypes.c_int()
+        root_y = ctypes.c_int()
+        win_x = ctypes.c_int()
+        win_y = ctypes.c_int()
+        mask = ctypes.c_uint()
+        ok = xlib.XQueryPointer(
+            display,
+            root,
+            ctypes.byref(root_return),
+            ctypes.byref(child_return),
+            ctypes.byref(root_x),
+            ctypes.byref(root_y),
+            ctypes.byref(win_x),
+            ctypes.byref(win_y),
+            ctypes.byref(mask),
+        )
+        xlib.XCloseDisplay(display)
+        if not ok:
+            return None
+        return (root_x.value, root_y.value, bool(mask.value & (1 << 8)))
+    except Exception:
+        return None
+
+
+def read_pointer() -> tuple[int, int, bool] | None:
+    """موضع المؤشر بالبكسل الفعلي، وهل الزر الأيسر مضغوط."""
+    if sys.platform.startswith("win"):
+        return _read_pointer_windows()
+    return _read_pointer_x11()
+
+
+class Outcome(NamedTuple):
+    """نتيجة محاولة التقاط: الحالة، والمطابقات، والرسالة إن أخفقنا."""
+
+    state: str
+    rect: Rect | None
+    matches: list[tiles.RegionMatch]
+    message: str
+
+
+def capture_and_search(
+    layout: Layout,
+    rect: Rect,
+    index: tiles.TileIndex,
+    *,
+    grabber: Callable[[Rect], Image.Image] | None = None,
+    indexing: bool = False,
+    limit: int = 24,
+) -> Outcome:
+    """المسار كاملاً: التقاط، رفض ما لا يُبحث، بحث، نتيجة.
+
+    الترتيب مقصود: الفهرس أولاً (فالبحث فيه بلا معنى وهو يُبنى)، ثم التصوير،
+    ثم الرفض الرخيص، ثم المسح الغالي.
+    """
+    if indexing:
+        return Outcome("indexing", rect, [], CaptureError("indexing").message)
+    clamped = layout.clamp(rect)
+    if clamped.width < MIN_REGION or clamped.height < MIN_REGION:
+        return Outcome("too_small", clamped, [], CaptureError("too_small").message)
+    try:
+        image = grab(clamped, grabber)
+        check_region(image, clamped)
+    except CaptureError as error:
+        return Outcome(error.reason, clamped, [], error.message)
+    found = index.search(image, limit=limit)
+    if not found:
+        return Outcome("no_match", clamped, [], CaptureError("no_match").message)
+    return Outcome("found", clamped, found, "")
