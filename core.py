@@ -292,6 +292,10 @@ HASH_SAMPLE = 128 * 1024
 # أكبر بذلك الفرق.
 THUMB_SIZE = 600
 CARD_SIZE = 320
+# المصغرة الكاملة: النسبة كما في الصورة بلا قصّ إلى مربع. أصغر من المربعة
+# لأنها ملف ثانٍ لكل صورة: 480 بكسل ونسبة 0.8 تعطي نحو 40 كيلوبايت.
+FIT_SIZE = 480
+FIT_QUALITY = 80
 # المعاينة تُعرض على الشاشة فقط: PNG كان يضاعف حجمها ثلاث مرات على صور
 # حقيقية، وJPEG عند 88 لا يُظهر فرقاً محسوساً عند هذا المقاس (قياس:
 # 47 dB عند 1600، و50 dB عند مقاس العرض).
@@ -689,6 +693,12 @@ def thumb_file_name(rel_path: str) -> str:
     """
     key = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
     return safe_file_name(f"{key}.jpg")
+
+
+def fit_file_name(rel_path: str) -> str:
+    """اسم المصغرة الكاملة لصورة: النسبة محفوظة، فلا تُقصّ إلى مربع."""
+    path = Path(thumb_file_name(rel_path))
+    return safe_file_name(f"{path.stem}.fit{path.suffix}")
 
 
 def card_file_name(thumb_name: str, digest: str) -> str:
@@ -3844,6 +3854,53 @@ class Library:
         """
         return self.thumbs_dir / Path(rel_path).parent / thumb_file_name(rel_path)
 
+    def fit_thumbnail_path_for(self, rel_path: str) -> Path:
+        """مسار المصغرة الكاملة لصورة، بنسبتها لا بمربع مقصوص."""
+        return self.thumbs_dir / Path(rel_path).parent / fit_file_name(rel_path)
+
+    def fit_thumbnail(self, entry: Entry) -> Path | None:
+        """المصغرة الكاملة إن كانت على القرص، وإلا None.
+
+        قد تكون غائبة في مكتبة قديمة: تُصنع في الخلفية عند أول عرض.
+        """
+        path = self.fit_thumbnail_path_for(entry.rel_path)
+        return path if path.exists() else None
+
+    def ensure_fit_thumbnail(self, entry: Entry) -> Path | None:
+        """يضمن وجود المصغرة الكاملة، ويصنعها من الأصل إن غابت.
+
+        المصغرة المربعة القائمة لا تكفي: قصّها إلى مربع هو ما نريد تجنّبه،
+        فالصورة الكاملة تُقرأ من الأصل مرة واحدة ثم تُحفظ بنسبتها.
+        """
+        existing = self.fit_thumbnail(entry)
+        if existing is not None:
+            return existing
+        if not entry.path.exists():
+            return None
+        box = None
+        with open_photo(entry.path) as handle, Image.open(handle) as image:
+            with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
+                image.draft("RGB", (FIT_SIZE * 2, FIT_SIZE * 2))
+            picture = ImageOps.exif_transpose(image)
+            width, height = picture.size
+            if entry.crop and len(entry.crop) == 4:
+                box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
+            else:
+                box = (0, 0, width, height)
+            full = picture.crop(box)
+            full.thumbnail((FIT_SIZE, FIT_SIZE))
+            if full.mode in ("RGBA", "LA", "P"):
+                rgba = full.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.getchannel("A"))
+                full = background
+            else:
+                full = full.convert("RGB")
+            output = self.fit_thumbnail_path_for(entry.rel_path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            full.save(output, "JPEG", quality=FIT_QUALITY, optimize=True)
+        return output
+
     def colour_source_path(self, rel_path: str) -> Path:
         """الملف الذي تُقرأ منه بصمة اللون: المصغرة إن وُجدت، وإلا الأصل.
 
@@ -3963,6 +4020,19 @@ class Library:
             output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
+            # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
+            full = picture.crop(box)
+            full.thumbnail((FIT_SIZE, FIT_SIZE))
+            if full.mode in ("RGBA", "LA", "P"):
+                rgba = full.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.getchannel("A"))
+                full = background
+            else:
+                full = full.convert("RGB")
+            fit_output = self.fit_thumbnail_path_for(entry.rel_path)
+            with contextlib.suppress(OSError):
+                full.save(fit_output, "JPEG", quality=FIT_QUALITY, optimize=True)
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output

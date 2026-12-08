@@ -31,6 +31,7 @@ from core import (
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
+from ui.justified import AspectCache, JustifiedRow, pack_rows
 from ui.labels import photo_verb
 from ui.theme import (
     ACCENT,
@@ -140,6 +141,76 @@ def reason_text(error: str) -> str | None:
 
 
 
+THUMB_FIT_COVER = "cover"
+THUMB_FIT_JUSTIFIED = "justified"
+THUMB_FIT_BLUR = "blur"
+THUMB_FITS = (THUMB_FIT_COVER, THUMB_FIT_JUSTIFIED, THUMB_FIT_BLUR)
+
+# ارتفاع الصف الهدف في الوضع المبرَّر، والمسافة بين الصور.
+JUSTIFIED_TARGET_HEIGHT = 190.0
+JUSTIFIED_GAP = 8.0
+# ما يأخذه إطار الصفحة والشريط الجانبي من عرض النافذة، مقيس من الرسمة.
+GRID_CHROME = 64.0
+
+
+class _BlurMedia:
+    """إطار البطاقة في الوضع الكامل: صورة كاملة أمام نسخة مموّهة منها.
+
+    عامل المصغرات يعامل إطار البطاقة كأنه حاوية واحدة: يبدّل ``image`` حين
+    تجهز المصغرة، ويكتب ``bgcolor`` و``content`` حين تفشل. في هذا الوضع
+    الإطار اثنان (خلفية وصورة)، فهذا الوسيط يحفظ للعامل عقده بدل أن يُلمس
+    العامل نفسه في كل وضع عرض.
+    """
+
+    def __init__(
+        self, stack: ft.Stack, background: ft.Container, picture: ft.Container
+    ) -> None:
+        self.stack = stack
+        self.background = background
+        self.picture = picture
+
+    @property
+    def image(self):
+        return self.picture.image
+
+    @image.setter
+    def image(self, value) -> None:
+        self.picture.image = value
+        self.background.image = value
+
+    @property
+    def bgcolor(self):
+        return self.picture.bgcolor
+
+    @bgcolor.setter
+    def bgcolor(self, value) -> None:
+        self.picture.bgcolor = value
+
+    @property
+    def alignment(self):
+        return self.picture.alignment
+
+    @alignment.setter
+    def alignment(self, value) -> None:
+        self.picture.alignment = value
+
+    @property
+    def content(self):
+        return self.picture.content
+
+    @content.setter
+    def content(self, value) -> None:
+        self.picture.content = value
+
+    def set_source(self, source: str) -> None:
+        """الصورة كاملة أمام خلفيتها المموّهة: لكل واحدة ملؤها المناسب."""
+        self.picture.image = ft.DecorationImage(src=source, fit=ft.BoxFit.CONTAIN)
+        self.background.image = ft.DecorationImage(src=source, fit=ft.BoxFit.COVER)
+
+    def update(self) -> None:
+        self.stack.update()
+
+
 class LibraryScreen(ScreenBase):
     """شاشة المكتبة: الشبكة المترقّمة، البحث، الشريط الجانبي، والبطاقات."""
 
@@ -170,16 +241,30 @@ class LibraryScreen(ScreenBase):
             on_change=self._on_search,
         )
 
-        self.grid = ft.GridView(
-            expand=True,
-            max_extent=232,
-            spacing=16,
-            run_spacing=16,
-            child_aspect_ratio=1.12,
-            padding=ft.Padding.only(top=4, bottom=24),
-            on_scroll=self._on_grid_scroll,
-            scroll_interval=120,
-        )
+        if not hasattr(self, "aspects"):
+            self.aspects = AspectCache()
+        self._sync_fit_wanted()
+        if self._thumb_fit() == THUMB_FIT_JUSTIFIED:
+            # الصفوف المبرَّرة تحتاج عرضاً مختلفاً لكل صورة، وهو ما لا يفعله
+            # GridView: عمود قابل للتمرير، وارتفاع كل صف يُحسب من صوره.
+            self.grid = ft.Column(
+                expand=True,
+                spacing=JUSTIFIED_GAP,
+                scroll=ft.ScrollMode.AUTO,
+                on_scroll=self._on_grid_scroll,
+                scroll_interval=120,
+            )
+        else:
+            self.grid = ft.GridView(
+                expand=True,
+                max_extent=232,
+                spacing=16,
+                run_spacing=16,
+                child_aspect_ratio=1.12,
+                padding=ft.Padding.only(top=4, bottom=24),
+                on_scroll=self._on_grid_scroll,
+                scroll_interval=120,
+            )
         self.count_text = ft.Text("", size=13, color=MUTED)
         self.list_area = ft.Column(expand=True, spacing=0)
 
@@ -200,6 +285,8 @@ class LibraryScreen(ScreenBase):
         # الشريط يُبنى مرة ويُستبدل محتواه عند الطي أو الإخفاء: إعادة بناء الصفحة
         # كاملة لكل سهم تُعيد رسم الشبكة وتفقد موضع التمرير.
         self.sidebar_host = ft.Container(content=self._build_sidebar(summary))
+        with contextlib.suppress(Exception):
+            self.page.on_resize = self._on_page_resize
         self.root.content = self._page_shell(
             self._build_header(),
             self._alerts_area,
@@ -219,6 +306,7 @@ class LibraryScreen(ScreenBase):
                                         active_color=PRIMARY,
                                         on_change=self._on_toggle_no_thumb,
                                     ),
+                                    self._thumb_fit_control(),
                                     ft.Switch(
                                         label="إخفاء المكرر",
                                         value=self.hide_duplicates,
@@ -737,6 +825,8 @@ class LibraryScreen(ScreenBase):
 
     # مفتاح إعدادات قسم التصنيفات: يُحفظ مع مجلد المكتبة في ملف واحد
     CATEGORIES_SECTION_KEY = "categories_section_open"
+    # مفتاح وضع عرض المصغرة، يُحفظ مع إعدادات المستخدم خارج المكتبة.
+    THUMB_FIT_KEY = "thumbnail_fit"
 
     def _categories_section_open(self) -> bool:
         """هل قسم التصنيفات مفتوح؟ يُحفظ مع إعدادات المستخدم خارج المكتبة."""
@@ -752,6 +842,52 @@ class LibraryScreen(ScreenBase):
         with contextlib.suppress(OSError):
             save_setting(self.CATEGORIES_SECTION_KEY, value)
         self._refresh_sidebar()
+
+    def _thumb_fit(self) -> str:
+        """كيف تُعرض المصغرة: مقصوصة، أو صفوفاً مبرَّرة، أو كاملة بخلفية مموّهة."""
+        if not hasattr(self, "_thumb_fit_value"):
+            stored = load_setting(self.THUMB_FIT_KEY, THUMB_FIT_COVER)
+            self._thumb_fit_value = (
+                stored if stored in THUMB_FITS else THUMB_FIT_COVER
+            )
+        return self._thumb_fit_value
+
+    def _sync_fit_wanted(self) -> None:
+        """يخبر عامل المصغرات إن كان الوضع الحالي يحتاج المصغرة الكاملة."""
+        with contextlib.suppress(Exception):
+            self.thumbs.fit_wanted = self._thumb_fit() != THUMB_FIT_COVER
+
+    def _set_thumb_fit(self, value: str) -> None:
+        """يبدّل وضع العرض ويحفظه، ثم يعيد بناء الشاشة بالوضع الجديد."""
+        if value not in THUMB_FITS or value == self._thumb_fit():
+            return
+        self._thumb_fit_value = value
+        with contextlib.suppress(OSError):
+            save_setting(self.THUMB_FIT_KEY, value)
+        self.show_library(restore=False)
+
+    def _thumb_fit_control(self) -> ft.Control:
+        """ثلاثة أوضاع في زر واحد: التسمية تقول الشكل لا المصطلح."""
+        return ft.SegmentedButton(
+            selected=[self._thumb_fit()],
+            allow_empty_selection=False,
+            allow_multiple_selection=False,
+            show_selected_icon=False,
+            segments=[
+                ft.Segment(value=THUMB_FIT_COVER, label="مقصوص"),
+                ft.Segment(value=THUMB_FIT_JUSTIFIED, label="صفوف"),
+                ft.Segment(value=THUMB_FIT_BLUR, label="كامل"),
+            ],
+            on_change=self._on_thumb_fit_change,
+        )
+
+    def _on_thumb_fit_change(self, event) -> None:
+        # flet يرسل المختار قائمة؛ والقائمة الفارغة تعني الوضع الأول لا لا شيء.
+        selected = getattr(event, "selected", None) or []
+        if isinstance(selected, str):
+            selected = [selected]
+        chosen = next(iter(selected), THUMB_FIT_COVER)
+        self._set_thumb_fit(chosen if chosen in THUMB_FITS else THUMB_FIT_COVER)
 
     def _collapsed_categories(self) -> set[str]:
         """العقد المطوية: فارغة تعني كل شيء مفتوح، فلا يختفي تصنيف بلا سبب."""
@@ -1110,7 +1246,6 @@ class LibraryScreen(ScreenBase):
         # التحديد لا يُمسح بتغيير العرض: مسحه كان يُلقي عمل المستخدم بلا كلمة
         # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
-        self.grid.controls = []
         if self.no_thumb_only:
             page, total = self.library.page_of_paths(
                 self._no_thumb_paths(), 0, max(wanted, PAGE_SIZE)
@@ -1124,9 +1259,8 @@ class LibraryScreen(ScreenBase):
                 self._exclude,
             )
         self._total = total
-        if page:
-            self.grid.controls.extend(self._card(entry) for entry in page)
-            self._loaded = len(page)
+        self._loaded = len(page)
+        self._fill_grid(page, append=False)
         self._sync_list_area()
         scope = self._scope_label()
         suffix = " · بدون المكرر" if self.hide_duplicates else ""
@@ -1200,11 +1334,80 @@ class LibraryScreen(ScreenBase):
         if not page:
             self._loaded = self._total
             return
-        self.grid.controls.extend(self._card(entry) for entry in page)
         self._loaded += len(page)
+        self._fill_grid(page, append=True)
         self._sync_list_area()
         if update:
             self.list_area.update()
+
+    def _grid_width(self) -> float:
+        """عرض المساحة المتاحة للصور: النافذة ناقص الشريط الجانبي وإطار الصفحة."""
+        page_width = getattr(self.page, "width", None) or 1200
+        sidebar = 270 if self._categories_section_open() else 52
+        return max(float(page_width) - sidebar - GRID_CHROME, 240.0)
+
+    def _fill_grid(self, entries: list[Entry], *, append: bool) -> None:
+        """يضع صفحة في المساحة: بطاقات مباشرة، أو صفوفاً مبرَّرة."""
+        if self._thumb_fit() == THUMB_FIT_JUSTIFIED:
+            self._append_justified(entries, append=append)
+            return
+        if not append:
+            self.grid.controls = []
+        self.grid.controls.extend(self._card(entry) for entry in entries)
+
+    def _append_justified(self, entries: list[Entry], *, append: bool) -> None:
+        """يبني صفوفاً تملأ العرض من نسب الصور نفسها.
+
+        الصف الأخير يبقى معلّقاً حتى تصل صور أخرى: حدوده تعتمد على ما بعده،
+        ورسمه قبل ذلك يترك صفاً قصيراً في وسط الصفحة. ويُرسم عند آخر صفحة.
+        """
+        if not append:
+            self.grid.controls = []
+            self._justified_pending = []
+        pending: list[Entry] = getattr(self, "_justified_pending", [])
+        items = pending + list(entries)
+        aspects = [
+            self.aspects.aspect(
+                entry.rel_path,
+                self.library.fit_thumbnail(entry) or Path(picture_source(entry)),
+            )
+            for entry in items
+        ]
+        rows = pack_rows(
+            aspects, self._grid_width(), JUSTIFIED_TARGET_HEIGHT, JUSTIFIED_GAP
+        )
+        if not rows:
+            self._justified_pending = items
+            return
+        for row in rows[:-1]:
+            self.grid.controls.append(self._justified_row(items, row))
+        tail = rows[-1]
+        self._justified_pending = [items[index] for index in tail.indices]
+        if getattr(self, "_loaded", 0) >= getattr(self, "_total", 0):
+            self.grid.controls.append(self._justified_row(items, tail))
+            self._justified_pending = []
+
+    def _justified_row(self, items: list[Entry], row: JustifiedRow) -> ft.Control:
+        tiles: list[ft.Control] = [
+            ft.Container(
+                width=width,
+                height=row.height,
+                content=self._card(items[index], justified=True),
+            )
+            for index, width in zip(row.indices, row.widths, strict=True)
+        ]
+        return ft.Row(tiles, spacing=JUSTIFIED_GAP)
+
+    def _on_page_resize(self, _event=None) -> None:
+        """عرض النافذة يتغيّر: الصفوف تُحسب من العرض، فتُعاد لا تُترك مقطوعة."""
+        if self._thumb_fit() != THUMB_FIT_JUSTIFIED:
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_resize_at", 0.0) < 0.4:
+            return
+        self._resize_at = now
+        if getattr(self, "current", None) is None:
+            self._refresh_list()
 
     def _sync_list_area(self) -> None:
         if self.no_thumb_only and self._total:
@@ -1812,19 +2015,45 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
-    def _card(self, entry: Entry) -> ft.Control:
+    def _card(self, entry: Entry, *, justified: bool = False) -> ft.Control:
         # البطاقة تعرض مصغرة صغيرة مخصّصة لها، لا الأصل الكامل: شبكة من 120
         # بطاقة كانت تفكّ ترميز 120 صورة كاملة.
-        source = picture_source(entry)
+        fit = None if self._thumb_fit() == THUMB_FIT_COVER else self.library.fit_thumbnail(entry)
+        source = str(fit) if fit is not None else picture_source(entry)
         failure = getattr(self, "_thumb_failures", {}).get(entry.rel_path)
         # الصورة تُعرض دائماً. صورة تعذّرت مصغرتها صورة سليمة: علامة صورة
         # تالفة فوقها تقول عنها ما ليس فيها، والكلمة وحدها تحمل الخبر.
-        base_media = ft.Container(
-            # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها
-            # مهما كان مقاس النافذة، ولا يُقص نصها.
-            expand=True,
-            image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
-        )
+        mode = self._thumb_fit()
+        if mode == THUMB_FIT_BLUR:
+            # الصورة كاملة داخل البطاقة، وحولها نسخة منها مموّهة ومعتّمة تملأ
+            # الفراغ: لا يُقتطع شيء، والبطاقة تبقى بحجم بقية البطاقات.
+            background = ft.Container(
+                expand=True,
+                blur=ft.Blur(18, 18),
+                image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
+            )
+            picture = ft.Container(
+                expand=True,
+                image=ft.DecorationImage(src=source, fit=ft.BoxFit.CONTAIN),
+            )
+            stack = ft.Stack(
+                [
+                    background,
+                    ft.Container(expand=True, bgcolor="#0F172A", opacity=0.35),
+                    picture,
+                ],
+                expand=True,
+            )
+            base_media: ft.Control = stack
+            slot_media: object = _BlurMedia(stack, background, picture)
+        else:
+            base_media = ft.Container(
+                # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها
+                # مهما كان مقاس النافذة، ولا يُقص نصها.
+                expand=True,
+                image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
+            )
+            slot_media = base_media
         media: ft.Control = base_media
         overlays: list[ft.Control] = []
         group = self.library.duplicate_group_of(entry.rel_path)
@@ -1883,6 +2112,25 @@ class LibraryScreen(ScreenBase):
                     tight=True,
                 ),
             )
+        if justified:
+            # البطاقة هنا هي الصورة، فشرح سفلي بارتفاع 62 كان يقصّ منها بقدره:
+            # التاريخ شريط رقيق فوق الصورة، والاسم يبقى في شاشة التفاصيل.
+            overlays.append(
+                ft.Container(
+                    left=0,
+                    right=0,
+                    bottom=0,
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+                    bgcolor="#0F172AB8",
+                    content=ft.Text(
+                        format_date_ltr(entry.date, entry.time_known),
+                        size=11,
+                        color="#FFFFFF",
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                )
+            )
         if badge is not None:
             overlays.append(badge)
         if self.select_mode:
@@ -1901,11 +2149,25 @@ class LibraryScreen(ScreenBase):
             media = ft.Stack([media, *overlays], expand=True)
 
         # البطاقة تُسجّل نفسها حتى يبدّل العامل صورتها حين تصبح المصغرة جاهزة
-        self._card_slots[entry.rel_path] = (entry, base_media, badge)
+        self._card_slots[entry.rel_path] = (entry, slot_media, badge)
         card = entry.card_path
         if card is None or not card.exists():
             # بطاقة بلا ملف: العامل يعيد صنعها، وإلا بقيت صورة بلا صورة.
             self.thumbs.request(entry)
+        elif fit is None and self._thumb_fit() != THUMB_FIT_COVER:
+            # الوضع يحتاج المصغرة الكاملة ولم تُصنع بعد: العامل يصنعها في
+            # الخلفية، وتصل البطاقة بصورتها المربعة حتى تجهز.
+            self.thumbs.request(entry)
+
+        if justified:
+            return ft.Container(
+                bgcolor=CARD,
+                border_radius=12,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                border=ft.Border.all(1, BORDER),
+                on_click=lambda _event, item=entry: self._on_card_click(item),
+                content=media,
+            )
 
         return ft.Container(
             bgcolor=CARD,
@@ -1965,10 +2227,17 @@ class LibraryScreen(ScreenBase):
             return
         _, media, badge = slot
         source = entry.card_path or entry.thumb_path
+        if self._thumb_fit() != THUMB_FIT_COVER:
+            fit = self.library.fit_thumbnail(entry)
+            if fit is not None:
+                source = fit
         if source is None:
             return
         try:
-            media.image = ft.DecorationImage(src=str(source), fit=ft.BoxFit.COVER)
+            if isinstance(media, _BlurMedia):
+                media.set_source(str(source))
+            else:
+                media.image = ft.DecorationImage(src=str(source), fit=ft.BoxFit.COVER)
             media.update()
             if badge is not None:
                 badge.visible = False

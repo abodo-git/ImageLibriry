@@ -44,6 +44,9 @@ class ThumbWorker:
         self._lock = threading.Lock()
         self.made = 0
         self.failed = 0
+        # المصغرة الكاملة تُصنع فقط حين يعرض التطبيق الصور بنسبتها: وضع
+        # «مقصوص» لا يحتاجها، وصنعها له يكلّف قرصاً بلا فائدة.
+        self.fit_wanted = False
 
     # -- الواجهة ----------------------------------------------------------
 
@@ -63,7 +66,8 @@ class ThumbWorker:
 
     def request(self, entry: Entry) -> None:
         """يطلب مصغرة لصورة معروضة الآن: تتقدّم على كل ما في الطابور."""
-        if entry.has_thumbnail and entry.card_path is not None:
+        needs_fit = self.fit_wanted and self.library.fit_thumbnail(entry) is None
+        if entry.has_thumbnail and entry.card_path is not None and not needs_fit:
             return
         with self._lock:
             if entry.rel_path in self._queued:
@@ -149,6 +153,9 @@ class ThumbWorker:
                     if self.library.ensure_thumbnail(entry) is None:
                         self._report_failure(rel_path, "لم تُصنع المصغرة")
                     else:
+                        if self.fit_wanted:
+                            with contextlib.suppress(Exception):
+                                self.library.ensure_fit_thumbnail(entry)
                         self.made += 1
                         if self.on_ready is not None:
                             # الواجهة قد تكون أُغلقت في منتصف الدفعة
