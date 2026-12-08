@@ -13,6 +13,7 @@ import flet as ft
 from core import (
     Entry,
     describe_io_error,
+    event_count,
     format_date_ltr,
     isolate_ltr,
     parse_timestamp,
@@ -45,6 +46,12 @@ CARD_CAPTION_HEIGHT = 62
 # أقل مدة بين تحديثين لشريط التحذيرات أثناء تجهيز المصغرات: كل دفعة تغيّر
 # الرقم، وإعادة البناء مع كل صورة تُثقل الواجهة بلا فائدة.
 ALERT_REFRESH_SECONDS = 2.0
+
+# سقف رسائل الجلسة على الشريط: ثلاث تُعرض، وما زاد يُطوى في سطر يقول كم بقي
+# وزر يفتحه. والقائمة نفسها تُحفظ بعشرين، يُسقط الأقدم منها: جلسة طويلة لا
+# يجوز أن تحوّل الشريط إلى جدار نص يضيع فيه المهم.
+EVENT_ALERTS_SHOWN = 3
+EVENT_ALERTS_KEPT = 20
 
 
 # أسباب الفشل التي ترفعها PIL والمكتبة القياسية على مسار فك ترميز صورة.
@@ -160,7 +167,11 @@ class LibraryScreen(ScreenBase):
         self._thumb_failures = self.library.thumb_failure_map()
         # أحداث الجلسة (ترقية، سجل حذف، خطأ إقلاع): تُنسخ مرة إلى الشاشة،
         # ولا تُمحى بإعادة بناء. أما ما يصف حالة فيُقرأ من المكتبة كل بناء.
-        self._event_notices: list[str] = []
+        # القائمة تعيش الجلسة، وهذه الشاشة تُبنى من جديد عند كل عودة من
+        # التفاصيل: بلا هذا الشرط كانت العودة تمحو كل حدث جرى قبلها.
+        if not hasattr(self, "_event_notices"):
+            self._event_notices: list[str] = []
+            self._events_expanded = False
         self._absorb_notices()
         self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
         self._alerts_area.visible = bool(self._alerts_area.controls)
@@ -284,15 +295,6 @@ class LibraryScreen(ScreenBase):
                     ),
                 )
             )
-        if self.library.corrupt_index_notice:
-            alerts.append(
-                self._alert(
-                    self.library.corrupt_index_notice,
-                    bgcolor="#FEF2F2",
-                    color="#991B1B",
-                    icon=ft.Icons.STORAGE_OUTLINED,
-                )
-            )
         trouble = getattr(self.library.last_scan, "trouble", None)
         if trouble:
             alerts.append(
@@ -310,7 +312,27 @@ class LibraryScreen(ScreenBase):
                 )
             )
         self._absorb_notices()
-        for notice in list(self._event_notices):
+        if self._events_expanded:
+            shown = list(self._event_notices)
+        else:
+            shown = self._event_notices[-EVENT_ALERTS_SHOWN:]
+        hidden = len(self._event_notices) - len(shown)
+        if hidden > 0:
+            alerts.append(
+                self._alert(
+                    f"{event_count(hidden)} أخرى في هذه الجلسة لم تُعرض.",
+                    bgcolor="#EFF6FF",
+                    color="#1E3A8A",
+                    icon=ft.Icons.MORE_HORIZ,
+                    action=ft.TextButton(
+                        "عرضها",
+                        icon=ft.Icons.UNFOLD_MORE,
+                        on_click=lambda _event: self._expand_events(),
+                        style=ft.ButtonStyle(color="#1E3A8A"),
+                    ),
+                )
+            )
+        for notice in shown:
             alerts.append(
                 self._alert(
                     notice,
@@ -338,6 +360,22 @@ class LibraryScreen(ScreenBase):
             notice = self.library.notices.pop(0)
             if notice not in self._event_notices:
                 self._event_notices.append(notice)
+        corrupt = self.library.corrupt_index_notice
+        if corrupt:
+            # تقرير الفهرس التالف حدث جلسة لا حالة: بعد نقله وبناء فهرس جديد
+            # لم يعد الشرط قائماً، وما بقي أنه وقع. يُنقل مرة واحدة، فيبقى بعد
+            # إعادة البناء، ويُخفى بقرار المستخدم - ويعود في التشغيل القادم إن
+            # تكرر التلف، لأن كل فتح يقرأ حالته من جديد.
+            self.library.corrupt_index_notice = None
+            if corrupt not in self._event_notices:
+                self._event_notices.append(corrupt)
+        if len(self._event_notices) > EVENT_ALERTS_KEPT:
+            del self._event_notices[: len(self._event_notices) - EVENT_ALERTS_KEPT]
+
+    def _expand_events(self) -> None:
+        """يعرض ما تجاوز السقف: الطي يحفظ مكان التنبيه المهم، لا يخفيه."""
+        self._events_expanded = True
+        self._refresh_alerts()
 
     def _dismiss_notice(self, notice: str) -> None:
         """الإخفاء قرار المستخدم: لا تُزال الرسالة إلا بضغطه."""

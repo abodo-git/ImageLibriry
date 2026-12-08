@@ -482,6 +482,13 @@ def file_count(count: int) -> str:
     )
 
 
+def event_count(count: int) -> str:
+    """عدد أحداث الجلسة: حدث واحد، حدثان، 3 أحداث، 11 حدثاً."""
+    return arabic_count(
+        count, one="حدث واحد", two="حدثان", few="أحداث", many="حدثاً", zero="لا أحداث"
+    )
+
+
 def preview_count(count: int) -> str:
     """عدد المعاينات المؤقتة: معاينة واحدة، معاينتان، 3 معاينات، 11 معاينة."""
     return arabic_count(

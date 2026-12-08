@@ -97,3 +97,95 @@ def test_a_one_off_event_stays_until_the_user_hides_it(tmp_path: Path) -> None:
     finally:
         instance.thumbs.stop()
         library.close()
+
+
+def test_a_dismissed_corrupt_report_comes_back_when_it_happens_again(
+    tmp_path: Path,
+) -> None:
+    """الإخفاء لا يُعلّم التطبيق الصمت: تلف جديد في تشغيل لاحق يظهر من جديد.
+
+    مكتبة يتلف فهرسها مرتين تقول شيئاً عن القرص أو الملف، ودفن ذلك بسبب
+    إخفاء واحد هو أسوأ ما يمكن أن يفعله زر.
+    """
+    root = library_with_one_photo(tmp_path)
+    break_index(root)
+    library = Library(root=root, scan_now=True)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        assert "تالف" in texts(instance.root.content)
+        notice = next(text for text in instance._event_notices if "تالف" in text)
+        instance._dismiss_notice(notice)
+        assert "تالف" not in texts(instance.root.content)
+        instance._refresh_alerts()
+        assert "تالف" not in texts(instance.root.content), "عاد بعد الإخفاء"
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+    # التشغيل التالي: الفهرس تلف مرة أخرى
+    break_index(root)
+    again = Library(root=root, scan_now=True)
+    second = app_module.ImageLibraryApp(FakePage(), library=again, auto_scan=False)
+    try:
+        assert "تالف" in texts(second.root.content), "أخفى التطبيق تلفاً جديداً"
+    finally:
+        second.thumbs.stop()
+        again.close()
+
+
+def test_the_bar_shows_three_events_and_folds_the_rest(tmp_path: Path) -> None:
+    root = library_with_one_photo(tmp_path)
+    library = Library(root=root, scan_now=True)
+    for index in range(5):
+        library.notices.append(f"حدث رقم {index + 1} في هذه الجلسة.")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        said = texts(instance.root.content)
+        assert "حدث رقم 5" in said
+        assert "حدث رقم 1" not in said, "القديم يبقى على الشريط بلا سقف"
+        assert "حدثان" in said and "لم تُعرض" in said
+        instance._expand_events()
+        said = texts(instance.root.content)
+        assert "حدث رقم 1" in said and "حدث رقم 5" in said
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_the_session_list_keeps_twenty_and_drops_the_oldest(tmp_path: Path) -> None:
+    root = library_with_one_photo(tmp_path)
+    library = Library(root=root, scan_now=True)
+    for index in range(25):
+        library.notices.append(f"حدث رقم {index + 1} في هذه الجلسة.")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        assert len(instance._event_notices) == 20
+        assert instance._event_notices[-1] == "حدث رقم 25 في هذه الجلسة."
+        assert instance._event_notices[0] == "حدث رقم 6 في هذه الجلسة."
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_an_event_survives_leaving_the_screen_and_coming_back(tmp_path: Path) -> None:
+    """العودة من التفاصيل تعيد بناء الشاشة: الحدث يبقى، لا يُمحى بالتنقّل.
+
+    هذا مسار المستخدم الحقيقي - يفتح صورة ويرجع - وليس إعادة بناء اصطناعية.
+    """
+    root = library_with_one_photo(tmp_path)
+    library = Library(root=root, scan_now=True)
+    library.notices.append("تم نقل بيانات صورة واحدة من library.json إلى الفهرس.")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        assert "library.json" in texts(instance.root.content)
+        entry = library.all_entries()[0]
+        instance.show_detail(entry)
+        instance.show_library()
+        assert "library.json" in texts(instance.root.content), "ضاع الحدث بالتنقّل"
+    finally:
+        instance.thumbs.stop()
+        library.close()
