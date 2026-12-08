@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
 
 # نسبة العرض المتاحة التي يقبلها الصف الأخير قبل أن يُترك قصيراً بدل أن يتمدد.
 MAX_LAST_STRETCH = 1.0
@@ -77,3 +80,44 @@ def _aspect(value: float) -> float:
     if number <= 0:
         return 1.0
     return number
+
+
+def aspect_from_file(path: Path) -> float:
+    """نسبة العرض إلى الارتفاع من رأس الملف وحده.
+
+    PIL يقرأ المقاس من الترويسة ولا يفكّ ترميز الصورة، فالسؤال عن نسبة ثلاثين
+    صورة على الشاشة رخيص. وما لا يُقرأ يُعامل كمربع: صورة تالفة لا تُخرج صفاً
+    بعرض لا نهائي.
+    """
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+    except (OSError, ValueError):
+        return 1.0
+    if width <= 0 or height <= 0:
+        return 1.0
+    return width / height
+
+
+class AspectCache:
+    """نسب الصور كما عُرضت آخر مرة، تُقرأ مرة واحدة وتُقرأ ثانية إن تغيّر الملف."""
+
+    def __init__(self) -> None:
+        self._values: dict[str, tuple[float, float]] = {}
+        self.reads = 0
+
+    def aspect(self, key: str, path: Path) -> float:
+        try:
+            stamp = path.stat().st_mtime
+        except OSError:
+            return 1.0
+        hit = self._values.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        value = aspect_from_file(path)
+        self.reads += 1
+        self._values[key] = (stamp, value)
+        return value
+
+    def forget(self, key: str) -> None:
+        self._values.pop(key, None)

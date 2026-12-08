@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import pytest
+from PIL import Image
 
-from ui.justified import pack_rows
+from ui.justified import AspectCache, aspect_from_file, pack_rows
 
 WIDTH = 1000.0
 TARGET = 180.0
@@ -61,3 +62,26 @@ def test_nothing_in_nothing_out() -> None:
     assert pack_rows([], WIDTH, TARGET, GAP) == []
     assert pack_rows([1.0], 0.0, TARGET, GAP) == []
     assert pack_rows([1.0], WIDTH, 0.0, GAP) == []
+
+
+def test_the_aspect_comes_from_the_file_header(tmp_path) -> None:
+    wide = tmp_path / "wide.jpg"
+    Image.new("RGB", (400, 100), (10, 20, 30)).save(wide)
+    assert aspect_from_file(wide) == pytest.approx(4.0)
+    assert aspect_from_file(tmp_path / "missing.jpg") == 1.0
+
+
+def test_the_cache_reads_each_file_once_and_rereads_after_a_change(tmp_path) -> None:
+    picture = tmp_path / "one.jpg"
+    Image.new("RGB", (300, 100), (10, 20, 30)).save(picture)
+    cache = AspectCache()
+    assert cache.aspect("one", picture) == pytest.approx(3.0)
+    assert cache.aspect("one", picture) == pytest.approx(3.0)
+    assert cache.reads == 1, "الصورة قُرئت مرتين في الرسمة نفسها"
+
+    Image.new("RGB", (100, 300), (10, 20, 30)).save(picture)
+    import os
+
+    os.utime(picture, (picture.stat().st_atime, picture.stat().st_mtime + 5))
+    assert cache.aspect("one", picture) == pytest.approx(1 / 3)
+    assert cache.reads == 2, "المصغرة تغيّرت والنسبة القديمة بقيت"
