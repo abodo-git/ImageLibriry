@@ -145,6 +145,17 @@ def test_above_a_hundred_the_panel_says_in_words_what_will_happen() -> None:
     assert view.batch_note.value == ""
 
 
+def test_a_fast_machine_does_not_read_as_zero_milliseconds() -> None:
+    """زمن صغير حقيقي لا يُعرض «0.0»: الرقم إما حقيقي أو لا يُقال."""
+    settings = SearchSettings(batch=100, budget_seconds=0, results=24, originals=False)
+    text = measure_text(
+        {"photos": 20, "thumb_ms": 0.04, "original_ms": 0.6, "rows_per_second": 9000000.0},
+        settings,
+    )
+    assert "0.04" in text and "0.60" in text
+    assert "0.0 مللي" not in text
+
+
 def test_the_line_says_which_limit_is_in_force() -> None:
     """سطر واحد: الدفعة، وهل هناك حدّ زمني، وهل التحقق من الأصل."""
     fast = SearchSettings(batch=100, budget_seconds=0, results=24, originals=False)

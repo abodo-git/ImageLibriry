@@ -818,18 +818,20 @@ def measure_device(index: TileIndex, photos: int = 20) -> dict[str, float]:
                 (index.library.thumbnail_path_for(rel_path), thumb_times),
                 (index.library.data_dir / rel_path, original_times),
             ):
-                started = time.monotonic()
+                # نانوثانية لا ثانية: ساعة ويندوز قد تكون خشنة (نحو 15.6 مللي)،
+                # فقياس بالميلي ثانية أعطى صفراً على مُشغّل ويندوز، أي رقماً كاذباً.
+                started = time.perf_counter_ns()
                 image = _open_rgb(path, max_side=VERIFY_SOURCE)
                 if image is not None:
-                    bucket.append((time.monotonic() - started) * 1000.0)
+                    bucket.append((time.perf_counter_ns() - started) / 1_000_000.0)
     rows = [int(row[0]) for row in db.execute("SELECT hash FROM tiles LIMIT 20000")]
     rate = 0.0
     if rows:
         query = dhash(Image.new("RGB", (64, 64), (90, 40, 20)))
-        started = time.monotonic()
+        started = time.perf_counter_ns()
         for value in rows:
             distance(query, from_db(value))
-        passed = time.monotonic() - started
+        passed = (time.perf_counter_ns() - started) / 1_000_000_000.0
         rate = len(rows) / passed if passed > 0 else 0.0
     return {
         "photos": float(min(len(thumb_times), len(original_times))),

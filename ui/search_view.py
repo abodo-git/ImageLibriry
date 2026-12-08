@@ -71,6 +71,11 @@ def in_force_text(settings: SearchSettings) -> str:
     return isolate_rtl(f"الآن: {batch}، {budget}{originals}.")
 
 
+def _ms(value: float) -> str:
+    """زمن بالمللي ثانية لا يُقرأ صفراً وهو ليس صفراً."""
+    return f"{value:.2f}" if value < 1 else f"{value:.1f}"
+
+
 def measure_text(measured: dict, settings: SearchSettings | None) -> str:
     """ما قِيس على الجهاز، وسبب الأرقام التلقائية، بكلام يُفهم لا بأسماء داخلية."""
     thumb = float(measured.get("thumb_ms", 0.0) or 0.0)
@@ -87,8 +92,8 @@ def measure_text(measured: dict, settings: SearchSettings | None) -> str:
     else:
         budget = "ولم أضع حدّاً زمنياً لأن الجهاز سريع بما يكفي."
     return isolate_rtl(
-        f"قِست على {photo_count(photos)} من صورك: فتح المصغرة {thumb:.1f} مللي، "
-        f"وفتح الأصل {original:.1f} مللي، ومقارنة {rows:,.0f} بصمة في الثانية. "
+        f"قِست على {photo_count(photos)} من صورك: فتح المصغرة {_ms(thumb)} مللي، "
+        f"وفتح الأصل {_ms(original)} مللي، ومقارنة {rows:,.0f} بصمة في الثانية. "
         f"ثانية واحدة تسع نحو {photo_count(per_second)}، فاخترت دفعة "
         f"{photo_count(batch)}، {budget}"
     )
