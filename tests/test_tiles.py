@@ -121,3 +121,21 @@ def test_pearson_rejects_what_dhash_accepts() -> None:
     right = Image.new("RGB", left.size, (40, 60, 90))
     assert tiles.pearson(left, right) < tiles.VERIFY_R
     assert tiles.pearson(left, left) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_an_exact_drag_reports_the_whole_photo_not_half(library: Library) -> None:
+    """سحب يطابق الصورة تماماً يقول «الصورة كاملة»، لا النصف.
+
+    البصمة الكاملة تكون أبعد من بصمة النصف في بعض الصور، فلو حُفظ أفضل
+    ثلاثة مواضع عموماً لخرجت البلاطة الكاملة من التحقق وأُعلن النصف فائزاً.
+    """
+    index = tiles.TileIndex(library)
+    index.index_all()
+    source = patterned(2)
+    matches = index.search(source, limit=4)
+    assert matches
+    best = matches[0]
+    assert best.rel_path.endswith("photo-2.jpg")
+    assert best.level == 0, f"المستوى الفائز {best.level} بدل الصورة كاملة"
+    assert best.percent == 100
+    assert best.correlation >= 0.99

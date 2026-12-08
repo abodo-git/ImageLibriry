@@ -34,6 +34,10 @@ VERIFY_R = 0.85
 VERIFY_SIZE = 32
 # أصغر نسبة من الصورة يمكن أن تُطابق: مستوى الربع، ناقص هامش التحقق.
 SMALLEST_SHARE = LEVELS[-1]
+# نسخة الوصف: تتغيّر إذا تغيّر من أين تُحسب البلاطات أو كيف. بلاطات محسوبة
+# بوصف قديم تُنتج مستويات خاطئة بصمت (قيس: بلاطات من مصغرة مربعة جعلت سحباً
+# كاملاً يُعلن النصف)، فتُمسح مرة واحدة عند اختلاف النسخة.
+TILE_VERSION = 2
 # أقصى ضلع للصورة التي تُحسب منها البلاطات: أكبر من المصغرة الكاملة، وأصغر
 # من أن يكلّف فكّ ترميز صورة كاملة لكل صورة في المكتبة.
 FIT_SOURCE = 640
@@ -47,6 +51,9 @@ CREATE TABLE IF NOT EXISTS tiles (
     PRIMARY KEY (rel_path, level, pos)
 );
 CREATE INDEX IF NOT EXISTS tiles_level ON tiles(level, hash);
+CREATE TABLE IF NOT EXISTS tile_version (
+    version INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tile_index_state (
     rel_path TEXT PRIMARY KEY,
     mtime    REAL NOT NULL,
@@ -201,6 +208,17 @@ class TileIndex:
         # المسار يُقرأ مرة واحدة على خيط البناء: قراءته من خيط آخر تلمس
         # الاتصال نفسه، وهو ما يرفضه sqlite.
         self.db_path = self._detect_path()
+        self._check_version()
+
+    def _check_version(self) -> None:
+        row = self.conn.execute("SELECT version FROM tile_version").fetchone()
+        if row is not None and int(row[0]) == TILE_VERSION:
+            return
+        with self.conn:
+            self.conn.execute("DELETE FROM tiles")
+            self.conn.execute("DELETE FROM tile_index_state")
+            self.conn.execute("DELETE FROM tile_version")
+            self.conn.execute("INSERT INTO tile_version(version) VALUES(?)", (TILE_VERSION,))
 
     def _detect_path(self) -> str | None:
         for row in self.conn.execute("PRAGMA database_list"):
@@ -333,35 +351,30 @@ class TileIndex:
         الاستعلامات تُقارن في المرور نفسه بدل مسحة لكل مقاس.
         """
         queries = [dhash(region) for region in regions]
-        # لكل صورة أفضل ثلاثة مواضع: السحب اليدوي لا يطابق حدّ البلاطة تماماً،
-        # فالتحقق يجرب أكثر من مستطيل ويأخذ أفضل ارتباط.
-        best: dict[str, list[tuple[int, int, int, int]]] = {}
+        # أفضل موضع لكل استعلام على حدة، لا أفضل ثلاثة عموماً: الاستعلام
+        # الكامل قد يبقى خارج الثلاثة لأن بصمته أبعد، فلا يُتحقق منه أبداً،
+        # فيُعلن النصف فائزاً لسحب يطابق الصورة كلها.
+        best: dict[str, dict[int, tuple[int, int, int, int]]] = {}
         cursor = self._db().execute("SELECT level, pos, hash, rel_path FROM tiles")
         for level, pos, value, rel_path in cursor:
             stored = from_db(int(value))
-            gap = bits + 1
-            which = 0
             for index, query in enumerate(queries):
-                candidate = distance(query, stored)
-                if candidate < gap:
-                    gap = candidate
-                    which = index
-            if gap > bits:
-                continue
-            found = best.setdefault(rel_path, [])
-            found.append((gap, level, pos, which))
-            if len(found) > 3:
-                found.sort()
-                del found[3:]
+                gap = distance(query, stored)
+                if gap > bits:
+                    continue
+                found = best.setdefault(rel_path, {})
+                current = found.get(index)
+                if current is None or gap < current[0]:
+                    found[index] = (gap, level, pos, index)
         if not best:
             return []
         ordered = sorted(
-            ((rel_path, min(hits)[0]) for rel_path, hits in best.items()),
+            ((rel_path, min(hits.values())[0]) for rel_path, hits in best.items()),
             key=lambda item: item[1],
         )
         matches: list[RegionMatch] = []
         for rel_path, _gap in ordered[: max(limit * 4, limit)]:
-            checked = self._verify(regions, rel_path, sorted(best[rel_path]))
+            checked = self._verify(regions, rel_path, sorted(best[rel_path].values()))
             if checked is not None:
                 matches.append(checked)
             if len(matches) >= limit:

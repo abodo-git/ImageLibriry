@@ -1419,6 +1419,7 @@ class LibraryScreen(ScreenBase):
             index,
             on_pick=self._on_capture_pick,
             indexing=lambda: bool(getattr(self, "tile_indexing", False)),
+            on_ui=self.on_ui_thread,
         )
         overlay.on_close = self._close_capture
         self._capture_overlay = overlay

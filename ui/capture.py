@@ -46,6 +46,7 @@ class CaptureOverlay:
         desktop_provider: Callable[[], tuple[Any, capture.Layout]] | None = None,
         pointer_reader: Callable[[], tuple[int, int, bool] | None] | None = None,
         indexing: Callable[[], bool] | None = None,
+        on_ui: Callable[[Callable[[], None]], None] | None = None,
         interval: float = POLL_SECONDS,
     ) -> None:
         self.page = page
@@ -55,6 +56,9 @@ class CaptureOverlay:
         self.desktop_provider = desktop_provider or self._grab_desktop
         self.pointer_reader = pointer_reader or capture.read_pointer
         self.indexing = indexing or (lambda: False)
+        # كل ما يلمس الشاشة يمر من خيط الواجهة: تحديث من خيط القراءة لا يصل
+        # إلى الشاشة أصلاً (قيس: الشريط والنتائج بقيا مخفيين).
+        self.on_ui = on_ui or (lambda callback: callback())
         self.interval = interval
         self.desktop: Any = None
         self.layout: capture.Layout | None = None
@@ -298,11 +302,10 @@ class CaptureOverlay:
         self.stop()
 
     def _update(self) -> None:
-        """تحديث من خيط القراءة.
+        """الرسم على خيط الواجهة، لا على خيط القراءة."""
+        self.on_ui(self._paint)
 
-        ``page.update`` وحده لم يُظهر شريط النتائج: عنصر ظهر الآن يحتاج
-        تحديثه هو، وإلا بقي في الشجرة بلا رسم.
-        """
+    def _paint(self) -> None:
         with contextlib.suppress(Exception):
             self.status.update()
         with contextlib.suppress(Exception):
