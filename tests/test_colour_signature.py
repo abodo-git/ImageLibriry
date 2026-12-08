@@ -241,8 +241,13 @@ def test_a_library_of_forty_finds_the_five_pairs_and_nothing_else(
             assert found[0][1] <= strict, f"{left}: المسافة {found[0][1]:.1f}"
         for path in singles:
             rel = f"d/{path.name}"
-            near = [pair for pair in library.similar_by_colour(rel) if pair[1] <= strict]
+            found = library.similar_by_colour(rel)
+            near = [pair for pair in found if pair[1] <= strict]
             assert near == [], (rel, near)
+            # العتبة تحدّ ما يُعرض: لو عادت المكتبة كلها لكل صورة لمرّ
+            # «لا شيء قريب» بينما القائمة فيها تسعة وثلاثون اسماً.
+            assert all(distance <= COLOUR_THRESHOLD_DEFAULT for _member, distance in found)
+            assert len(found) <= 5, (rel, len(found))
 
         # صورة بلا بصمة: لا نتيجة، ولا خطأ - وهذا ما يبدو عليه نصف حساب
         left, right = pairs[0]
