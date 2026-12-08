@@ -19,7 +19,7 @@ from test_tiles import patterned
 import capture
 import tiles
 from core import Library
-from ui.capture import CaptureOverlay, share_text
+from ui.capture import BLANK, CaptureOverlay, share_text
 
 
 @pytest.fixture()
@@ -155,16 +155,43 @@ def test_a_failed_desktop_grab_is_a_message_in_the_bar(index: tiles.TileIndex) -
     assert instance.status.value == capture.CaptureError.MESSAGES["grab_failed"]
 
 
-def test_closing_deletes_the_frozen_image_and_reports_it(index: tiles.TileIndex) -> None:
+def test_the_frozen_screen_travels_as_bytes_not_a_path(index: tiles.TileIndex) -> None:
+    """مسار ويندوز يحمل شرطات مائلة عكسية فلا تُحمَّل الصورة، ويظهر حقل رمادي.
+
+    كانت الصورة تُكتب في ملف ويُمرَّر مساره، ثم يُحذف عند الإغلاق. الآن تُسلَّم
+    بايتات PNG، فلا مسار يُفسَّر ولا ملف يبقى على القرص.
+    """
     desktop, _rect = desktop_with(patterned(1))
     closed: list[bool] = []
     instance = overlay_for(index, desktop, lambda: None)
     instance.on_close = lambda: closed.append(True)
-    path = instance.temp_path
-    assert path is not None and path.exists()
+    assert instance.image.src[:8] == b"\x89PNG\r\n\x1a\n"
     instance.stop()
-    assert not path.exists()
+    assert instance.image.src == b""
     assert closed == [True]
+
+
+def test_the_overlay_is_sized_from_the_screen_not_from_the_image(index: tiles.TileIndex) -> None:
+    """صورة أصغر من الشاشة لا تُصغّر السطح: المستخدم يسحب على الشاشة كلها."""
+    small = Image.new("RGB", (600, 400), (245, 246, 251))
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    instance = CaptureOverlay(
+        FakePage(),
+        index,
+        desktop_provider=lambda: (small, layout),
+        pointer_reader=lambda: None,
+    )
+    root = instance.start(autostart=False)
+    assert (root.width, root.height) == (1200.0, 850.0)
+
+
+def test_a_blank_grab_is_named_and_leaves_the_screen_draggable(index: tiles.TileIndex) -> None:
+    """تصوير رمادي: جملة صريحة، وبلا صورة، والسحب يبقى على الشاشة الحيّة."""
+    grey = Image.new("RGB", (1200, 850), (98, 98, 100))
+    instance = overlay_for(index, grey, lambda: None)
+    assert instance.status.value == BLANK
+    assert instance.image.src == b""
+    assert (instance.root.width, instance.root.height) == (1200.0, 850.0)
 
 
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:

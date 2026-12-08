@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
-import tempfile
+import io
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +27,10 @@ POLL_SECONDS = 0.03
 # الإخفاء يصل إلى المركّب في الرسم التالي، وتصويرٌ قبل ذلك يُصوّر النافذة ظاهرة.
 HIDE_SETTLE_SECONDS = 0.6
 PREPARING = "أجهّز الشاشة…"
+BLANK = (
+    "لم أستطع تصوير الشاشة: الصورة وصلت رمادية. السحب يعمل على الشاشة كما هي، "
+    "وأصوّر ما تسحبه وقت الإفلات."
+)
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
 # علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
 MATCH_MARK = "#2563EB"
@@ -71,7 +74,7 @@ class CaptureOverlay:
         self.layout: capture.Layout | None = None
         self.mapper: capture.WindowMapper | None = None
         self.tracker = capture.DragTracker()
-        self.temp_path: Path | None = None
+        self._desktop_blank = False
         self.selection = ft.Container(
             left=0,
             top=0,
@@ -211,6 +214,12 @@ class CaptureOverlay:
         self._worker.start()
         return self.root
 
+    def _encoded(self) -> bytes:
+        """صورة الشاشة كما تُسلَّم للواجهة: بايتات PNG في الذاكرة، بلا ملف."""
+        buffer = io.BytesIO()
+        self.desktop.save(buffer, format="PNG")
+        return buffer.getvalue()
+
     def _grab_then_ready(self, window) -> None:
         """خيط التصوير: ينتظر اختفاء النافذة فعلاً، ثم يُكمل على خيط الواجهة."""
         time.sleep(HIDE_SETTLE_SECONDS)
@@ -233,15 +242,18 @@ class CaptureOverlay:
                 self.page.update()
             return
         self._show_window(window, True)
-        handle, name = tempfile.mkstemp(suffix=".png")
-        os.close(handle)
-        self.temp_path = Path(name)
-        self.desktop.save(self.temp_path)
-        self.image.src = str(self.temp_path)
+        # الصورة تُنقل كبايتات لا كمسار: مسار ويندوز يحمل شرطات مائلة عكسية،
+        # فلم تكن الصورة تُحمَّل أصلاً وظهر مكانها حقل رمادي هو خلفية الصفحة.
+        self._desktop_blank = tiles.region_is_flat(self.desktop)
+        self.image.src = b"" if self._desktop_blank else self._encoded()
         # الطبقة تملأ الشاشة كاملة، فتساوي صورة الشاشة بكسل ببكسل ولا يحتاج
         # تحويل المؤشر إلى تخمين. إن رفض النظام ملء الشاشة يبقى مقاس النافذة.
-        width = self.desktop.size[0]
-        height = self.desktop.size[1]
+        # المقاس من الشاشة لا من الصورة: صورة ناقصة أو رمادية لا تصغّر السطح
+        # الذي يسحب عليه المستخدم.
+        if self.layout is not None:
+            _left, _top, width, height = self.layout.union()
+        else:
+            width, height = self.desktop.size
         self._was_full_screen = bool(getattr(window, "full_screen", False))
         try:
             if window is None:
@@ -273,7 +285,11 @@ class CaptureOverlay:
             self.status.value = reason
             self.status.color = "#B91C1C"
             return
-        self.status.value = HINT
+        if self._desktop_blank:
+            self.status.value = BLANK
+            self.status.color = "#B91C1C"
+        else:
+            self.status.value = HINT
         self.page.update()
         self._stop.clear()
         if autostart:
@@ -303,15 +319,10 @@ class CaptureOverlay:
             self.page.update()
         with contextlib.suppress(Exception):
             self.page.on_keyboard_event = self._was_on_key
-        # الصورة تُفكّ عن الملف قبل حذفه: ويندوز يمنع حذف ملف ما زال مفتوحاً،
-        # فكان الإغلاق يرفع استثناءً ويترك ملفاً مؤقتاً في كل التقاط.
+        # لا ملف مؤقت أصلاً: الصورة في الذاكرة، فلا شيء يبقى على القرص بعد الإغلاق.
         with contextlib.suppress(Exception):
-            self.image.src = ""
+            self.image.src = b""
             self.page.update()
-        if self.temp_path is not None:
-            with contextlib.suppress(OSError):
-                self.temp_path.unlink(missing_ok=True)
-            self.temp_path = None
         if self.on_close is not None:
             self.on_close()
 
@@ -359,6 +370,9 @@ class CaptureOverlay:
         self.status.value = "أبحث…"
 
         def grabber(chosen: capture.Rect):
+            if self._desktop_blank:
+                # لا صورة مجمّدة تُقتطع: أصوّر ما سحبه من الشاشة وقت الإفلات.
+                return capture.grab(chosen)
             return self.desktop.crop(
                 (
                     chosen.left - origin_x,
