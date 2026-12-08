@@ -14,6 +14,7 @@ import flet as ft
 
 from core import (
     BASE_DIR,
+    COLOUR_THRESHOLD_DEFAULT,
     Entry,
     Library,
     SingleInstance,
@@ -120,6 +121,10 @@ class ImageLibraryApp(
             on_failed=self._on_thumb_failed,
         )
         self._thumb_failures: dict[str, str] = {}
+        # حد التشابه اللوني: يبدأ من الافتراضي، ويغيّره المستخدم من شاشة
+        # التفاصيل. يبقى في هذه الجلسة، لا في ملف إعدادات لم يطلبه أحد.
+        self.colour_threshold = COLOUR_THRESHOLD_DEFAULT
+        self._colour_stop = threading.Event()
         self._alert_lock = threading.Lock()
         self._alert_last = 0.0
         self._alert_pending = False
@@ -147,6 +152,7 @@ class ImageLibraryApp(
         if not self.library.data_available:
             # بلا مجلد بيانات لا شيء يعمل: نعرض الطريقين فوراً بدل تحذير بلا زر.
             self.open_library_dialog(first_run=True)
+        self._start_colour_backfill()
         if auto_scan:
             self._start_background_scan()
 
@@ -180,6 +186,35 @@ class ImageLibraryApp(
     # ------------------------------------------------------------------
     # الفحص في الخلفية
     # ------------------------------------------------------------------
+
+    def _start_colour_backfill(self) -> None:
+        """يحسب البصمات اللونية الناقصة مرة واحدة في الخلف.
+
+        المكتبة القائمة قبل وجود العمود فيها آلاف الصور: الحساب هنا لا في
+        الإقلاع. ما لم تُحسب بصمته لا يظهر في التشابه، والشاشة تقول ذلك بدل
+        أن يبدو «لا شيء يشبهها».
+        """
+
+        def work() -> None:
+            try:
+                filled = self.library.fill_missing_colours(
+                    should_stop=self._colour_stop.is_set
+                )
+            except Exception as exc:  # pragma: no cover - يعتمد على القرص
+                message = failure_text("حساب بصمات الألوان", exc)
+                self.on_ui_thread(lambda: self._toast(message))
+                return
+            if filled:
+                self.on_ui_thread(
+                    lambda: self._toast(
+                        f"حُسبت بصمة الألوان لـ{photo_count(int(filled))}"
+                    )
+                )
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة بلا خيوط: لا شيء يمنع الشاشة
+            return
+        runner(work)
 
     def _start_background_scan(self) -> None:
         """يفحص Data بعد ظهور الشاشة، بدل تعطيل الإقلاع على آلاف الملفات."""

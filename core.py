@@ -46,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from PIL import Image, ImageOps
 
@@ -794,7 +794,7 @@ def colour_signature(path: Path) -> bytes | None:
                 (COLOUR_GRID, COLOUR_GRID), Image.Resampling.BOX
             )
             cells = [
-                small.getpixel((column, row))
+                cast(tuple[int, int, int], small.getpixel((column, row)))
                 for row in range(COLOUR_GRID)
                 for column in range(COLOUR_GRID)
             ]

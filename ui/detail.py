@@ -9,6 +9,9 @@ from PIL import Image
 
 import core
 from core import (
+    COLOUR_THRESHOLD_DEFAULT,
+    COLOUR_THRESHOLD_MAX,
+    COLOUR_THRESHOLD_MIN,
     Entry,
     format_date_ltr,
     photo_count,
@@ -28,9 +31,10 @@ class DetailScreen(ZoomPane, ScreenBase):
     """شاشة التفاصيل وما يفتح منها: التسمية، الحذف، النقل، وربط التكرار."""
 
     # ارتفاع محفوظ أسفل الصورة: سطر العنوان، سطر التحذير إن وُجد، صف التكبير،
-    # وبطاقة المعلومات بأزرارها. الصورة تأخذ ما بقي، فلا تدفع الأزرار خارج
-    # النافذة على شاشة قصيرة.
-    DETAIL_RESERVED_HEIGHT = 420
+    # وبطاقة المعلومات بأزرارها وشريط التشابه اللوني. الصورة تأخذ ما بقي، فلا
+    # تدفع الأزرار خارج النافذة على شاشة قصيرة، ولا تُقصّ عند 1x.
+    # قيس على إطار 1240x913: البطاقة مع الشريط تستهلك نحو 500 بكسل.
+    DETAIL_RESERVED_HEIGHT = 520
 
     # آخر موضع للمؤشر على الصورة، ونقطة بداية السحب: تُعلن هنا لأن الشاشة
     # تُعاد بناؤها عند وصول المعاينة، فالحالة لا تُفترض موجودة.
@@ -217,6 +221,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                         spacing=10,
                     ),
                     *duplicate_section,
+                    *self._similar_strip(entry),
                 ],
                 spacing=14,
                 tight=True,
@@ -645,6 +650,103 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
         self.page.show_dialog(dialog)
 
+    def _similar_strip(self, entry: Entry) -> list[ft.Control]:
+        """ما يشبه هذه الصورة في اللون، في قسمه وحده.
+
+        ليست «مكررة»: صورتان متقاربتان في اللون قد تكونان صورتين مختلفتين
+        تماماً. لا شيء هنا يُحدَّد تلقائياً، ولا زر جماعي يصل إليه.
+        """
+        threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
+        found = self.library.similar_by_colour(entry.rel_path, threshold=threshold)
+        chips = [
+            self._similar_chip(other, distance)
+            for member, distance in found[:12]
+            for other in [self.library.entries.get(member)]
+            if other is not None
+        ]
+        if self.library.colour_of(entry.rel_path) is None:
+            note = "لم تُحسب بصمة هذه الصورة بعد؛ تُحسب في الخلف وتظهر هنا بعدها."
+        elif not chips:
+            note = f"لا صورة أخرى داخل حد التشابه ({threshold:.0f})."
+        else:
+            note = "تشابه لوني لا تكرار: الصورة ليست نسخة من هذه بالضرورة."
+        return [
+            ft.Divider(height=1, color=BORDER),
+            ft.Row(
+                [
+                    ft.Icon(ft.Icons.PALETTE_OUTLINED, size=16, color=MUTED),
+                    ft.Text(
+                        "تشبهها في اللون"
+                        + (f" ({photo_count(len(chips))})" if chips else ""),
+                        size=12,
+                        weight=ft.FontWeight.W_600,
+                        color=TEXT,
+                    ),
+                    ft.Container(expand=True),
+                    ft.Text("حد التشابه", size=11, color=MUTED),
+                    ft.Slider(
+                        min=COLOUR_THRESHOLD_MIN,
+                        max=COLOUR_THRESHOLD_MAX,
+                        divisions=int(COLOUR_THRESHOLD_MAX - COLOUR_THRESHOLD_MIN),
+                        value=threshold,
+                        label="{value}",
+                        width=180,
+                        on_change_end=self._set_colour_threshold,
+                    ),
+                    ft.Text(f"{threshold:.0f}", size=11, color=MUTED, width=22),
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Text(note, size=11, color=MUTED),
+            # صف واحد يتمرر أفقياً: بطاقة التفاصيل تنمو مع كل سطر، وسطران
+            # من الصور يدفعان أزرار الحذف والنقل خارج الشاشة القصيرة.
+            *(
+                [ft.Row(chips, spacing=8, height=52, scroll=ft.ScrollMode.AUTO)]
+                if chips
+                else []
+            ),
+        ]
+
+    def _similar_chip(self, other: Entry, distance: float) -> ft.Control:
+        """صورة قريبة في اللون: تُفتح عند الضغط، ولا تُحدَّد بشيء."""
+        source = str(other.thumb_path) if other.has_thumbnail else str(other.path)
+        return ft.Container(
+            on_click=lambda _event, item=other: self.show_detail(item),
+            tooltip=f"المسافة اللونية {distance:.1f}",
+            bgcolor="#F8FAFC",
+            border=ft.Border.all(1, BORDER),
+            border_radius=10,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+            content=ft.Row(
+                [
+                    ft.Container(
+                        width=34,
+                        height=34,
+                        border_radius=8,
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
+                    ),
+                    ft.Text(
+                        other.name,
+                        size=11,
+                        color=TEXT,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        width=130,
+                    ),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
+
+    def _set_colour_threshold(self, event) -> None:
+        """الحد يراه المستخدم ويغيّره: الرقم ليس قراري أنا."""
+        self.colour_threshold = float(event.control.value)
+        if self.current is not None:
+            self.show_detail(self.current)
+
     def _duplicate_chip(self, other: Entry) -> ft.Control:
         source = str(other.thumb_path) if other.has_thumbnail else str(other.path)
         return ft.Container(
@@ -686,6 +788,57 @@ class DetailScreen(ZoomPane, ScreenBase):
                 tight=True,
             ),
         )
+
+    def _similar_in_link(self, entry: Entry) -> list[ft.Control]:
+        """قسم التشابه داخل نافذة الربط: بلا مربع اختيار وبلا تحديد جماعي.
+
+        من هنا يربط المستخدم ما يراه نسخة. ما يشبه لونياً يُعرض ليقرر، لا
+        ليُختار عنه: مربع اختيار واحد هنا يجعل «يشبه» و«نسخة» صفاً واحداً.
+        """
+        threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
+        found = self.library.similar_by_colour(entry.rel_path, threshold=threshold)
+        if not found:
+            return []
+        chips = [
+            self._similar_chip(other, distance)
+            for member, distance in found[:8]
+            for other in [self.library.entries.get(member)]
+            if other is not None
+        ]
+        if not chips:
+            return []
+        return [
+            ft.Container(
+                bgcolor="#F1F5F9",
+                border_radius=12,
+                padding=10,
+                content=ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                ft.Icon(ft.Icons.PALETTE_OUTLINED, size=14, color=MUTED),
+                                ft.Text(
+                                    f"تشبهها في اللون ({photo_count(len(chips))})"
+                                    " - ليست مكررة",
+                                    size=11,
+                                    weight=ft.FontWeight.W_600,
+                                    color=TEXT,
+                                ),
+                            ],
+                            spacing=6,
+                        ),
+                        ft.Text(
+                            "للعلم فقط: لا مربع اختيار هنا، والربط يبقى لما تختاره أنت.",
+                            size=10,
+                            color=MUTED,
+                        ),
+                        ft.Row(chips, wrap=True, spacing=8, run_spacing=8),
+                    ],
+                    spacing=6,
+                    tight=True,
+                ),
+            )
+        ]
 
     def _open_link_dialog(self, entry: Entry) -> None:
         group = self.library.duplicate_group_of(entry.rel_path) or []
@@ -789,6 +942,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                                 size=12,
                                 color=MUTED,
                             ),
+                            *self._similar_in_link(entry),
                             search_field,
                             list_view,
                             error_text,
