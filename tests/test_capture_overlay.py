@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -176,3 +178,94 @@ def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
 @pytest.mark.parametrize(("share", "text"), [(1.0, "الصورة كاملة"), (0.5, "50%"), (0.25, "25%")])
 def test_the_share_is_written_in_words(share: float, text: str) -> None:
     assert share_text(share) == text
+
+
+def test_the_shot_is_taken_while_the_app_window_is_hidden(index: tiles.TileIndex) -> None:
+    """البرنامج يخرج من الصورة قبل التقاطها، ويعود بعدها.
+
+    الصورة كانت تُلتقط والنافذة ظاهرة، ثم تملأ الشاشة، فيرى المستخدم برنامجه
+    بدل ما خلفه. المطلوب التقاط ما وراء النافذة، فتُخفى أولاً.
+    """
+    page = FakePage()
+    page.window.visible = True
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    seen: list[bool] = []
+
+    def provider():
+        seen.append(not bool(getattr(page.window, "visible", True)))
+        return Image.new("RGB", (1200, 850), (245, 246, 251)), layout
+
+    instance = CaptureOverlay(
+        page, index, desktop_provider=provider, pointer_reader=lambda: None
+    )
+    instance.start()
+    deadline = time.time() + 5
+    while instance.desktop is None and time.time() < deadline:
+        time.sleep(0.02)
+    try:
+        assert seen == [True], "التُقطت الصورة والنافذة ظاهرة: البرنامج نفسه في الصورة"
+        assert getattr(page.window, "visible", True) is True, "النافذة لم تعد بعد التصوير"
+    finally:
+        instance.stop()
+
+
+def test_a_failed_shot_still_brings_the_window_back(index: tiles.TileIndex) -> None:
+    """فشل التصوير لا يترك البرنامج مخفياً بلا طريق للعودة."""
+    page = FakePage()
+    page.window.visible = True
+
+    def provider():
+        raise capture.CaptureError("no_screen")
+
+    instance = CaptureOverlay(
+        page, index, desktop_provider=provider, pointer_reader=lambda: None
+    )
+    instance.start()
+    deadline = time.time() + 5
+    while instance.status.value == "أجهّز الشاشة…" and time.time() < deadline:
+        time.sleep(0.02)
+    assert getattr(page.window, "visible", True) is True, "بقيت النافذة مخفية بعد الفشل"
+    assert instance.status.value, "لا رسالة تشرح الفشل"
+
+
+def test_escape_cancels_the_capture_and_gives_the_screen_back(index: tiles.TileIndex) -> None:
+    """Esc طريق خروج من أي لحظة: لا شيء يُلتقط، والشاشة تعود كما كانت."""
+    page = FakePage()
+    page.window.full_screen = False
+    page.window.visible = True
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    closed: list[bool] = []
+    instance = CaptureOverlay(
+        page,
+        index,
+        desktop_provider=lambda: (Image.new("RGB", (1200, 850), (245, 246, 251)), layout),
+        pointer_reader=lambda: None,
+    )
+    instance.on_close = lambda: closed.append(True)
+    instance.start(autostart=False)
+    assert page.window.full_screen is True, "الطبقة لم تُفتح أصلاً"
+    instance.page.on_keyboard_event(SimpleNamespace(key="Escape"))
+    assert closed == [True], "Esc لم يُغلق الطبقة"
+    assert page.window.full_screen is False, "الشاشة لم تعد من ملء الشاشة"
+    assert page.window.visible is True, "النافذة لم تعد ظاهرة"
+    assert page.on_keyboard_event is None, "معالج المفاتيح بقي على الطبقة"
+
+
+def test_escape_mid_drag_leaves_nothing_behind(index: tiles.TileIndex) -> None:
+    """الإلغاء وسط السحب لا يترك نتيجة تُرسم على طبقة أُغلقت."""
+    page = FakePage()
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    pointer = {"x": 100, "y": 100, "down": True}
+    instance = CaptureOverlay(
+        page,
+        index,
+        desktop_provider=lambda: (Image.new("RGB", (1200, 850), (245, 246, 251)), layout),
+        pointer_reader=lambda: (pointer["x"], pointer["y"], pointer["down"]),
+    )
+    instance.start(autostart=False)
+    instance.tick()
+    before = instance.status.value
+    instance.page.on_keyboard_event(SimpleNamespace(key="Escape"))
+    instance.show(capture.Outcome("found", capture.Rect(100, 100, 200, 200), [], "", 0.5))
+    assert instance.status.value == before, "رُسمت نتيجة بعد الإلغاء"
+    assert instance.results_box.visible is False

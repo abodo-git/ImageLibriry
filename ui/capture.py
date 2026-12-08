@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,9 @@ from core import result_count
 from ui.theme import ACCENT, BORDER, CARD, MUTED, TEXT
 
 POLL_SECONDS = 0.03
+# الإخفاء يصل إلى المركّب في الرسم التالي، وتصويرٌ قبل ذلك يُصوّر النافذة ظاهرة.
+HIDE_SETTLE_SECONDS = 0.6
+PREPARING = "أجهّز الشاشة…"
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
 # علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
 MATCH_MARK = "#2563EB"
@@ -125,7 +130,7 @@ class CaptureOverlay:
                             ft.Text("التقاط", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
                             self.status,
                             ft.Container(expand=True),
-                            ft.TextButton("إلغاء", on_click=lambda _event: self.stop()),
+                            ft.TextButton("إلغاء", on_click=lambda _event: self.cancel()),
                         ],
                         spacing=12,
                     ),
@@ -142,6 +147,9 @@ class CaptureOverlay:
         )
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._cancelled = False
+        self._was_on_key: Any = None
+        self._ui_loop: Any = None
 
     # ---- دورة الحياة ---------------------------------------------------
     def _grab_desktop(self) -> tuple[Any, capture.Layout]:
@@ -150,24 +158,86 @@ class CaptureOverlay:
         shot = capture.grab(capture.Rect(left, top, width, height))
         return shot, layout
 
-    def start(self, autostart: bool = True) -> ft.Control:
-        """يجمّد الشاشة، يبني الطبقة، ويبدأ قراءة المؤشر.
+    def _hide_window(self, window) -> bool:
+        """يخفي نافذة البرنامج مؤقتاً، ويقول هل أخفاها فعلاً.
 
-        ``autostart=False`` للاختبارات: تُدار القراءة بنداء ``tick`` صريح،
-        فلا خيط ينافس الاختبار على المؤشر.
+        الإخفاء لا التصغير: إخفاء النافذة يزيلها عن الشاشة مباشرة، بينما
+        التصغير يحتاج مدير نوافذ يرسوها في الشريط، وقد لا يحدث قبل التصوير.
         """
+        if window is None:
+            return False
+        with contextlib.suppress(Exception):
+            window.visible = False
+            self.page.update()
+            return True
+        return False
+
+    def _show_window(self, window, hidden: bool) -> None:
+        """يعيد النافذة بعد التصوير، حتى لو فشل التصوير."""
+        if not hidden or window is None:
+            return
+        with contextlib.suppress(Exception):
+            window.visible = True
+            self.page.update()
+
+    def start(self, autostart: bool = True) -> ft.Control:
+        """يخفي البرنامج، ويصوّر ما وراءه، ثم يعرض الطبقة.
+
+        الحجب هو الخطر: نافذة تُخفى ثم يُنتظر على خيط الواجهة لا تختفي أصلاً،
+        لأن التحديث لا يصل إلى الشاشة حتى تعود الحلقة. فالإخفاء فوري، والانتظار
+        والتصوير في خيط آخر، والعودة إلى الواجهة عبر on_ui.
+        """
+        window = getattr(self.page, "window", None)
+        self._was_visible = bool(getattr(window, "visible", True))
+        self._was_full_screen = bool(getattr(window, "full_screen", False))
+        self._cancelled = False
+        # الطبقة تغطي الشاشة، فهي التي تملك مفتاح الخروج: من لا يجد طريقاً
+        # للخروج محبوس، وAlt+F4 ليس طريقاً يليق بأداة.
+        self._was_on_key = getattr(self.page, "on_keyboard_event", None)
+        with contextlib.suppress(Exception):
+            self.page.on_keyboard_event = self._on_key
+        self.status.value = PREPARING
+        # الحلقة تُلتقط هنا لأننا على خيط الواجهة الآن. خيط التصوير يعود إليها،
+        # ولا يعتمد على وجود loop على الصفحة: غيابه كان ينفّذ الرسم على خيط
+        # التصوير، فلا يصل شيء إلى الشاشة.
+        with contextlib.suppress(RuntimeError):
+            self._ui_loop = asyncio.get_running_loop()
+        if not autostart:
+            # الاختبارات: الشاشة مزروعة والتصوير فوري، فلا نافذة تُخفى ولا انتظار.
+            self._ready(window, autostart=False)
+            return self.root
+        self._hide_window(window)
+        self._worker = threading.Thread(target=self._grab_then_ready, args=(window,), daemon=True)
+        self._worker.start()
+        return self.root
+
+    def _grab_then_ready(self, window) -> None:
+        """خيط التصوير: ينتظر اختفاء النافذة فعلاً، ثم يُكمل على خيط الواجهة."""
+        time.sleep(HIDE_SETTLE_SECONDS)
+        if self._ui_loop is not None:
+            self._ui_loop.call_soon_threadsafe(lambda: self._ready(window))
+        else:
+            self._ready(window)
+
+    def _ready(self, window, autostart: bool = True) -> None:
+        """تصوير الشاشة ثم بناء الطبقة، على خيط الواجهة."""
+        if self._cancelled:
+            return
         try:
             self.desktop, self.layout = self.desktop_provider()
         except capture.CaptureError as error:
             self.status.value = error.message
             self.status.color = "#B91C1C"
-            return self.root
+            self._show_window(window, True)
+            with contextlib.suppress(Exception):
+                self.page.update()
+            return
+        self._show_window(window, True)
         handle, name = tempfile.mkstemp(suffix=".png")
         os.close(handle)
         self.temp_path = Path(name)
         self.desktop.save(self.temp_path)
         self.image.src = str(self.temp_path)
-        window = getattr(self.page, "window", None)
         # الطبقة تملأ الشاشة كاملة، فتساوي صورة الشاشة بكسل ببكسل ولا يحتاج
         # تحويل المؤشر إلى تخمين. إن رفض النظام ملء الشاشة يبقى مقاس النافذة.
         width = self.desktop.size[0]
@@ -202,12 +272,26 @@ class CaptureOverlay:
             # الرفض قبل السحب لا بعده: مستطيل في غير موضعه أسوأ من رسالة صريحة.
             self.status.value = reason
             self.status.color = "#B91C1C"
-            return self.root
+            return
+        self.status.value = HINT
+        self.page.update()
         self._stop.clear()
         if autostart:
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
-        return self.root
+        return
+
+
+    def _on_key(self, event) -> None:
+        """Esc يُلغي الالتقاط من أي لحظة، حتى وسط السحب."""
+        key = str(getattr(event, "key", "") or "")
+        if key in {"Escape", "Esc"} or key.endswith("Escape"):
+            self.cancel()
+
+    def cancel(self) -> None:
+        """خروج بلا التقاط: الشاشة تعود كما كانت، ولا شيء يبقى فوقها."""
+        self._cancelled = True
+        self.stop()
 
     def stop(self) -> None:
         self._stop.set()
@@ -215,7 +299,10 @@ class CaptureOverlay:
         with contextlib.suppress(Exception):
             if window is not None:
                 window.full_screen = bool(getattr(self, "_was_full_screen", False))
+                window.visible = bool(getattr(self, "_was_visible", True))
             self.page.update()
+        with contextlib.suppress(Exception):
+            self.page.on_keyboard_event = self._was_on_key
         if self.temp_path is not None:
             self.temp_path.unlink(missing_ok=True)
             self.temp_path = None
@@ -232,7 +319,7 @@ class CaptureOverlay:
     # ---- السحب ---------------------------------------------------------
     def tick(self) -> None:
         """قراءة واحدة للمؤشر: تحرّك المستطيل، وعند الإفلات تبحث."""
-        if self.mapper is None or self.tracker.finished:
+        if self._cancelled or self.mapper is None or self.tracker.finished:
             return
         reading = self.pointer_reader()
         if reading is None:
@@ -282,6 +369,9 @@ class CaptureOverlay:
 
     # ---- العرض ---------------------------------------------------------
     def show(self, outcome: capture.Outcome) -> None:
+        if self._cancelled:
+            # بحثٌ وصل بعد الإلغاء لا يرسم على طبقة أُغلقت.
+            return
         self._last_outcome = outcome
         if outcome.state != "found":
             self.status.value = outcome.message
