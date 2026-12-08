@@ -125,11 +125,14 @@ def test_zoom_keeps_the_frame_centre_where_it_was(tmp_path: Path) -> None:
     ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
-        instance._box = (0.4, 0.4, 0.6, 0.6)
+        # إطار خارج المركز: إطار في المنتصف لا يفرّق بين التكبير حوله وحول
+        # مركز النافذة، فيمرّ الاختبار حتى لو كبّرنا حول النافذة.
+        instance._box = (0.1, 0.1, 0.35, 0.45)
         instance._draw(refresh=False)
-        before = instance._screen_point(0.5, 0.5)
+        anchor = ((0.1 + 0.35) / 2, (0.1 + 0.45) / 2)
+        before = instance._screen_point(*anchor)
         instance._zoom_by(2.0)
-        after = instance._screen_point(0.5, 0.5)
+        after = instance._screen_point(*anchor)
         assert abs(before[0] - after[0]) < 1e-6 and abs(before[1] - after[1]) < 1e-6
         assert instance._zoom == 2.0
     finally:
