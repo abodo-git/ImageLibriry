@@ -83,6 +83,110 @@ BASE_DIR = _app_dir()
 
 SETTINGS_APP_NAME = "ImageLibriry"
 
+# ---- إعدادات البحث المتقدمة ----
+# الحدّ الذي أمر به المستخدم: لا يُشتغل على أكثر من مئة صورة في اللحظة. الإعداد
+# نفسه مسموح له أن ينزل ويصعد، لكن لا يتجاوز ألف صورة كي لا يصير «كلها» بزلة.
+SEARCH_BATCH_DEFAULT = 100
+SEARCH_BATCH_MIN = 1
+SEARCH_BATCH_MAX = 1000
+SEARCH_RESULTS_DEFAULT = 24
+SEARCH_RESULTS_MAX = 200
+# صفر يعني بلا حدّ زمني: الوضع الافتراضي كما هو اليوم.
+SEARCH_BUDGET_NONE = 0
+SEARCH_BUDGET_MIN = 1
+SEARCH_BUDGET_MAX = 3600
+# جهاز يفتح مصغرة في أقل من هذا لا يحتاج حدّاً زمنياً افتراضياً.
+SEARCH_FAST_VERIFY_MS = 40.0
+SEARCH_SLOW_BUDGET_SECONDS = 20
+# الدفعة التلقائية: ثانية عمل، ولا تقلّ عن 25 ولا تزيد على 100.
+SEARCH_AUTO_BATCH_SECONDS = 1.0
+SEARCH_AUTO_BATCH_MIN = 25
+SEARCH_AUTO_BATCH_MAX = 100
+
+
+@dataclass(frozen=True)
+class SearchSettings:
+    """ما يُطبَّق فعلاً على البحث، ومن أين جاء: تلقائي أو اختاره المستخدم."""
+
+    batch: int
+    budget_seconds: int
+    results: int
+    originals: bool
+    batch_auto: bool = True
+    budget_auto: bool = True
+
+    @property
+    def budget_on(self) -> bool:
+        return self.budget_seconds > 0
+
+
+def auto_search_settings(thumb_ms: float) -> SearchSettings:
+    """الأرقام التلقائية من قياس الجهاز نفسه، لا من درجة مصطنعة.
+
+    الدفعة = ثانية من التحقق (1000 / زمن فتح المصغرة)، محصورة بين 25 و100.
+    والحدّ الزمني: بلا حدّ على جهاز يفتح المصغرة في أقل من 40 مللي، و20 ثانية
+    على جهاز أبطأ، فيتوقف ويقول كم فحص بدل أن يطحن.
+    """
+    if thumb_ms <= 0:
+        batch = SEARCH_BATCH_DEFAULT
+    else:
+        batch = round(SEARCH_AUTO_BATCH_SECONDS * 1000.0 / thumb_ms)
+    batch = max(SEARCH_AUTO_BATCH_MIN, min(SEARCH_AUTO_BATCH_MAX, batch))
+    budget = SEARCH_BUDGET_NONE if thumb_ms < SEARCH_FAST_VERIFY_MS else SEARCH_SLOW_BUDGET_SECONDS
+    return SearchSettings(
+        batch=batch,
+        budget_seconds=budget,
+        results=SEARCH_RESULTS_DEFAULT,
+        originals=False,
+        batch_auto=True,
+        budget_auto=True,
+    )
+
+
+def resolve_search_settings(saved: dict, measured: dict | None = None) -> SearchSettings:
+    """يحوّل المحفوظ في ملف الإعدادات إلى أرقام تُطبَّق.
+
+    ``saved`` قد يحمل "auto" أو رقماً لكل إعداد. وما لم يُقس جهاز بعد يُستعمل
+    الوضع الافتراضي (100 صورة، بلا حدّ زمني) فلا يتغيّر سلوك أحد بلا سبب.
+    """
+    thumb_ms = float((measured or {}).get("thumb_ms", 0.0) or 0.0)
+    auto = auto_search_settings(thumb_ms)
+    batch_value = saved.get("search_batch", "auto")
+    budget_value = saved.get("search_budget", "auto")
+    results_value = saved.get("search_results", SEARCH_RESULTS_DEFAULT)
+    batch_auto = str(batch_value) == "auto"
+    budget_auto = str(budget_value) == "auto"
+    batch = (
+        auto.batch
+        if batch_auto
+        else _clamp_int(batch_value, SEARCH_BATCH_MIN, SEARCH_BATCH_MAX, SEARCH_BATCH_DEFAULT)
+    )
+    budget = (
+        auto.budget_seconds
+        if budget_auto
+        else _clamp_int(budget_value, 0, SEARCH_BUDGET_MAX, SEARCH_BUDGET_NONE)
+    )
+    results = _clamp_int(results_value, 1, SEARCH_RESULTS_MAX, SEARCH_RESULTS_DEFAULT)
+    return SearchSettings(
+        batch=batch,
+        budget_seconds=budget,
+        results=results,
+        originals=bool(saved.get("search_originals", False)),
+        batch_auto=batch_auto,
+        budget_auto=budget_auto,
+    )
+
+
+def _clamp_int(value: object, low: int, high: int, fallback: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return fallback
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(low, min(high, number))
+
+
 
 def settings_file() -> Path:
     """ملف إعدادات المستخدم، خارج المكتبة عمداً.

@@ -781,3 +781,54 @@ class TileIndex:
             for rel_path in rel_paths:
                 self.conn.execute("DELETE FROM tiles WHERE rel_path = ?", (rel_path,))
                 self.conn.execute("DELETE FROM tile_index_state WHERE rel_path = ?", (rel_path,))
+
+
+def measure_device(index: TileIndex, photos: int = 20) -> dict[str, float]:
+    """يقيس على صور المستخدم نفسها ما يتنبأ بزمن البحث فعلاً.
+
+    ثلاثة أرقام، كلها من عمل حقيقي لا من درجة مصطنعة: زمن فتح مصغرة مخزّنة،
+    وزمن فتح أصل بالمقاس الذي يفكّ به التحقق، وسرعة مقارنة البصمات في الثانية.
+    الصور موزّعة على المكتبة (كل واحدة من كل خطوة) لا أول عشرين أبجدياً.
+    """
+    db = index._db()
+    paths = [
+        str(row[0]) for row in db.execute("SELECT DISTINCT rel_path FROM tiles ORDER BY rel_path")
+    ]
+    thumb_times: list[float] = []
+    original_times: list[float] = []
+    if paths:
+        step = max(1, len(paths) // max(1, photos))
+        for rel_path in paths[::step][:photos]:
+            for path, bucket in (
+                (index.library.thumbnail_path_for(rel_path), thumb_times),
+                (index.library.data_dir / rel_path, original_times),
+            ):
+                started = time.monotonic()
+                image = _open_rgb(path, max_side=VERIFY_SOURCE)
+                if image is not None:
+                    bucket.append((time.monotonic() - started) * 1000.0)
+    rows = [int(row[0]) for row in db.execute("SELECT hash FROM tiles LIMIT 20000")]
+    rate = 0.0
+    if rows:
+        query = dhash(Image.new("RGB", (64, 64), (90, 40, 20)))
+        started = time.monotonic()
+        for value in rows:
+            distance(query, from_db(value))
+        passed = time.monotonic() - started
+        rate = len(rows) / passed if passed > 0 else 0.0
+    return {
+        "photos": float(min(len(thumb_times), len(original_times))),
+        "thumb_ms": _median(thumb_times),
+        "original_ms": _median(original_times),
+        "rows_per_second": rate,
+    }
+
+
+def _median(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
