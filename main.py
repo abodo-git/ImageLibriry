@@ -323,6 +323,10 @@ if __name__ == "__main__":
     import sys
 
     # فحص تحميل قارئ HEIC داخل النسخة المجمّعة، قبل أن تُفتح أي نافذة.
+    if "--check-tk" in sys.argv:
+        import tk_check
+
+        raise SystemExit(tk_check.run(sys.argv))
     if "--check-heic" in sys.argv:
         import heic_check
 

@@ -34,7 +34,7 @@ from core import (
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
-from ui.capture import CAPTURE_CLEAR, CaptureOverlay
+from ui.capture_flow import CaptureFlow
 from ui.justified import AspectCache, JustifiedRow, pack_rows
 from ui.labels import photo_verb
 from ui.theme import (
@@ -1415,73 +1415,26 @@ class LibraryScreen(ScreenBase):
     # -- التحديد المتعدد ---------------------------------------------------
 
     def _on_capture(self, _event) -> None:
-        """يفتح طبقة الالتقاط: الشاشة تُجمّد، والسحب يبحث في المكتبة."""
+        """يخفي البرنامج وتفتح نافذة tk لاختيار منطقة، ثم يبحث في المكتبة.
+
+        الطبقة الشفافة داخل Flet لم تستقبل الفأر على ويندوز (ألفا صفر يمرّر
+        الفأر إلى ما تحته)، فصار الاختيار بنافذة tk كبرنامجه الذي يعمل عنده.
+        """
         index = self.tile_index or tiles.TileIndex(self.library)
         self.tile_index = index
-        log = recorder.Recorder()
-        overlay = CaptureOverlay(
+        flow = CaptureFlow(
             self.page,
             index,
             on_pick=self._on_capture_pick,
-            indexing=lambda: bool(getattr(self, "tile_indexing", False)),
             on_ui=self.on_ui_thread,
-            recorder=log,
+            toast=lambda message, error: self._toast(message, error=error),
+            recorder=recorder.Recorder(),
+            indexing=lambda: bool(getattr(self, "tile_indexing", False)),
             dpi_mode=capture.AWARENESS_MODE,
             opened_at=time.monotonic(),
         )
-        self._capture_log: Any = log
-        overlay.on_close = self._close_capture
-        self._capture_overlay = overlay
-        self._capture_saved = self.root.content
-        # الجذر نفسه يرسم خلفيته، فتبقى خلف الطبقة الشفافة ويراها المستخدم
-        # بدل سطح مكتبه. تُفرَّغ أثناء الالتقاط وتُعاد بعده.
-        self._capture_bg = self.root.bgcolor
-        self.root.bgcolor = CAPTURE_CLEAR
-        try:
-            content = overlay.start()
-        except Exception:
-            # فتح الطبقة فشل: الشاشة تعود كما كانت قبل أن يراها المستخدم.
-            self._restore_capture_root()
-            raise
-        self.root.content = content
-        with contextlib.suppress(Exception):
-            self.page.update()
-
-    def _restore_capture_root(self) -> None:
-        """يُعيد خلفية الجذر ومحتواه. آمن أن يُنادى أكثر من مرة."""
-        self._capture_overlay = None
-        log = getattr(self, "_capture_log", None)
-        if log is not None:
-            self._capture_log = None
-            with contextlib.suppress(Exception):
-                log.step("overlay_closed", ok=True, detail=f"log={log.path}")
-                log.close()
-        bg = getattr(self, "_capture_bg", None)
-        if bg is not None:
-            self._capture_bg = None
-            self.root.bgcolor = bg
-        saved = getattr(self, "_capture_saved", None)
-        if saved is not None:
-            self._capture_saved = None
-            self.root.content = saved
-
-    def _close_capture(self) -> None:
-        """يعيد الشاشة كما كانت قبل الطبقة، على كل طريق خروج.
-
-        الإعادة في finally: مسار واحد يعود بلا إعادة يترك نافذة شفافة أو
-        فارغة، وهي أسوأ من العيب الذي نُصلحه لأنها تبدو كبرنامج انكسر.
-        """
-        overlay = getattr(self, "_capture_overlay", None)
-        note = str(getattr(overlay, "close_note", "") or "")
-        try:
-            self._restore_capture_root()
-        finally:
-            with contextlib.suppress(Exception):
-                self.page.update()
-        if note:
-            # الجملة تصل بعد عودة البرنامج: طبقة أُغلقت لا تقول شيئاً لأحد.
-            with contextlib.suppress(Exception):
-                self._toast(note, error=True)
+        self._capture_flow = flow
+        flow.start()
 
     def _on_capture_pick(self, rel_path: str) -> None:
         """اختار نتيجة من الطبقة: نبحث عن اسمها في القائمة."""
@@ -1489,7 +1442,6 @@ class LibraryScreen(ScreenBase):
         self.query = name
         with contextlib.suppress(Exception):
             self.search_field.value = name
-        self._close_capture()
         self.show_library(restore=False)
 
     def _on_toggle_select_mode(self, _event) -> None:

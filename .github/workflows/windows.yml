@@ -64,6 +64,8 @@ jobs:
           --collect-all flet_desktop
           --collect-all pillow_heif
           --hidden-import send2trash
+          --hidden-import tkinter
+          --hidden-import selector
           main.py
       - name: Check the exe exists
         run: dir dist
@@ -80,6 +82,15 @@ jobs:
           if (Test-Path $report) { Get-Content $report } else { throw "the packaged app wrote no report" }
           if ($process.ExitCode -ne 0) { throw "the packaged app could not load its HEIC reader (exit $($process.ExitCode))" }
           if (-not (Select-String -Path $report -Pattern "result: loaded" -Quiet)) { throw "the report does not say the HEIC reader loaded" }
+      - name: Prove the packaged app can load tkinter, which capture needs
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "tk-check.txt"
+          if (Test-Path $report) { Remove-Item $report }
+          $process = Start-Process -FilePath .\dist\ImageLibrary.exe -ArgumentList @("--check-tk", $report) -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report } else { throw "the packaged app wrote no tk report" }
+          if ($process.ExitCode -ne 0) { throw "the packaged app could not load tkinter (exit $($process.ExitCode))" }
+          if (-not (Select-String -Path $report -Pattern "result: loaded" -Quiet)) { throw "the report does not say tkinter loaded" }
       - name: Upload the artifact
         uses: actions/upload-artifact@v4
         with:
