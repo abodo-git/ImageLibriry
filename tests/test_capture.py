@@ -202,3 +202,29 @@ def test_a_drag_larger_than_a_tile_size_still_finds_its_photo(tmp_path) -> None:
         assert outcome.rect.width < region.width
     finally:
         library.close()
+
+
+def test_two_monitors_are_refused_with_a_reason() -> None:
+    """شاشتان: النافذة على واحدة، والصورة للاثنتين، فالمستطيل يقع خطأً."""
+    layout = capture.Layout(
+        [
+            capture.Monitor(0, 0, 1920, 1080, primary=True),
+            capture.Monitor(1920, 0, 1920, 1080),
+        ]
+    )
+    reason = capture.unsupported_reason(layout)
+    assert reason, "شاشتان مرّتا بلا رفض"
+    assert "أكثر من شاشة" in reason
+
+
+def test_scaling_above_100_percent_is_refused() -> None:
+    """تكبير 150%: بكسلات الشاشة غير وحدات النافذة، والمستطيل يزحف."""
+    layout = capture.Layout([capture.Monitor(0, 0, 2560, 1440, scale=1.5, primary=True)])
+    reason = capture.unsupported_reason(layout)
+    assert reason, "تكبير 150% مرّ بلا رفض"
+    assert "150%" in reason
+
+
+def test_one_screen_at_100_percent_is_supported() -> None:
+    layout = capture.Layout([capture.Monitor(0, 0, 1920, 1080, primary=True)])
+    assert capture.unsupported_reason(layout) is None

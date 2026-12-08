@@ -35,6 +35,24 @@ class Monitor(NamedTuple):
     primary: bool = False
 
 
+def unsupported_reason(layout: Layout) -> str | None:
+    """لماذا لا يُرسم مستطيل دقيق على هذه الشاشة، أو None إن كانت مدعومة.
+
+    الطبقة نافذة واحدة على شاشة واحدة، وصورة الشاشات كلها تُضغط داخلها. حين
+    تكون الشاشات أكثر من واحدة، أو التكبير فوق 100%، يقع المستطيل في غير
+    موضعه؛ والقول بذلك أصدق من رسم مستطيل خاطئ والتزام الصمت.
+    """
+    monitors = getattr(layout, "monitors", [])
+    if len(monitors) > 1:
+        return "هذه النسخة تدعم شاشة واحدة: مع أكثر من شاشة يقع المستطيل في غير موضعه."
+    for monitor in monitors:
+        scale = getattr(monitor, "scale", 1.0)
+        if abs(float(scale) - 1.0) > 0.01:
+            percent = round(float(scale) * 100)
+            return f"التكبير {percent}% غير مدعوم بعد: المستطيل لن يقع تحت المؤشر."
+    return None
+
+
 class Layout:
     """ترتيب الشاشات كما يعطيه النظام، وكل الحسابات عليه."""
 

@@ -187,6 +187,12 @@ class CaptureOverlay:
         self.root.width = width
         self.root.height = height
         self.mapper = capture.WindowMapper(width, height, *self.desktop.size)
+        reason = capture.unsupported_reason(self.layout) if self.layout is not None else None
+        if reason is not None:
+            # الرفض قبل السحب لا بعده: مستطيل في غير موضعه أسوأ من رسالة صريحة.
+            self.status.value = reason
+            self.status.color = "#B91C1C"
+            return self.root
         self._stop.clear()
         if autostart:
             self._thread = threading.Thread(target=self._loop, daemon=True)
