@@ -33,6 +33,15 @@ class Monitor(NamedTuple):
     height: int
     scale: float = 1.0
     primary: bool = False
+    # المساحة المتاحة داخل الشاشة بلا شريط المهام، حين يعطيها النظام
+    work: tuple[int, int, int, int] | None = None
+
+    @property
+    def work_area(self) -> tuple[int, int, int, int]:
+        """المساحة المتاحة، أو حدود الشاشة إن لم يعطها النظام."""
+        if self.work is not None:
+            return self.work
+        return (self.x, self.y, self.width, self.height)
 
 
 def unsupported_reason(layout: Layout) -> str | None:
@@ -190,6 +199,7 @@ def _monitors_windows() -> list[Monitor] | None:
                     scale = max(1.0, dpi_x.value / 96.0)
             except Exception:
                 scale = 1.0
+            work = info.rcWork
             found.append(
                 Monitor(
                     int(rect.left),
@@ -198,6 +208,12 @@ def _monitors_windows() -> list[Monitor] | None:
                     int(rect.bottom - rect.top),
                     scale,
                     bool(info.dwFlags & 1),
+                    (
+                        int(work.left),
+                        int(work.top),
+                        int(work.right - work.left),
+                        int(work.bottom - work.top),
+                    ),
                 )
             )
             return 1

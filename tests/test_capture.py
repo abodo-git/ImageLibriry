@@ -251,3 +251,16 @@ def test_the_drawn_rectangle_equals_the_pointer_rectangle_at_every_scale() -> No
 def test_one_screen_at_100_percent_is_supported() -> None:
     layout = capture.Layout([capture.Monitor(0, 0, 1920, 1080, primary=True)])
     assert capture.unsupported_reason(layout) is None
+
+
+def test_the_work_area_falls_back_to_the_screen_bounds() -> None:
+    """حين لا يعطي النظام مساحة عمل، المساحة هي الشاشة نفسها لا صفر."""
+    monitor = capture.Monitor(0, 0, 1920, 1080, primary=True)
+    assert monitor.work_area == (0, 0, 1920, 1080)
+
+
+def test_a_reported_work_area_is_kept_as_it_came() -> None:
+    """شريط مهام أسفل الشاشة: المساحة المتاحة أقصر من الشاشة، وتُحفظ كما هي."""
+    monitor = capture.Monitor(0, 0, 1920, 1080, primary=True, work=(0, 0, 1920, 1040))
+    assert monitor.work_area == (0, 0, 1920, 1040)
+    assert (monitor.width, monitor.height) == (1920, 1080)
