@@ -50,7 +50,12 @@ def main() -> int:
     if failed:
         _say(f"فشل: {', '.join(failed)}", f"FAILED: {', '.join(failed)}")
         return 1
-    _say("نجح كل شيء: الاختبارات، ruff، mypy.", "OK: tests, ruff, mypy.")
+    _say(
+        "نجح كل شيء: الاختبارات، ruff، mypy. "
+        "الأرقام في نصوص الواجهة لاتينية (0-9) في كل عدّ وتاريخ، والأرقام "
+        "الهندية (٠-٩) ممنوعة، ويحرسها اختبار.",
+        "OK: tests, ruff, mypy. UI numbers are ASCII digits (0-9).",
+    )
     return 0
 
 

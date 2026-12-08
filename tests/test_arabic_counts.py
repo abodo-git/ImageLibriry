@@ -215,3 +215,19 @@ def test_a_masculine_noun_keeps_the_masculine_verb() -> None:
 def test_an_unknown_counted_noun_is_refused() -> None:
     with pytest.raises(KeyError):
         verb_for("folder_of_something", "نُقل")
+
+
+# الأرقام في نصوص الواجهة لاتينية: 0-9. تاريخ القرار: 8 ديسمبر، بعد أن
+# ظهرت صورتان لرقم واحد في نافذة واحدة. الرقم اللاتيني هو ما تُخرجه كل دوال
+# العدّ والتواريخ، فالغيره يجعل النافذة تتكلم لغتين.
+ARABIC_INDIC = re.compile(r"[\u0660-\u0669]")
+
+
+@pytest.mark.parametrize("module", APP_MODULES, ids=lambda path: path.name)
+def test_no_arabic_indic_digits_in_user_visible_text(module: Path) -> None:
+    offenders = [
+        f"{module.name}:{line}: {text}"
+        for line, text in _user_visible_strings(module)
+        if ARABIC_INDIC.search(text)
+    ]
+    assert not offenders, "أرقام هندية في نص يراه المستخدم:\n" + "\n".join(offenders)

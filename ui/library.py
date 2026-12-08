@@ -18,6 +18,7 @@ from core import (
     event_count,
     format_date_ltr,
     isolate_ltr,
+    isolate_rtl,
     parse_timestamp,
     photo_count,
     picture_source,
@@ -1311,7 +1312,9 @@ class LibraryScreen(ScreenBase):
 
     def _footer(self) -> ft.Control:
         remaining = max(0, self._total - self._loaded)
-        text = f"عرض {self._loaded} من {self._total}"
+        # الأرقام لاتينية في كل عدّ (قاعدة المشروع)، والعزل يمنع أن يقلب
+        # سياق الجملة العربية ترتيبها.
+        text = isolate_rtl(f"عرض {self._loaded} من {self._total}")
         controls: list[ft.Control] = [
             ft.Text(text, size=11, color=MUTED),
             ft.Container(expand=True),
