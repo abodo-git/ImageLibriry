@@ -89,11 +89,16 @@ class CropScreen(ZoomPane, ScreenBase):
         self._start_offset = (0.0, 0.0)
 
         self.crop_image = ft.Image(src=str(preview), fit=ft.BoxFit.FILL)
+        # الإطار أربعة أشرطة لا حدّاً واحداً: كل حدّ يُرسم وحده، فحدّ يمتد
+        # خارج النافذة يُرسم متقطّعاً وباقي الحدود تبقى مصمتة.
         self.crop_rect = ft.Container(
-            border=ft.Border.all(2, ACCENT),
             bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
             border_radius=2,
         )
+        self.edge_bars = {
+            side: ft.Container(width=2, height=2, bgcolor=ACCENT)
+            for side in ("n", "s", "e", "w")
+        }
         # المقابض بحجم ثابت بالبكسل على الشاشة: داخل شجرة مكبَّرة كانت ستكبر
         # مع التكبير، فتصير 56 بكسل عند 4x ولا تُمسك عند 1x.
         self.handles = {
@@ -112,7 +117,12 @@ class CropScreen(ZoomPane, ScreenBase):
         self.crop_hint = ft.Text("", size=11, color=MUTED)
 
         stack = ft.Stack(
-            [self.crop_image, self.crop_rect, *self.handles.values()],
+            [
+                self.crop_image,
+                self.crop_rect,
+                *self.edge_bars.values(),
+                *self.handles.values(),
+            ],
             width=display_width,
             height=display_height,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
@@ -366,6 +376,19 @@ class CropScreen(ZoomPane, ScreenBase):
         self.crop_rect.width = max(1.0, right - left)
         self.crop_rect.height = max(1.0, bottom - top)
 
+        # الأشرطة تُرسم داخل المستطيل، فلا يقطعها القصّ عند حدّ النافذة.
+        self.edge_bars["n"].left, self.edge_bars["n"].top = left, top
+        self.edge_bars["n"].width, self.edge_bars["n"].height = right - left, 2
+        self.edge_bars["s"].left, self.edge_bars["s"].top = left, bottom - 2
+        self.edge_bars["s"].width, self.edge_bars["s"].height = right - left, 2
+        self.edge_bars["w"].left, self.edge_bars["w"].top = left, top
+        self.edge_bars["w"].width, self.edge_bars["w"].height = 2, bottom - top
+        self.edge_bars["e"].left, self.edge_bars["e"].top = right - 2, top
+        self.edge_bars["e"].width, self.edge_bars["e"].height = 2, bottom - top
+        for side, bar in self.edge_bars.items():
+            self._style_edge(bar, beyond[side], vertical=side in ("e", "w"),
+                             length=(bottom - top) if side in ("e", "w") else (right - left))
+
         for edge, handle in self.handles.items():
             x = {"nw": left, "w": left, "sw": left}.get(edge)
             if x is None:
@@ -404,9 +427,48 @@ class CropScreen(ZoomPane, ScreenBase):
                 self.crop_rect,
                 self.selection_label,
                 self.crop_hint,
+                *self.edge_bars.values(),
                 *self.handles.values(),
             ):
                 control.update()
+
+    # نمط الشرطة: 6 بكسل ظاهر و6 فاصل، بالبكسل لا بالنسبة، فيُقرأ متقطّعاً
+    # بالحجم نفسه عند أي تكبير كما تُقرأ المقابض بحجمها الثابت.
+    DASH = 6.0
+
+    def _style_edge(self, bar: ft.Container, continues: bool, vertical: bool,
+                    length: float) -> None:
+        """حدّ مصمت، أو متقطّع حين يمتد وراء ما تراه.
+
+        المتقطّع يقول «هذا الحدّ مستمر خارج النافذة» بلا تلميح ولا كلام،
+        فيُقرأ بنظرة واحدة.
+        """
+        if not continues or length <= 0:
+            bar.gradient = None
+            bar.bgcolor = ACCENT
+            return
+        # محطتان في الموضع نفسه لكل انتقال: التدرّج بين محطتين متباعدتين
+        # يتلاشى تدريجياً فيبدو خطاً ضبابياً لا شرطاً. التكرار يجعل الحدّ حاداً.
+        colors: list[str] = [ft.Colors.TRANSPARENT]
+        stops: list[float] = [0.0]
+        position = 0.0
+        while position < length:
+            start = position / length
+            end = min(position + self.DASH, length) / length
+            colors.extend([ft.Colors.TRANSPARENT, self.HANDLE_BEYOND,
+                           self.HANDLE_BEYOND, ft.Colors.TRANSPARENT])
+            stops.extend([start, start, end, end])
+            position = end * length + self.DASH
+        if stops[-1] < 1.0:
+            colors.append(ft.Colors.TRANSPARENT)
+            stops.append(1.0)
+        bar.bgcolor = None
+        bar.gradient = ft.LinearGradient(
+            begin=ft.Alignment.TOP_CENTER if vertical else ft.Alignment.CENTER_LEFT,
+            end=ft.Alignment.BOTTOM_CENTER if vertical else ft.Alignment.CENTER_RIGHT,
+            colors=colors,
+            stops=stops,
+        )
 
     def _hint_text(self) -> str:
         """يقول أي سحب يفعل ماذا الآن، لأن المعنى يتغيّر مع التكبير."""

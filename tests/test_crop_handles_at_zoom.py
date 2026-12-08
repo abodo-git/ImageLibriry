@@ -107,3 +107,51 @@ def test_a_handle_whose_edge_continues_beyond_says_so(tmp_path: Path) -> None:
     assert app.handles["w"].tooltip == "الحدّ يمتد خارج ما تراه"
     app._zoom_to(1.0, (0.5, 0.5))
     assert app.handles["w"].tooltip is None
+
+
+def _dash_segments(gradient) -> list[tuple[float, str]]:
+    """مقاطع الحدّ (الطول، اللون) كأجزاء من طوله، بعد دمج المتجاور المتساوي."""
+    stops = list(gradient.stops)
+    colours = list(gradient.colors)
+    merged: list[tuple[float, str]] = []
+    for index in range(len(stops) - 1):
+        length = stops[index + 1] - stops[index]
+        if length <= 0:
+            continue
+        colour = colours[index]
+        if merged and merged[-1][1] == colour:
+            merged[-1] = (merged[-1][0] + length, colour)
+        else:
+            merged.append((length, colour))
+    return merged
+
+
+def test_an_edge_that_continues_beyond_is_dashed_and_the_others_stay_solid(
+    tmp_path: Path,
+) -> None:
+    app = crop_screen(tmp_path)
+    app._zoom_to(4.0, (0.5, 0.5))
+    for side, bar in app.edge_bars.items():
+        assert bar.gradient is not None, f"الحدّ {side} مصمت وهو خارج النافذة"
+        assert bar.bgcolor is None
+
+    app._zoom_to(1.0, (0.5, 0.5))
+    for side, bar in app.edge_bars.items():
+        assert bar.gradient is None, f"الحدّ {side} متقطّع وهو داخل النافذة"
+        assert bar.bgcolor == "#F59E0B"
+
+
+def test_the_dashes_are_equal_and_read_the_same_at_any_zoom(tmp_path: Path) -> None:
+    app = crop_screen(tmp_path)
+    app._zoom_to(4.0, (0.5, 0.5))
+    segments = _dash_segments(app.edge_bars["n"].gradient)
+    assert segments, "لا شرط في الحدّ"
+    length = app._viewport[0]
+    visible = [seg for seg in segments if seg[1] != ft.Colors.TRANSPARENT]
+    gaps = [seg for seg in segments if seg[1] == ft.Colors.TRANSPARENT]
+    assert visible and gaps, segments
+    # 6 بكسل ظاهر و6 فاصل، بغضّ النظر عن طول الحدّ
+    assert all(abs(seg[0] * length - 6) <= 0.51 for seg in visible), visible
+    assert all(abs(seg[0] * length - 6) <= 0.51 for seg in gaps[:-1]), gaps
+    stops = list(app.edge_bars["n"].gradient.stops)
+    assert stops == sorted(stops) and stops[0] == 0.0 and stops[-1] == 1.0
