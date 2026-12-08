@@ -66,3 +66,19 @@ def test_the_log_stops_at_its_limit_and_says_so(tmp_path: Path) -> None:
     assert log.truncated is True
     assert recorder.TRUNCATED in text
     assert len(text.encode("utf-8")) < 400
+
+
+def test_the_closing_line_names_the_real_file_size(tmp_path) -> None:
+    """الرقم في آخر سطر يطابق حجم الملف على القرص، وإلا شكّ من يقرأه في السجل."""
+    import os
+
+    import recorder as recorder_module
+
+    log = recorder_module.Recorder(tmp_path / "capture.log")
+    log.write("step: one ok")
+    log.close()
+    text = (tmp_path / "capture.log").read_text(encoding="utf-8")
+    last = text.strip().splitlines()[-1]
+    assert last.startswith("log: written path=")
+    printed = int(last.rsplit("bytes=", 1)[1])
+    assert printed == os.stat(tmp_path / "capture.log").st_size

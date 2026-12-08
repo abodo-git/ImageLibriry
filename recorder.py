@@ -133,9 +133,20 @@ class Recorder:
             handle = self._handle
             if handle is not None:
                 handle.flush()
-                size = os.fstat(handle.fileno()).st_size
-                handle.write(f"log: written path={self.path} bytes={size}\n")
-                handle.flush()
+                # الرقم حجم الملف النهائي لا حجمه قبل هذا السطر: السطر نفسه
+                # يُحسب داخل الرقم قبل كتابته، فيطابق ما يراه من يفتح المجلد.
+                marker = f"log: written path={self.path} bytes="
+                prefix = len(marker.encode("utf-8")) + 12 + 1
+                predicted = os.fstat(handle.fileno()).st_size + prefix
+                line = f"{marker}{predicted:012d}\n"
+                if len(line.encode("utf-8")) + self.written <= self.limit:
+                    handle.write(line)
+                    handle.flush()
+                    real = os.fstat(handle.fileno()).st_size
+                    self.written = real
+                    if real != predicted:  # رقم لا يطابق الملف لا يُترك بلا تصحيح
+                        handle.write(f"log: size_check predicted={predicted} real={real}\n")
+                        handle.flush()
         except Exception as error:  # noqa: BLE001 - السجل لا يُسقط البرنامج
             self.failed = self.failed or f"{type(error).__name__}: {error}"
         finally:
