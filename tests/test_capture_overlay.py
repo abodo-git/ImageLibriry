@@ -220,6 +220,20 @@ def test_the_overlay_is_sized_from_the_screen_not_from_the_image(index: tiles.Ti
     assert (root.width, root.height) == (1200.0, 850.0)
 
 
+def test_the_hint_line_carries_the_version(index: tiles.TileIndex) -> None:
+    """النسخة في الشريط: تُقرأ من الشاشة وحدها، بلا سؤال عن أي بناء هو."""
+    import version as version_module
+
+    desktop, _rect = desktop_with(patterned(1))
+    instance = overlay_for(index, desktop, lambda: None)
+    texts = [
+        control.value
+        for control in instance.hint_bar.content.controls
+        if hasattr(control, "value")
+    ]
+    assert f"v{version_module.VERSION}" in texts
+
+
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     picked: list[str] = []

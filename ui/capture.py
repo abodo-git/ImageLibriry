@@ -19,6 +19,7 @@ import flet as ft
 
 import capture
 import tiles
+import version
 from core import result_count
 from ui.theme import ACCENT, BORDER, CARD, MUTED, TEXT
 
@@ -121,6 +122,7 @@ class CaptureOverlay:
             content=ft.Row(
                 [
                     ft.Text("التقاط", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text(f"v{version.VERSION}", size=11, color=MUTED),
                     self.status,
                     ft.Container(expand=True),
                     ft.TextButton("إلغاء", on_click=lambda _event: self.cancel()),
@@ -459,6 +461,17 @@ class CaptureOverlay:
 
     def _after_grab(self, window, rect: capture.Rect, shot, failure: str) -> None:
         """على خيط الواجهة: تُعاد النافذة، ثم يُبحث في الصورة المأخوذة."""
+        try:
+            self._finish_grab(window, rect, shot, failure)
+        except Exception:  # noqa: BLE001 - الطبقة تبقى صالحة للاستخدام
+            # استثناء هنا لا يُغلق البرنامج: جملة في الشريط، والسحب يبقى.
+            # نص الاستثناء لا يصل إلى المستخدم: يذهب إلى السجل لا إلى الشاشة.
+            self.status.value = "تعذّر إكمال البحث. جرّب السحب مرة أخرى."
+            self.status.color = "#B91C1C"
+            with contextlib.suppress(Exception):
+                self.page.update()
+
+    def _finish_grab(self, window, rect: capture.Rect, shot, failure: str) -> None:
         if window is not None:
             with contextlib.suppress(Exception):
                 window.visible = True

@@ -1430,21 +1430,37 @@ class LibraryScreen(ScreenBase):
         # بدل سطح مكتبه. تُفرَّغ أثناء الالتقاط وتُعاد بعده.
         self._capture_bg = self.root.bgcolor
         self.root.bgcolor = "#00000000"
-        self.root.content = overlay.start()
+        try:
+            content = overlay.start()
+        except Exception:
+            # فتح الطبقة فشل: الشاشة تعود كما كانت قبل أن يراها المستخدم.
+            self._restore_capture_root()
+            raise
+        self.root.content = content
         with contextlib.suppress(Exception):
             self.page.update()
 
-    def _close_capture(self) -> None:
-        """يعيد الشاشة كما كانت قبل الطبقة، مرة واحدة."""
-        saved = getattr(self, "_capture_saved", None)
+    def _restore_capture_root(self) -> None:
+        """يُعيد خلفية الجذر ومحتواه. آمن أن يُنادى أكثر من مرة."""
         self._capture_overlay = None
         bg = getattr(self, "_capture_bg", None)
         if bg is not None:
             self._capture_bg = None
             self.root.bgcolor = bg
+        saved = getattr(self, "_capture_saved", None)
         if saved is not None:
             self._capture_saved = None
             self.root.content = saved
+
+    def _close_capture(self) -> None:
+        """يعيد الشاشة كما كانت قبل الطبقة، على كل طريق خروج.
+
+        الإعادة في finally: مسار واحد يعود بلا إعادة يترك نافذة شفافة أو
+        فارغة، وهي أسوأ من العيب الذي نُصلحه لأنها تبدو كبرنامج انكسر.
+        """
+        try:
+            self._restore_capture_root()
+        finally:
             with contextlib.suppress(Exception):
                 self.page.update()
 
