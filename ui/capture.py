@@ -68,23 +68,37 @@ class CaptureOverlay:
             height=0,
             visible=False,
             border=ft.Border.all(2, ACCENT),
-            bgcolor="#FFFFFF22",
+            bgcolor="#33FFFFFF",
             border_radius=4,
         )
         self.status = ft.Text(HINT, size=12, color=TEXT)
         self.results = ft.Row([], spacing=10, wrap=True)
+        # الطبقة تُموضَع بأطراف صريحة: حاوية بلا ارتفاع تُرسم بارتفاع صفر،
+        # فكانت شريط النتائج موجوداً في الشجرة ولا يظهر على الشاشة.
         self.results_box = ft.Container(
             content=self.results,
             visible=False,
             padding=10,
             bgcolor=CARD,
             border_radius=12,
+            left=16,
+            right=16,
+            bottom=16,
         )
-        self.image = ft.Image(src="", fit=ft.BoxFit.FILL, expand=True)
+        # في Stack لا يتمدد الطفل بلا حدود صريحة: الصورة تُثبَّت على الأطراف
+        # الأربعة، وإلا رُسمت بمقاسها الأصلي وظهرت الشاشة ناقصة.
+        self.image = ft.Image(src="", fit=ft.BoxFit.FILL)
         self.root = ft.Stack(
             [
-                self.image,
-                ft.Container(bgcolor="#00000055", expand=True),
+                ft.Container(
+                    left=0,
+                    top=0,
+                    right=0,
+                    bottom=0,
+                    content=self.image,
+                    alignment=ft.Alignment.CENTER,
+                ),
+                ft.Container(left=0, top=0, right=0, bottom=0, bgcolor="#99000000"),
                 self.selection,
                 ft.Container(
                     content=ft.Row(
@@ -103,7 +117,7 @@ class CaptureOverlay:
                     bgcolor=CARD,
                     border_radius=12,
                 ),
-                ft.Container(content=self.results_box, left=16, right=16, bottom=16),
+                self.results_box,
             ],
             expand=True,
         )
@@ -135,11 +149,25 @@ class CaptureOverlay:
         self.desktop.save(self.temp_path)
         self.image.src = str(self.temp_path)
         window = getattr(self.page, "window", None)
-        self.mapper = capture.WindowMapper(
-            getattr(window, "width", 1200) or 1200,
-            getattr(window, "height", 850) or 850,
-            *self.desktop.size,
-        )
+        # الطبقة تملأ الشاشة كاملة، فتساوي صورة الشاشة بكسل ببكسل ولا يحتاج
+        # تحويل المؤشر إلى تخمين. إن رفض النظام ملء الشاشة يبقى مقاس النافذة.
+        width = self.desktop.size[0]
+        height = self.desktop.size[1]
+        self._was_full_screen = bool(getattr(window, "full_screen", False))
+        try:
+            if window is None:
+                raise RuntimeError("no window")
+            window.full_screen = True
+            self.page.update()
+        except Exception:  # noqa: BLE001 - نظام لا يسمح، والمقاس يبقى تقديرياً
+            width = getattr(window, "width", 1200) or 1200
+            height = getattr(window, "height", 850) or 850
+        # المقاس يُثبَّت على الطبقة صراحةً: Stack داخل Container يتمدّد بلا
+        # حدود إلى مقاس الطفل، فتظهر صورة الشاشة أصغر من النافذة ويصير
+        # تحويل المؤشر إلى الصورة خطأً.
+        self.root.width = width
+        self.root.height = height
+        self.mapper = capture.WindowMapper(width, height, *self.desktop.size)
         self._stop.clear()
         if autostart:
             self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -148,6 +176,11 @@ class CaptureOverlay:
 
     def stop(self) -> None:
         self._stop.set()
+        window = getattr(self.page, "window", None)
+        with contextlib.suppress(Exception):
+            if window is not None:
+                window.full_screen = bool(getattr(self, "_was_full_screen", False))
+            self.page.update()
         if self.temp_path is not None:
             self.temp_path.unlink(missing_ok=True)
             self.temp_path = None
@@ -265,6 +298,16 @@ class CaptureOverlay:
         self.stop()
 
     def _update(self) -> None:
-        # تحديث من خيط لا يجوز أن يُسقط السحب: أسوأ ما فيه إطار متأخر.
+        """تحديث من خيط القراءة.
+
+        ``page.update`` وحده لم يُظهر شريط النتائج: عنصر ظهر الآن يحتاج
+        تحديثه هو، وإلا بقي في الشجرة بلا رسم.
+        """
+        with contextlib.suppress(Exception):
+            self.status.update()
+        with contextlib.suppress(Exception):
+            self.selection.update()
+        with contextlib.suppress(Exception):
+            self.results_box.update()
         with contextlib.suppress(Exception):
             self.page.update()

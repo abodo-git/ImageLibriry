@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -188,8 +189,32 @@ class TileIndex:
     def __init__(self, library) -> None:
         self.library = library
         self.conn: sqlite3.Connection = library.conn
+        self._local = threading.local()
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
+        # المسار يُقرأ مرة واحدة على خيط البناء: قراءته من خيط آخر تلمس
+        # الاتصال نفسه، وهو ما يرفضه sqlite.
+        self.db_path = self._detect_path()
+
+    def _detect_path(self) -> str | None:
+        for row in self.conn.execute("PRAGMA database_list"):
+            if row[2]:
+                return str(row[2])
+        return None
+
+    def _db(self) -> sqlite3.Connection:
+        """اتصال خاص بالخيط الذي يقرأ.
+
+        sqlite يرفض استخدام اتصال أُنشئ في خيط من خيط آخر، والبحث يجري في
+        خيط المؤشر لا في خيط الواجهة. كل خيط يفتح اتصاله على الملف نفسه،
+        والمكتبة في الذاكرة تبقى على اتصالها الوحيد.
+        """
+        current = getattr(self._local, "conn", None)
+        if current is None:
+            path = self.db_path
+            current = self.conn if path is None else sqlite3.connect(path, check_same_thread=False)
+            self._local.conn = current
+        return current
 
     # ---- البناء -------------------------------------------------------
     def _source_image(self, rel_path: str) -> Image.Image | None:
@@ -216,15 +241,17 @@ class TileIndex:
         return None
 
     def _mtime_of(self, rel_path: str) -> float:
-        row = self.conn.execute(
-            "SELECT mtime FROM items WHERE rel_path = ?", (rel_path,)
-        ).fetchone()
+        row = (
+            self._db().execute("SELECT mtime FROM items WHERE rel_path = ?", (rel_path,)).fetchone()
+        )
         return float(row[0]) if row and row[0] is not None else 0.0
 
     def indexed(self, rel_path: str) -> bool:
-        row = self.conn.execute(
-            "SELECT mtime FROM tile_index_state WHERE rel_path = ?", (rel_path,)
-        ).fetchone()
+        row = (
+            self._db()
+            .execute("SELECT mtime FROM tile_index_state WHERE rel_path = ?", (rel_path,))
+            .fetchone()
+        )
         return bool(row) and abs(float(row[0]) - self._mtime_of(rel_path)) < 1e-6
 
     def pending(self, limit: int | None = None) -> list[str]:
@@ -236,7 +263,7 @@ class TileIndex:
         )
         if limit:
             sql += f" LIMIT {int(limit)}"
-        return [row[0] for row in self.conn.execute(sql)]
+        return [row[0] for row in self._db().execute(sql)]
 
     def index_one(self, rel_path: str) -> bool:
         image = self._source_image(rel_path)
@@ -244,13 +271,14 @@ class TileIndex:
             return False
         hashes = tile_hashes(image)
         stamp = datetime.now().isoformat(timespec="seconds")
-        with self.conn:
-            self.conn.execute("DELETE FROM tiles WHERE rel_path = ?", (rel_path,))
-            self.conn.executemany(
+        db = self._db()
+        with db:
+            db.execute("DELETE FROM tiles WHERE rel_path = ?", (rel_path,))
+            db.executemany(
                 "INSERT INTO tiles(rel_path, level, pos, hash) VALUES(?, ?, ?, ?)",
                 [(rel_path, level, pos, to_db(value)) for level, pos, value in hashes],
             )
-            self.conn.execute(
+            db.execute(
                 "INSERT INTO tile_index_state(rel_path, mtime, at) VALUES(?, ?, ?)"
                 " ON CONFLICT(rel_path) DO UPDATE SET mtime = excluded.mtime, at = excluded.at",
                 (rel_path, self._mtime_of(rel_path), stamp),
@@ -268,7 +296,7 @@ class TileIndex:
         return done, len(self.pending())
 
     def count(self) -> int:
-        return int(self.conn.execute("SELECT count(*) FROM tiles").fetchone()[0])
+        return int(self._db().execute("SELECT count(*) FROM tiles").fetchone()[0])
 
     def photos(self) -> int:
         return int(self.conn.execute("SELECT count(DISTINCT rel_path) FROM tiles").fetchone()[0])
@@ -302,7 +330,7 @@ class TileIndex:
         # لكل صورة أفضل ثلاثة مواضع: السحب اليدوي لا يطابق حدّ البلاطة تماماً،
         # فالتحقق يجرب أكثر من مستطيل ويأخذ أفضل ارتباط.
         best: dict[str, list[tuple[int, int, int, int]]] = {}
-        cursor = self.conn.execute("SELECT level, pos, hash, rel_path FROM tiles")
+        cursor = self._db().execute("SELECT level, pos, hash, rel_path FROM tiles")
         for level, pos, value, rel_path in cursor:
             stored = from_db(int(value))
             gap = bits + 1

@@ -14,7 +14,7 @@ import ctypes
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from PIL import Image
 
@@ -200,18 +200,25 @@ def _monitors_windows() -> list[Monitor] | None:
 
 
 def _monitors_x11() -> list[Monitor] | None:
+    opened = _x11()
+    if opened is None:
+        return None
+    xlib, display = opened
     try:
-        xlib = ctypes.CDLL("libX11.so.6")
-        display = xlib.XOpenDisplay(None)
-        if not display:
-            return None
+        xlib.XDefaultScreen.restype = ctypes.c_int
+        xlib.XDefaultScreen.argtypes = [ctypes.c_void_p]
+        xlib.XDisplayWidth.restype = ctypes.c_int
+        xlib.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        xlib.XDisplayHeight.restype = ctypes.c_int
+        xlib.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
         screen = xlib.XDefaultScreen(display)
         width = int(xlib.XDisplayWidth(display, screen))
         height = int(xlib.XDisplayHeight(display, screen))
-        xlib.XCloseDisplay(display)
         return [Monitor(0, 0, width, height, 1.0, True)]
     except Exception:
         return None
+    finally:
+        xlib.XCloseDisplay(display)
 
 
 def monitors() -> Layout:
@@ -365,13 +372,34 @@ def _read_pointer_windows() -> tuple[int, int, bool] | None:
         return None
 
 
-def _read_pointer_x11() -> tuple[int, int, bool] | None:
+def _x11() -> tuple[Any, int] | None:
+    """مكتبة X11 مع تعريف أنواع صريح.
+
+    بلا ``argtypes`` يمرّر ctypes المؤشر كعدد 32 بت، فيُقتطع عنوان 64 بت
+    ويسقط البرنامج بلا رسالة. هذا حدث فعلاً هنا قبل تعريف الأنواع.
+    """
     try:
         xlib = ctypes.CDLL("libX11.so.6")
+        xlib.XOpenDisplay.restype = ctypes.c_void_p
+        xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        xlib.XDefaultRootWindow.restype = ctypes.c_ulong
+        xlib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
         display = xlib.XOpenDisplay(None)
         if not display:
             return None
-        root = xlib.XDefaultRootWindow(display)
+        return xlib, display
+    except Exception:
+        return None
+
+
+def _read_pointer_x11() -> tuple[int, int, bool] | None:
+    opened = _x11()
+    if opened is None:
+        return None
+    xlib, display = opened
+    try:
+        root = ctypes.c_ulong(xlib.XDefaultRootWindow(display))
         root_return = ctypes.c_ulong()
         child_return = ctypes.c_ulong()
         root_x = ctypes.c_int()
@@ -379,6 +407,18 @@ def _read_pointer_x11() -> tuple[int, int, bool] | None:
         win_x = ctypes.c_int()
         win_y = ctypes.c_int()
         mask = ctypes.c_uint()
+        xlib.XQueryPointer.restype = ctypes.c_int
+        xlib.XQueryPointer.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
         ok = xlib.XQueryPointer(
             display,
             root,
@@ -390,12 +430,11 @@ def _read_pointer_x11() -> tuple[int, int, bool] | None:
             ctypes.byref(win_y),
             ctypes.byref(mask),
         )
-        xlib.XCloseDisplay(display)
         if not ok:
             return None
         return (root_x.value, root_y.value, bool(mask.value & (1 << 8)))
-    except Exception:
-        return None
+    finally:
+        xlib.XCloseDisplay(display)
 
 
 def read_pointer() -> tuple[int, int, bool] | None:
