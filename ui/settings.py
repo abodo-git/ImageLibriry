@@ -35,7 +35,7 @@ from core import (
 from thumbs import ThumbWorker
 from ui.base import ScreenBase, failure_text
 from ui.labels import size_label
-from ui.theme import ACCENT, MUTED, TEXT
+from ui.theme import ACCENT, DANGER, MUTED, TEXT
 
 # أقل مدة بين تحديثي عدد إعادة القراءة: العدد يتغيّر مع كل صورة
 RESCAN_STATUS_MS = 150
@@ -198,7 +198,7 @@ class SettingsScreen(ScreenBase):
         """مقاس الشبكة والحد الافتراضي: رقمان يخصّان مكتبته لا الشيفرة."""
         grid = self.library.colour_grid()
         threshold = self.library.colour_threshold()
-        return [
+        lines: list[ft.Control] = [
             ft.Divider(height=1, color="#E2E8F0"),
             ft.Text("مطابقة الألوان", size=13, weight=ft.FontWeight.W_600, color=TEXT),
             ft.Text(
@@ -235,6 +235,28 @@ class SettingsScreen(ScreenBase):
                 size=11,
                 color=MUTED,
             ),
+        ]
+        lines.extend(self._colour_failure_lines())
+        return lines
+
+    def _colour_failure_lines(self) -> list[ft.Control]:
+        """صور تعذّرت قراءة بصمتها: تُقال هنا لأنها لا تظهر في «قريبة لوناً».
+
+        صورة بلا بصمة لا تدخل المقارنة، فمكان إخبار المستخدم هو القسم الذي
+        يشرح المقارنة نفسها. والسبب يُقال لأنه ما يوجّه الخطوة التالية.
+        """
+        failed = self.library.count_colour_failures()
+        if not failed:
+            return []
+        reasons = self.library.colour_failure_map()
+        first = next(iter(reasons.values()), "")
+        return [
+            ft.Text(
+                f"{photo_count(failed)} تعذّرت قراءة بصمتها اللونية، فلا تظهر في "
+                f"«قريبة لوناً». أول سبب: {first}",
+                size=11,
+                color=DANGER,
+            )
         ]
 
     @staticmethod

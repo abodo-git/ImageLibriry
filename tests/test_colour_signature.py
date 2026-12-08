@@ -271,3 +271,77 @@ def test_a_library_of_forty_finds_the_five_pairs_and_nothing_else(
         assert library.similar_by_colour(left)[0][0] == right
     finally:
         library.close()
+
+
+def test_a_half_written_thumbnail_falls_back_to_the_original(tmp_path: Path) -> None:
+    """مصغرة نصف مكتوبة لا تعني صورة بلا بصمة: الأصل هو الملف المستقر.
+
+    ويندوز كشف هذا: العامل يكتب المصغرة بينما المرور الخلفي يقرأها، فتفشل
+    القراءة وتُترك الصورة بلا بصمة أبداً. الآن تُقرأ البصمة من الأصل، وهي
+    بصمة الأصل لا المصغرة، فتُقارن بما يُقرأ من الأصل نفسه.
+    """
+    root = tmp_path / "lib"
+    photo = painted(root / "Data" / "d" / "2026-09-01_101010.jpg", (30, 90, 160))
+    library = Library(root=root, scan_now=False)
+    try:
+        library.scan()
+        rel = "d/2026-09-01_101010.jpg"
+        thumb = library.thumbnail_path_for(rel)
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        whole = photo.read_bytes()
+        thumb.write_bytes(whole[: len(whole) // 2])
+        assert colour_signature(thumb) is None, "المصغرة النصف مكتوبة تُقرأ؟"
+        assert library.fill_missing_colours() == 1
+        assert library.colour_of(rel) == colour_signature(photo)
+        assert library.count_colour_failures() == 0
+    finally:
+        library.close()
+
+
+def test_a_photo_that_cannot_be_read_is_recorded_with_its_reason(
+    tmp_path: Path,
+) -> None:
+    """صورة تعذّرت من الأصل والمصغرة تُسجَّل بسببها، ولا تُسقَط بصمت.
+
+    الصورة بلا بصمة لا تدخل «قريبة لوناً» إطلاقاً، فالسكوت عنها يعني صورة
+    مفقودة من الميزة بلا كلمة تفسّر لماذا.
+    """
+    root = tmp_path / "lib"
+    photo = painted(root / "Data" / "d" / "2026-09-02_101010.jpg", (200, 40, 40))
+    library = Library(root=root, scan_now=False)
+    try:
+        library.scan()
+        rel = "d/2026-09-02_101010.jpg"
+        thumb = library.thumbnail_path_for(rel)
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        photo.write_bytes(b"not a jpeg")
+        thumb.write_bytes(b"not a jpeg either")
+        assert library.fill_missing_colours() == 0
+        assert library.colour_of(rel) is None
+        assert library.count_colour_failures() == 1
+        reason = library.colour_failure_map()[rel]
+        assert reason.strip(), "العدد وحده لا يقول ما جرى"
+    finally:
+        library.close()
+
+
+def test_the_reason_goes_away_when_the_photo_reads_again(tmp_path: Path) -> None:
+    """سبب فشل باقٍ على صورة سليمة كذب: نجاح البصمة يمحو السبب."""
+    root = tmp_path / "lib"
+    photo = painted(root / "Data" / "d" / "2026-09-03_101010.jpg", (40, 160, 90))
+    good = photo.read_bytes()
+    library = Library(root=root, scan_now=False)
+    try:
+        library.scan()
+        rel = "d/2026-09-03_101010.jpg"
+        thumb = library.thumbnail_path_for(rel)
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        thumb.write_bytes(b"not a jpeg either")
+        photo.write_bytes(b"not a jpeg")
+        assert library.fill_missing_colours() == 0
+        assert library.count_colour_failures() == 1
+        photo.write_bytes(good)
+        assert library.fill_missing_colours() == 1
+        assert library.count_colour_failures() == 0
+    finally:
+        library.close()

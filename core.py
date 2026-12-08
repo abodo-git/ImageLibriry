@@ -302,6 +302,12 @@ CREATE TABLE IF NOT EXISTS thumb_failures (
     at       TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS colour_failures (
+    rel_path TEXT PRIMARY KEY,
+    error    TEXT NOT NULL,
+    at       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS duplicate_groups (
     id INTEGER PRIMARY KEY
 );
@@ -840,7 +846,18 @@ def _lab_bytes(lab: tuple[float, float, float]) -> bytes:
 
 
 def colour_signature(path: Path, grid: int = COLOUR_GRID) -> bytes | None:
-    """بصمة لونية للصورة: 4x4 متوسط اللون في Lab، أو None إن تعذّرت القراءة.
+    """بصمة لونية للصورة: 4x4 متوسط اللون في Lab، أو None إن تعذّرت القراءة."""
+    return colour_signature_with_reason(path, grid)[0]
+
+
+def colour_signature_with_reason(
+    path: Path, grid: int = COLOUR_GRID
+) -> tuple[bytes | None, str]:
+    """البصمة، أو سبب تعذّرها نصاً.
+
+    ``None`` بلا سبب يترك المستخدم أمام صورة لا تظهر في «قريبة لوناً» بلا
+    كلمة تفسّر لماذا، ولا يترك للقارئ ما يسجّله. والسبب هنا وصف الخطأ كما
+    وقع، لا تخمين.
 
     ``draft`` يجعل JPEG يفكّ نفسه بحجم صغير من البداية بدل فكّ 48 ميغابكسل
     ثم تصغيرها: الفرق عشرات المللي ثانية لكل صورة، ورقم يتكرر مع كل صورة
@@ -857,9 +874,9 @@ def colour_signature(path: Path, grid: int = COLOUR_GRID) -> bytes | None:
                 for row in range(grid)
                 for column in range(grid)
             ]
-    except Exception:
-        return None
-    return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells)
+    except Exception as error:
+        return None, f"{type(error).__name__}: {error}"
+    return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells), ""
 
 
 def is_transient_index_error(message: str) -> bool:
@@ -1797,9 +1814,15 @@ class Library:
         ).fetchone()
         if row is None or (row["colour"] is not None and not replace):
             return
-        signature = colour_signature(source, self.colour_grid())
+        signature, error = colour_signature_with_reason(
+            source, self.colour_grid()
+        )
         if signature is None:
+            # مصغرة كُتبت للتوّ ولا تُفكّ: تُسجَّل بالسبب بدل أن تختفي بصمت،
+            # والمرور الخلفي يعيد المحاولة من الأصل.
+            self.record_colour_failure(rel_path, error)
             return
+        self.clear_colour_failure(rel_path)
         self.conn.execute(
             "UPDATE items SET colour = ? WHERE rel_path = ?", (signature, rel_path)
         )
@@ -1874,9 +1897,22 @@ class Library:
                 source = self.colour_source_path(rel_path)
                 if not source.exists():
                     continue
-                signature = colour_signature(source, grid)
+                signature, error = colour_signature_with_reason(source, grid)
                 if signature is None:
-                    continue
+                    # المصغرة قد تكون نصف مكتوبة بينما يكتبها العامل، والأصل
+                    # هو الملف المستقر: تُقرأ البصمة منه بدل ترك الصورة بلا
+                    # بصمة. تعذّر الاثنين يعني صورة لا تُقرأ، فتُسجَّل بسببها
+                    # بدل إسقاطها بصمت.
+                    original = self.data_dir / rel_path
+                    if original != source and original.exists():
+                        signature, original_error = colour_signature_with_reason(
+                            original, grid
+                        )
+                        error = f"{source.name}: {error} · الأصل: {original_error}"
+                    if signature is None:
+                        self.record_colour_failure(rel_path, error)
+                        continue
+                self.clear_colour_failure(rel_path)
                 self.conn.execute(
                     "UPDATE items SET colour = ? WHERE rel_path = ?",
                     (signature, rel_path),
@@ -1981,6 +2017,8 @@ class Library:
             ).fetchone()
             cleared = int(row["n"])
             self.conn.execute("UPDATE items SET colour = NULL")
+            # سبب الفشل سُجّل على الشبكة القديمة، فلا يبقى بعد تبديلها
+            self.conn.execute("DELETE FROM colour_failures")
             self._set_meta(COLOUR_GRID_META, str(grid))
         return cleared
 
@@ -4037,6 +4075,42 @@ class Library:
             except OSError:  # pragma: no cover - مجلد اختفى أثناء المسح
                 continue
         return found
+
+    def record_colour_failure(self, rel_path: str, error: str) -> None:
+        """يتذكر صورة تعذّرت قراءة بصمتها اللونية، بالسبب.
+
+        صورة تُسقَط من الحساب بلا أثر تصبح صورة لا تظهر في «قريبة لوناً»
+        ولا يقول شيء لماذا. والسبب يُحفظ كما وقع ليكون للمستخدم خطوة تالية.
+        """
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO colour_failures(rel_path, error, at)"
+                " VALUES(?, ?, ?)",
+                (
+                    rel_path,
+                    error[:300],
+                    datetime.now().isoformat(sep=" ", timespec="seconds"),
+                ),
+            )
+
+    def clear_colour_failure(self, rel_path: str) -> None:
+        """يمحو سبب فشل قديم بعد نجاح البصمة: سبب باقٍ على صورة سليمة كذب."""
+        self.conn.execute(
+            "DELETE FROM colour_failures WHERE rel_path = ?", (rel_path,)
+        )
+
+    def colour_failure_map(self) -> dict[str, str]:
+        """كل صورة تعذّرت بصمتها مع سببها، ليُقال السبب لا العدد وحده."""
+        return {
+            row["rel_path"]: row["error"]
+            for row in self.conn.execute("SELECT rel_path, error FROM colour_failures")
+        }
+
+    def count_colour_failures(self) -> int:
+        """عدد الصور التي تعذّرت بصمتها، وهو ما يعرضه سطر التحذير."""
+        return int(
+            self.conn.execute("SELECT COUNT(*) FROM colour_failures").fetchone()[0]
+        )
 
     def count_thumb_failures(self) -> int:
         """عدد الصور التي تعذّرت مصغرتها، وهو ما يعرضه التحذير."""

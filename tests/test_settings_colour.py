@@ -128,3 +128,20 @@ def test_the_default_threshold_is_a_setting_too(tmp_path: Path) -> None:
     instance._on_colour_threshold(SimpleNamespace(control=SimpleNamespace(value="6")))
 
     assert library.colour_threshold() == 6.0
+
+
+def test_the_section_says_when_a_photo_could_not_be_read(tmp_path: Path) -> None:
+    """صورة بلا بصمة لا تدخل المقارنة: تُقال هنا مع سببها، أو لا تُقال أبداً."""
+    library = library_with_two_photos(tmp_path)
+    library.fill_missing_colours()
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    instance.open_library_dialog()
+    assert "تعذّرت قراءة بصمتها" not in said(page.dialogs[-1])
+
+    library.record_colour_failure("d/2026-01-01_090000.jpg", "OSError: boom")
+    instance.open_library_dialog()
+    shown = said(page.dialogs[-1])
+    assert "تعذّرت قراءة بصمتها" in shown, "صورة مفقودة من المقارنة بلا كلمة"
+    assert "صورة واحدة" in shown
+    assert "OSError" in shown, "العدد بلا سبب لا يقول ما جرى"
