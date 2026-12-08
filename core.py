@@ -136,6 +136,51 @@ def save_setting(key: str, value: object, *, path: Path | None = None) -> Path:
     return file
 
 
+def _dimension(value: object) -> int | None:
+    """رقم صالح من قيمة قد تكون نصاً أو شيئاً آخر تماماً."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+WINDOW_DEFAULT = (1200, 850)
+WINDOW_MIN = (920, 640)
+WINDOW_MAX = (8000, 8000)
+
+
+def window_size(*, path: Path | None = None) -> tuple[int, int]:
+    """مقاس النافذة المحفوظ، أو الافتراضي إن لم يوجد صالح.
+
+    كان المقاس ثابتاً في الشيفرة، فالنافذة تفتح دائماً 1200x850 مهما كبّرها
+    المستخدم أو صغّرها: مقاس يكفي شاشة ويضيق على أخرى. المقاس الآن يُقرأ من
+    الإعدادات ويُحفظ عند الإغلاق، وما ليس زوجاً سليماً يعود إلى الافتراضي
+    بدل أن يفتح نافذة بحجم صفر.
+    """
+    saved = load_setting("window_size", None, path=path)
+    if not isinstance(saved, (list, tuple)) or len(saved) != 2:
+        return WINDOW_DEFAULT
+    width, height = _dimension(saved[0]), _dimension(saved[1])
+    if width is None or height is None:
+        return WINDOW_DEFAULT
+    if width < WINDOW_MIN[0] or height < WINDOW_MIN[1]:
+        return WINDOW_DEFAULT
+    return (min(width, WINDOW_MAX[0]), min(height, WINDOW_MAX[1]))
+
+
+def save_window_size(width: object, height: object, *, path: Path | None = None) -> None:
+    """يحفظ مقاس النافذة. لا يرفع: مقاس لا يُحفظ ليس سبباً لإسقاط برنامج."""
+    pair = (_dimension(width), _dimension(height))
+    if pair[0] is None or pair[1] is None:
+        return
+    if pair[0] < WINDOW_MIN[0] or pair[1] < WINDOW_MIN[1]:
+        return
+    with contextlib.suppress(Exception):
+        save_setting("window_size", list(pair), path=path)
+
+
 def load_library_root(default: Path, *, path: Path | None = None) -> Path:
     """يقرأ مجلد المكتبة المحفوظ، أو الافتراضي إن لم يوجد إعداد صالح.
 

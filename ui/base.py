@@ -18,6 +18,8 @@ from core import (
     describe_io_error,
     isolate_ltr,
     progress_count,
+    save_window_size,
+    window_size,
 )
 from thumbs import ThumbWorker
 from ui.theme import (
@@ -161,10 +163,22 @@ class ScreenBase:
         page.padding = 0
         page.bgcolor = BG
         page.theme_mode = ft.ThemeMode.LIGHT
-        page.window.width = 1200
-        page.window.height = 850
+        # المقاس من الإعدادات لا من ثابت في الشيفرة: نافذة تفتح دائماً بالحجم
+        # نفسه لا تتذكّر ما كبّرها به المستخدم.
+        width, height = window_size()
+        page.window.width = width
+        page.window.height = height
         page.window.min_width = 920
         page.window.min_height = 640
+        page.window.on_event = self._on_window_event
+
+    def _on_window_event(self, event) -> None:
+        """المقاس يُحفظ عند الإغلاق: غداً تفتح النافذة بالحجم الذي أُغلقت به."""
+        try:
+            if getattr(event, "type", None) == ft.WindowEventType.CLOSE:
+                save_window_size(self.page.window.width, self.page.window.height)
+        except Exception:  # noqa: BLE001 - حفظ مقاس لا يُسقط برنامجاً
+            pass
 
     def _toast(self, message: str, error: bool = False) -> None:
         self.page.show_dialog(

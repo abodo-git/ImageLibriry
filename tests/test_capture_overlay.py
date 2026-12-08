@@ -260,6 +260,17 @@ def test_the_overlay_records_what_it_did_in_numbers(
     assert "gap: drag_end_to_result" in text
 
 
+def test_the_log_path_is_shown_and_selectable(index: tiles.TileIndex, tmp_path) -> None:
+    """المسار على الشاشة، قابلاً للنسخ: وإلا بقي الملف بلا من يرسله."""
+    import recorder as recorder_module
+
+    log = recorder_module.Recorder(tmp_path / "capture.log")
+    desktop, _rect = desktop_with(patterned(1))
+    instance = overlay_for(index, desktop, lambda: None, recorder=log)
+    assert instance.log_line.selectable is True
+    assert str(tmp_path / "capture.log") in instance.log_line.value
+
+
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     picked: list[str] = []

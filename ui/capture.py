@@ -115,8 +115,10 @@ class CaptureOverlay:
         self.results = ft.Row([], spacing=10, wrap=True)
         # الطبقة تُموضَع بأطراف صريحة: حاوية بلا ارتفاع تُرسم بارتفاع صفر،
         # فكانت شريط النتائج موجوداً في الشجرة ولا يظهر على الشاشة.
+        # مسار السجل يُعرض ليُنسخ ويُرسل: ملف لا يعرف أحد مكانه لا يُرسل.
+        self.log_line = ft.Text("", size=10, color=MUTED, selectable=True)
         self.results_box = ft.Container(
-            content=self.results,
+            content=ft.Column([self.results, self.log_line], spacing=6, tight=True),
             visible=False,
             padding=10,
             bgcolor=CARD,
@@ -336,6 +338,8 @@ class CaptureOverlay:
                 f"page_bg={getattr(self.page, 'bgcolor', None)}"
             ),
         )
+        if self.recorder is not None:
+            self.log_line.value = f"السجل: {getattr(self.recorder, 'path', '')}"
         if self.opened_at is not None:
             self._log("gap", "press_to_overlay", time.monotonic() - self.opened_at)
         self.status.value = HINT

@@ -123,10 +123,26 @@ class Recorder:
         self.write(f"gap: {name} seconds={seconds:.3f}")
 
     def close(self) -> None:
+        """يُغلق الملف بعد أن يقول، في آخره، هل كُتب فعلاً وبأي حجم.
+
+        ملف لم يُكتب كان يبقى صامتاً: من يفتح المجلد يجد شيئاً أو لا يجد، ولا
+        يعرف أيهما خطأ. السطر الأخير يجيب من داخل الملف نفسه، والحجم المقروء
+        من القرص لا من عدّادنا.
+        """
         try:
-            if self._handle is not None:
-                self._handle.close()
-        except Exception:  # noqa: BLE001 - إغلاق فاشل لا يهم أحداً
-            pass
+            handle = self._handle
+            if handle is not None:
+                handle.flush()
+                size = os.fstat(handle.fileno()).st_size
+                handle.write(f"log: written path={self.path} bytes={size}\n")
+                handle.flush()
+        except Exception as error:  # noqa: BLE001 - السجل لا يُسقط البرنامج
+            self.failed = self.failed or f"{type(error).__name__}: {error}"
         finally:
-            self._handle = None
+            try:
+                if self._handle is not None:
+                    self._handle.close()
+            except Exception:  # noqa: BLE001 - إغلاق فاشل لا يهم أحداً
+                pass
+            finally:
+                self._handle = None
