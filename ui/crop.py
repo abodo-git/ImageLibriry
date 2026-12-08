@@ -36,6 +36,8 @@ class CropScreen(ZoomPane, ScreenBase):
     # مقبض بحجم ثابت على الشاشة، ومنطقة التقاط أوسع منه قليلاً حتى يُمسك
     # بالماوس بلا دقة، وأصغر إطار مسموح بالبكسل على الشاشة.
     HANDLE = 14
+    # لون مقبض حدّ يمتد خارج النافذة: أخفّ من لون المقبض العادي
+    HANDLE_BEYOND = "#FCD34D"
     GRAB = 10
     MIN_BOX_PX = 24
 
@@ -103,6 +105,9 @@ class CropScreen(ZoomPane, ScreenBase):
             )
             for edge in ("nw", "n", "ne", "e", "se", "s", "sw", "w")
         }
+        # موضع كل مقبض كما يُرسم: التصادم والرسم يقرآن الشيء نفسه، فلا يُمسك
+        # مقبض في غير مكانه.
+        self._handle_points: dict[str, tuple[float, float]] = {}
         self.selection_label = ft.Text("", size=12, color=MUTED)
         self.crop_hint = ft.Text("", size=11, color=MUTED)
 
@@ -323,6 +328,30 @@ class CropScreen(ZoomPane, ScreenBase):
 
     # -- الرسم -------------------------------------------------------------
 
+    def _drawn_edges(self) -> tuple[float, float, float, float, dict[str, bool]]:
+        """حدود الإطار كما تُرسم: مقيّدة بالنافذة، مع بيان أي حدّ يمتد خارجها.
+
+        الصندوق المحفوظ لا يُقيَّد أبداً - هو ما اختاره المستخدم وما سيُحفظ.
+        المقيَّد هو الرسم: عند تكبير 4x تقع حدود الصورة كلها خارج النافذة،
+        فكان الإطار والمقابض تُقطع معها ولا يبقى ما يُمسك.
+        """
+        left, top = self._screen_point(self._box[0], self._box[1])
+        right, bottom = self._screen_point(self._box[2], self._box[3])
+        width, height = self._viewport
+        beyond = {
+            "w": left < 0.0,
+            "n": top < 0.0,
+            "e": right > width,
+            "s": bottom > height,
+        }
+        return (
+            max(0.0, min(left, width)),
+            max(0.0, min(top, height)),
+            max(0.0, min(right, width)),
+            max(0.0, min(bottom, height)),
+            beyond,
+        )
+
     def _draw(self, refresh: bool = True) -> None:
         """يرسم الصورة والإطار والمقابض من الحالة: تكبير، إزاحة، وإطار."""
         width, height = self._image_screen_size()
@@ -331,8 +360,7 @@ class CropScreen(ZoomPane, ScreenBase):
         self.crop_image.left = self._offset[0]
         self.crop_image.top = self._offset[1]
 
-        left, top = self._screen_point(self._box[0], self._box[1])
-        right, bottom = self._screen_point(self._box[2], self._box[3])
+        left, top, right, bottom, beyond = self._drawn_edges()
         self.crop_rect.left = left
         self.crop_rect.top = top
         self.crop_rect.width = max(1.0, right - left)
@@ -349,8 +377,14 @@ class CropScreen(ZoomPane, ScreenBase):
                 y = {"sw": bottom, "s": bottom, "se": bottom}.get(edge)
             if y is None:
                 y = (top + bottom) / 2
+            self._handle_points[edge] = (x, y)
             handle.left = x - self.HANDLE / 2
             handle.top = y - self.HANDLE / 2
+            # حدّ خارج ما تراه: المقبض يبقى على حدّ النافذة بلون أخف ويقول
+            # إن الحدّ يمتد وراءه، فلا يظنّ المستخدم أن الإطار ينتهي هنا.
+            continues = any(beyond[side] for side in edge)
+            handle.bgcolor = self.HANDLE_BEYOND if continues else ACCENT
+            handle.tooltip = "الحدّ يمتد خارج ما تراه" if continues else None
 
         source_width, source_height = self._crop_source
         crop_w = round((self._box[2] - self._box[0]) * source_width)
@@ -383,8 +417,7 @@ class CropScreen(ZoomPane, ScreenBase):
         سحب واحد لا يخدم غرضين: لو تحرّك الإطار والصورة معاً لبدا البرنامج
         مكسوراً عند أول سحب قرب الطرف.
         """
-        left, top = self._screen_point(self._box[0], self._box[1])
-        right, bottom = self._screen_point(self._box[2], self._box[3])
+        left, top, right, bottom, _beyond = self._drawn_edges()
         near_left = abs(px - left) <= self.GRAB
         near_right = abs(px - right) <= self.GRAB
         near_top = abs(py - top) <= self.GRAB
@@ -440,7 +473,14 @@ class CropScreen(ZoomPane, ScreenBase):
             self._draw()
             return
         if self._mode == "resize":
-            nx, ny = self._image_point(position.x, position.y)
+            # بالإزاحة لا بالموضع المطلق: المقبض المثبّت على حدّ النافذة ليس
+            # على حدّ الإطار، فالقفز إلى ما تحت المؤشر يزحزح الإطار كله.
+            start = self._image_point(*self._start_pointer)
+            here = self._image_point(position.x, position.y)
+            dx, dy = here[0] - start[0], here[1] - start[1]
+            left, top, right, bottom = self._start_box
+            nx = left + dx if "w" in self._edge else right + dx
+            ny = top + dy if "n" in self._edge else bottom + dy
             self._box = self._fit_aspect(self._resized(self._start_box, self._edge, nx, ny))
             self._draw()
             return
