@@ -182,3 +182,30 @@ def test_a_failed_thumbnail_still_shows_the_photo(tmp_path: Path) -> None:
         if isinstance(node, ft.Text)
     )
     assert "المصغرة تعذّرت" in said
+
+
+def test_a_row_without_a_thumbnail_file_but_with_a_rebuilt_card_says_why(
+    tmp_path: Path,
+) -> None:
+    """الصف موجود في القائمة لأن المصغرة غائبة، فيقول ذلك ولو عرض بطاقة.
+
+    قيس في نافذة حقيقية: صورة حُذفت مصغرتها وبطاقتها أعاد العامل بناء
+    البطاقة، فعُرضت الصورة بلا شارة ولا سبب - صف في قائمة «بلا مصغرة» لا
+    يقول لماذا هو فيها.
+    """
+    library = library_with_three(tmp_path)
+    rel = "d/2026-09-02_101010.jpg"
+    thumb = library.thumbnail_path_for(rel)
+    thumb.unlink()
+    assert library.paths_without_thumbnail() == [rel]
+
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    _entry, _media, badge = instance._card_slots[rel]
+    assert badge is not None, "صف بلا مصغرة بلا شارة"
+    said = " ".join(
+        str(node.value)
+        for node in walk(badge)
+        if isinstance(node, ft.Text)
+    )
+    assert "بدون مصغرة" in said

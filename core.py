@@ -768,6 +768,8 @@ COLOUR_BYTES = COLOUR_GRID * COLOUR_GRID * 3
 # الاختبار: نفس الصورة معاد ضغطها 1.0-3.5، صورتان مختلفتان 18-60. الحد
 # الافتراضي بينهما، ويُعرض للمستخدم ليغيّره بدل أن نخفي الرقم.
 COLOUR_THRESHOLD_DEFAULT = 10.0
+# الحد الافتراضي إعداد محفوظ أيضاً: الرقم يخص مكتبة المستخدم، لا الشيفرة.
+COLOUR_THRESHOLD_META = "colour_threshold"
 COLOUR_THRESHOLD_MIN = 2.0
 COLOUR_THRESHOLD_MAX = 40.0
 
@@ -1923,6 +1925,22 @@ class Library:
         except ValueError:
             return COLOUR_GRID
         return grid if grid in COLOUR_GRIDS else COLOUR_GRID
+
+    def colour_threshold(self) -> float:
+        """الحد الافتراضي المحفوظ، أو الافتراضي المصدري إن لم يُحفظ شيء."""
+        raw = self._meta(COLOUR_THRESHOLD_META)
+        try:
+            value = float(raw) if raw is not None else COLOUR_THRESHOLD_DEFAULT
+        except ValueError:
+            return COLOUR_THRESHOLD_DEFAULT
+        return min(max(value, COLOUR_THRESHOLD_MIN), COLOUR_THRESHOLD_MAX)
+
+    def set_colour_threshold(self, value: float) -> None:
+        """يحفظ الحد الافتراضي، ولا يمسّ البصمات: البصمة لا تعرف الحد."""
+        if not COLOUR_THRESHOLD_MIN <= value <= COLOUR_THRESHOLD_MAX:
+            raise ValueError(f"حد خارج المدى: {value}")
+        with self.conn:
+            self._set_meta(COLOUR_THRESHOLD_META, f"{value:g}")
 
     def set_colour_grid(self, grid: int) -> int:
         """يغيّر شبكة البصمة ويُبطل كل بصمة قائمة مرة واحدة.

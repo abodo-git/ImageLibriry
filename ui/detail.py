@@ -9,7 +9,6 @@ from PIL import Image
 
 import core
 from core import (
-    COLOUR_THRESHOLD_DEFAULT,
     COLOUR_THRESHOLD_MAX,
     COLOUR_THRESHOLD_MIN,
     Entry,
@@ -662,7 +661,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         ليست «مكررة»: صورتان متقاربتان في اللون قد تكونان صورتين مختلفتين
         تماماً. لا شيء هنا يُحدَّد تلقائياً، ولا زر جماعي يصل إليه.
         """
-        threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
+        threshold = getattr(self, "colour_threshold", None) or self.library.colour_threshold()
         found = self.library.similar_by_colour(
             entry.rel_path, threshold=threshold, limit=12
         )
@@ -819,7 +818,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         من هنا يربط المستخدم ما يراه نسخة. ما يشبه لونياً يُعرض ليقرر، لا
         ليُختار عنه: مربع اختيار واحد هنا يجعل «يشبه» و«نسخة» صفاً واحداً.
         """
-        threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
+        threshold = getattr(self, "colour_threshold", None) or self.library.colour_threshold()
         found = self.library.similar_by_colour(
             entry.rel_path, threshold=threshold, limit=8
         )

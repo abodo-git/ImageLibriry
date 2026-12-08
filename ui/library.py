@@ -1483,7 +1483,10 @@ class LibraryScreen(ScreenBase):
                 tooltip=failure,
                 content=ft.Text("المصغرة تعذّرت", size=10, color="#991B1B"),
             )
-        elif picture_source(entry) == str(entry.path):
+        elif entry.thumb_path is None or not entry.thumb_path.exists():
+            # الصف في القائمة لأن المصغرة غائبة عن القرص، سواء عرضت البطاقة
+            # بطاقةً أُعيد بناؤها أو الأصل. سبب الوجود في القائمة يُقال، لا
+            # يُستنتج من الصورة المعروضة.
             badge = ft.Container(
                 right=8,
                 bottom=8,

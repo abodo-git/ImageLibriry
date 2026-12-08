@@ -72,3 +72,26 @@ def test_an_unsupported_grid_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         library.set_colour_grid(7)
     assert library.colour_grid() == 4
+
+
+def test_the_default_threshold_is_stored_and_does_not_touch_signatures(
+    tmp_path: Path,
+) -> None:
+    """الحد الافتراضي إعداد، والبصمة لا تعرف الحد: تغييره لا يُبطل شيئاً."""
+    library = library_with_two(tmp_path)
+    assert library.colour_threshold() == 10.0
+    library.fill_missing_colours()
+    paths = [row["rel_path"] for row in library.conn.execute("SELECT rel_path FROM items")]
+
+    library.set_colour_threshold(6.0)
+    assert library.colour_threshold() == 6.0
+    assert all(library.colour_of(path) for path in paths), "محا البصمات بلا سبب"
+
+
+def test_a_threshold_outside_the_range_is_refused(tmp_path: Path) -> None:
+    library = library_with_two(tmp_path)
+    with pytest.raises(ValueError):
+        library.set_colour_threshold(1.0)
+    with pytest.raises(ValueError):
+        library.set_colour_threshold(41.0)
+    assert library.colour_threshold() == 10.0
