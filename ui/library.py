@@ -12,6 +12,8 @@ from typing import Any, NamedTuple
 
 import flet as ft
 
+import capture
+import recorder
 import tiles
 from core import (
     CategoryNode,
@@ -1416,13 +1418,18 @@ class LibraryScreen(ScreenBase):
         """يفتح طبقة الالتقاط: الشاشة تُجمّد، والسحب يبحث في المكتبة."""
         index = self.tile_index or tiles.TileIndex(self.library)
         self.tile_index = index
+        log = recorder.Recorder()
         overlay = CaptureOverlay(
             self.page,
             index,
             on_pick=self._on_capture_pick,
             indexing=lambda: bool(getattr(self, "tile_indexing", False)),
             on_ui=self.on_ui_thread,
+            recorder=log,
+            dpi_mode=capture.AWARENESS_MODE,
+            opened_at=time.monotonic(),
         )
+        self._capture_log: Any = log
         overlay.on_close = self._close_capture
         self._capture_overlay = overlay
         self._capture_saved = self.root.content
@@ -1443,6 +1450,12 @@ class LibraryScreen(ScreenBase):
     def _restore_capture_root(self) -> None:
         """يُعيد خلفية الجذر ومحتواه. آمن أن يُنادى أكثر من مرة."""
         self._capture_overlay = None
+        log = getattr(self, "_capture_log", None)
+        if log is not None:
+            self._capture_log = None
+            with contextlib.suppress(Exception):
+                log.step("overlay_closed", ok=True, detail=f"log={log.path}")
+                log.close()
         bg = getattr(self, "_capture_bg", None)
         if bg is not None:
             self._capture_bg = None

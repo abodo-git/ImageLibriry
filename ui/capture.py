@@ -58,6 +58,9 @@ class CaptureOverlay:
         interval: float = POLL_SECONDS,
         cancel_reader: Callable[[], bool] | None = None,
         region_grabber: Callable[[capture.Rect], Any] | None = None,
+        recorder: Any = None,
+        dpi_mode: str = "",
+        opened_at: float | None = None,
     ) -> None:
         self.page = page
         self.index = index
@@ -69,6 +72,12 @@ class CaptureOverlay:
         self.cancel_reader = cancel_reader or capture.right_button_down
         # المنطقة تُصوَّر من الشاشة وقت الإفلات، بعد خروج الطبقة من الشاشة.
         self.region_grabber = region_grabber or capture.grab
+        # السجل اختياري: غيابه لا يغيّر أي سلوك، ووجوده يكتب ما حدث بالأرقام.
+        self.recorder = recorder
+        self.dpi_mode = dpi_mode
+        self.opened_at = opened_at
+        self._drag_started: float | None = None
+        self._drag_ended: float | None = None
         self.indexing = indexing or (lambda: False)
         # كل ما يلمس الشاشة يمر من خيط الواجهة: تحديث من خيط القراءة لا يصل
         # إلى الشاشة أصلاً (قيس: الشريط والنتائج بقيا مخفيين).
@@ -157,6 +166,13 @@ class CaptureOverlay:
     def _grab_desktop(self) -> tuple[Any, capture.Layout]:
         """مقاس الشاشة فقط: لا تصوير قبل السحب، والصورة تُؤخذ عند الإفلات."""
         return None, capture.monitors()
+
+    def _log(self, method: str, *args: Any, **kwargs: Any) -> None:
+        """كل كتابة سجل محاطة: فشل السجل لا يصل إلى المستخدم ولا يوقف الالتقاط."""
+        if self.recorder is None:
+            return
+        with contextlib.suppress(Exception):
+            getattr(self.recorder, method)(*args, **kwargs)
 
     def _transparent(self, window, on: bool) -> None:
         """نافذة شفافة تماماً: سطح المكتب يظهر كما هو، ولا تعتيم ولا لون."""
@@ -306,6 +322,22 @@ class CaptureOverlay:
             self.status.value = reason
             self.status.color = "#B91C1C"
             return
+        monitors = self.layout.monitors if self.layout is not None else []
+        self._log("environment", dpi_mode=self.dpi_mode, monitors=monitors)
+        full_screen = bool(getattr(window, "full_screen", False))
+        self._log(
+            "step",
+            "overlay_open",
+            ok=True,
+            detail=(
+                f"union={width}x{height} scale={scale} "
+                f"root={logical_width}x{logical_height} "
+                f"window={self.window_bounds} fullscreen={full_screen} "
+                f"page_bg={getattr(self.page, 'bgcolor', None)}"
+            ),
+        )
+        if self.opened_at is not None:
+            self._log("gap", "press_to_overlay", time.monotonic() - self.opened_at)
         self.status.value = HINT
         self.page.update()
         if autostart:
@@ -400,11 +432,25 @@ class CaptureOverlay:
         x, y, pressed = reading
         window_x, window_y = self.mapper.to_window(x, y)
         rect = self.tracker.feed(round(window_x), round(window_y), pressed)
+        if self.tracker.start is not None and self._drag_started is None:
+            self._drag_started = time.monotonic()
+            self._log(
+                "event",
+                "drag_start",
+                pointer=f"{x},{y}",
+                computed=f"{window_x:.1f},{window_y:.1f}",
+            )
         if rect is not None:
             self._stop_hint_timer()
             self._hide_hint()
             self.paint(rect)
         if self.tracker.finished and rect is not None:
+            self._drag_ended = time.monotonic()
+            self._log(
+                "event",
+                "drag_end",
+                rect=f"{rect.left},{rect.top},{rect.width},{rect.height}",
+            )
             self.search(rect)
 
     def paint(self, rect: capture.Rect) -> None:
@@ -444,6 +490,7 @@ class CaptureOverlay:
     def _grab_region(self, window, rect: capture.Rect) -> None:
         """خيط التصوير: ينتظر خروج الطبقة من الشاشة، ثم يصوّر المنطقة."""
         time.sleep(HIDE_SETTLE_SECONDS)
+        started = time.monotonic()
         shot = None
         failure = ""
         try:
@@ -452,12 +499,39 @@ class CaptureOverlay:
             failure = error.message
         except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
             failure = str(error)
+        self._log(
+            "step",
+            "grab",
+            ok=shot is not None,
+            seconds=time.monotonic() - started,
+            detail=self._describe_shot(rect, shot, failure),
+        )
         if self._ui_loop is not None:
             self._ui_loop.call_soon_threadsafe(
                 lambda: self._after_grab(window, rect, shot, failure)
             )
         else:
             self._after_grab(window, rect, shot, failure)
+
+    @staticmethod
+    def _describe_shot(rect: capture.Rect, shot: Any, failure: str) -> str:
+        """ما أعاده التصوير بالأرقام: المقاس، والتوحّد، ومتوسط وانتشار عيّنة."""
+        if shot is None:
+            return f"rect={rect.left},{rect.top},{rect.width},{rect.height} error={failure}"
+        try:
+            from PIL import ImageStat
+
+            stat = ImageStat.Stat(shot.convert("RGB"))
+            mean = sum(stat.mean) / 3
+            spread = sum(stat.stddev) / 3
+            return (
+                f"rect={rect.left},{rect.top},{rect.width},{rect.height} "
+                f"size={shot.size[0]}x{shot.size[1]} "
+                f"mean={mean:.1f} spread={spread:.1f} "
+                f"uniform={spread < 1.0}"
+            )
+        except Exception:  # noqa: BLE001 - وصف فاشل لا يمنع الكتابة
+            return f"rect={rect.left},{rect.top},{rect.width},{rect.height} size=? "
 
     def _after_grab(self, window, rect: capture.Rect, shot, failure: str) -> None:
         """على خيط الواجهة: تُعاد النافذة، ثم يُبحث في الصورة المأخوذة."""
@@ -495,6 +569,15 @@ class CaptureOverlay:
         outcome = capture.capture_and_search(
             layout, rect, self.index, grabber=grabber, indexing=self.indexing()
         )
+        self._log(
+            "step",
+            "search",
+            count=len(outcome.matches),
+            ok=outcome.state == "found",
+            detail=f"state={outcome.state}",
+        )
+        if self._drag_ended is not None:
+            self._log("gap", "drag_end_to_result", time.monotonic() - self._drag_ended)
         self.show(outcome)
 
     # ---- العرض ---------------------------------------------------------

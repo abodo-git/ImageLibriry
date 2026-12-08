@@ -482,6 +482,9 @@ def _read_pointer_x11() -> tuple[int, int, bool] | None:
         xlib.XCloseDisplay(display)
 
 
+AWARENESS_MODE = ""
+
+
 def set_dpi_awareness() -> str:
     """يُعلم ويندوز أن البرنامج واعٍ بالدقة، قبل أول لمس للشاشة.
 
@@ -489,21 +492,27 @@ def set_dpi_awareness() -> str:
     المرجعي)، ثم النداء القديم. الفشل لا يمنع التشغيل، ويعود نصٌّ يُكتب في
     السجل بدل أن يُفترض نجاحه.
     """
+    global AWARENESS_MODE
     if not sys.platform.startswith("win"):
-        return "not-windows"
+        AWARENESS_MODE = "not-windows"
+        return AWARENESS_MODE
     try:
         loader = getattr(ctypes, "WinDLL", None)
         if loader is None:
             return "unavailable"
         with contextlib.suppress(Exception):
             if loader("shcore").SetProcessDpiAwareness(1) == 0:
-                return "system-aware"
+                AWARENESS_MODE = "system-aware"
+                return AWARENESS_MODE
         with contextlib.suppress(Exception):
             if loader("user32").SetProcessDPIAware():
-                return "system-aware-legacy"
-        return "refused"
+                AWARENESS_MODE = "system-aware-legacy"
+                return AWARENESS_MODE
+        AWARENESS_MODE = "refused"
+        return AWARENESS_MODE
     except Exception as error:  # noqa: BLE001 - أي فشل هنا يُكتب ولا يُخفي
-        return f"failed: {error}"
+        AWARENESS_MODE = f"failed: {error}"
+        return AWARENESS_MODE
 
 
 def right_button_down() -> bool:

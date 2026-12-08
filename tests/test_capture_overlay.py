@@ -234,6 +234,32 @@ def test_the_hint_line_carries_the_version(index: tiles.TileIndex) -> None:
     assert f"v{version_module.VERSION}" in texts
 
 
+def test_the_overlay_records_what_it_did_in_numbers(
+    index: tiles.TileIndex, tmp_path
+) -> None:
+    """السجل يقول ما حاولت الطبقة، وكم أخذت، وما أعاده التصوير — بالأرقام."""
+    import recorder as recorder_module
+
+    log = recorder_module.Recorder(tmp_path / "capture.log")
+    photo = patterned(1)
+    desktop, rect = desktop_with(photo)
+    readings = iter([(rect.left, rect.top, True), (rect.right, rect.bottom, False)])
+    instance = overlay_for(index, desktop, lambda: next(readings, None), recorder=log)
+    instance.tick()
+    instance.tick()
+    settle(instance)
+    log.close()
+    text = (tmp_path / "capture.log").read_text(encoding="utf-8")
+    assert "step: overlay_open" in text
+    assert "union=1200x850" in text
+    assert "event: drag_start" in text
+    assert "pointer=" in text and "computed=" in text
+    assert "event: drag_end" in text
+    assert "step: grab" in text and "spread=" in text
+    assert "step: search" in text
+    assert "gap: drag_end_to_result" in text
+
+
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     picked: list[str] = []
