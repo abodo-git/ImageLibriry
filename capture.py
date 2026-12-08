@@ -247,6 +247,39 @@ def snap_candidates(rect: Rect) -> list[tuple[float, Rect]]:
     return found
 
 
+class WindowMapper:
+    """نافذة تعرض صورة الشاشة كلها بمقاس آخر، والتحويل بينهما.
+
+    صورة الشاشة تُعرض ممدودة على النافذة، فالسحب يُقرأ ببكسل الشاشة ثم
+    يُرسم بإحداثي النافذة، والعكس عند البحث.
+    """
+
+    def __init__(
+        self, window_width: float, window_height: float, desktop_width: int, desktop_height: int
+    ) -> None:
+        self.window_width = max(1.0, float(window_width))
+        self.window_height = max(1.0, float(window_height))
+        self.desktop_width = max(1, int(desktop_width))
+        self.desktop_height = max(1, int(desktop_height))
+
+    def to_window(self, x: float, y: float) -> tuple[float, float]:
+        return (
+            x * self.window_width / self.desktop_width,
+            y * self.window_height / self.desktop_height,
+        )
+
+    def to_desktop(self, x: float, y: float) -> tuple[int, int]:
+        return (
+            round(x * self.desktop_width / self.window_width),
+            round(y * self.desktop_height / self.window_height),
+        )
+
+    def window_rect(self, rect: Rect) -> Rect:
+        left, top = self.to_window(rect.left, rect.top)
+        right, bottom = self.to_window(rect.right, rect.bottom)
+        return Rect.from_points(round(left), round(top), round(right), round(bottom))
+
+
 def _grab_pillow(rect: Rect) -> Image.Image:
     from PIL import ImageGrab
 
@@ -297,11 +330,11 @@ class DragTracker:
             self.start = (x, y)
             self.current = (x, y)
             return None
-        if not pressed:
-            if self.start is not None:
-                self.finished = True
-            return self.rect
+        # موضع الإفلات هو الزاوية الأخيرة: بلا تحديثه يبقى المستطيل عند
+        # آخر قراءة مضغوطة، فيصغر عن المنطقة التي رسمها المستخدم.
         self.current = (x, y)
+        if not pressed and self.start is not None:
+            self.finished = True
         return self.rect
 
     @property

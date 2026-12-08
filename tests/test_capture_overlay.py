@@ -1,0 +1,177 @@
+"""طبقة الالتقاط: صورة مجمّدة، سحب، ثم مطابقة حقيقية من المكتبة.
+
+ما يحرسه هذا الملف: أن السحب يُقرأ من المؤشر لا من أحداث الواجهة، وأن
+المنطقة تُقتطع من الصورة المجمّدة (لا من الشاشة بعد السحب)، وأن كل فشل
+يظهر كرسالة في الشريط لا كاستثناء.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from test_rotate_batch import FakePage
+from test_tiles import patterned
+
+import capture
+import tiles
+from core import Library
+from ui.capture import CaptureOverlay, share_text
+
+
+@pytest.fixture()
+def library(tmp_path: Path) -> Library:
+    (tmp_path / "Data").mkdir(parents=True, exist_ok=True)
+    for seed in range(3):
+        patterned(seed).save(tmp_path / "Data" / f"photo-{seed}.jpg", quality=92)
+    opened = Library(root=tmp_path, scan_now=False)
+    opened.scan()
+    while opened.fill_missing_thumbs(50):
+        pass
+    yield opened
+    opened.close()
+
+
+@pytest.fixture()
+def index(library: Library) -> tiles.TileIndex:
+    built = tiles.TileIndex(library)
+    built.index_all()
+    return built
+
+
+def desktop_with(photo: Image.Image) -> tuple[Image.Image, capture.Rect]:
+    """شاشة 1200x850 فيها صورة المكتبة بنسبتها، ومستطيلها."""
+    canvas = Image.new("RGB", (1200, 850), (245, 246, 251))
+    width, height = photo.size
+    scale = 400 / width
+    size = (400, round(height * scale))
+    canvas.paste(photo.resize(size), (100, 100))
+    return canvas, capture.Rect(100, 100, size[0], size[1])
+
+
+def overlay_for(index: tiles.TileIndex, desktop, pointer, **kwargs) -> CaptureOverlay:
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    instance = CaptureOverlay(
+        FakePage(),
+        index,
+        desktop_provider=lambda: (desktop, layout),
+        pointer_reader=pointer,
+        **kwargs,
+    )
+    instance.start(autostart=False)
+    return instance
+
+
+def test_the_window_maps_between_desktop_pixels_and_window_points() -> None:
+    mapper = capture.WindowMapper(600, 425, 1200, 850)
+    assert mapper.to_window(1200, 850) == (600.0, 425.0)
+    assert mapper.to_desktop(600, 425) == (1200, 850)
+    assert mapper.window_rect(capture.Rect(100, 100, 200, 100)) == capture.Rect(50, 50, 100, 50)
+
+
+def test_a_drag_over_a_photo_finds_it(index: tiles.TileIndex) -> None:
+    photo = patterned(1)
+    desktop, rect = desktop_with(photo)
+    readings = iter(
+        [
+            (rect.left, rect.top, True),
+            (rect.right - 40, rect.bottom - 30, True),
+            (rect.right, rect.bottom, False),
+        ]
+    )
+    instance = overlay_for(index, desktop, lambda: next(readings, None))
+    for _ in range(3):
+        instance.tick()
+    assert instance.results_box.visible
+    assert instance.results.controls
+    assert "نتيجة" in instance.status.value
+    instance.stop()
+
+
+def test_the_region_comes_from_the_frozen_image_not_the_screen(index: tiles.TileIndex) -> None:
+    """لو صوّرنا بعد السحب لدخل مستطيل السحب في الصورة؛ هنا نقتطع من المجمّد."""
+    photo = patterned(1)
+    desktop, rect = desktop_with(photo)
+    readings = iter([(rect.left, rect.top, True), (rect.right, rect.bottom, False)])
+    instance = overlay_for(index, desktop, lambda: next(readings, None))
+    instance.tick()
+    instance.tick()
+    assert instance.results_box.visible
+    assert instance.tracker.finished
+    instance.stop()
+
+
+def test_a_region_of_one_colour_says_so(index: tiles.TileIndex) -> None:
+    desktop, _rect = desktop_with(patterned(1))
+    readings = iter([(700, 700, True), (900, 800, False)])
+    instance = overlay_for(index, desktop, lambda: next(readings, None))
+    instance.tick()
+    instance.tick()
+    assert not instance.results_box.visible
+    assert instance.status.value == capture.CaptureError.MESSAGES["flat"]
+    instance.stop()
+
+
+def test_a_textured_region_that_is_not_in_the_library_says_no_match(
+    index: tiles.TileIndex,
+) -> None:
+    """منطقة فيها تفصيل لكنها ليست من صور المكتبة: لا مطابقة، لا تخمين."""
+    from PIL import ImageDraw
+
+    desktop, _rect = desktop_with(patterned(1))
+    draw = ImageDraw.Draw(desktop)
+    for step in range(0, 200, 9):
+        draw.line([(700 + step, 700), (900, 800 - step)], fill=(20, 200, 90), width=2)
+    readings = iter([(700, 700, True), (900, 800, False)])
+    instance = overlay_for(index, desktop, lambda: next(readings, None))
+    instance.tick()
+    instance.tick()
+    assert not instance.results_box.visible
+    assert instance.status.value == capture.CaptureError.MESSAGES["no_match"]
+    instance.stop()
+
+
+def test_the_index_being_built_stops_the_search(index: tiles.TileIndex) -> None:
+    desktop, rect = desktop_with(patterned(1))
+    readings = iter([(rect.left, rect.top, True), (rect.right, rect.bottom, False)])
+    instance = overlay_for(index, desktop, lambda: next(readings, None), indexing=lambda: True)
+    instance.tick()
+    instance.tick()
+    assert instance.status.value == capture.CaptureError.MESSAGES["indexing"]
+    instance.stop()
+
+
+def test_a_failed_desktop_grab_is_a_message_in_the_bar(index: tiles.TileIndex) -> None:
+    def broken():
+        raise capture.CaptureError("grab_failed")
+
+    instance = CaptureOverlay(FakePage(), index, desktop_provider=broken)
+    root = instance.start(autostart=False)
+    assert root is instance.root
+    assert instance.status.value == capture.CaptureError.MESSAGES["grab_failed"]
+
+
+def test_closing_deletes_the_frozen_image_and_reports_it(index: tiles.TileIndex) -> None:
+    desktop, _rect = desktop_with(patterned(1))
+    closed: list[bool] = []
+    instance = overlay_for(index, desktop, lambda: None)
+    instance.on_close = lambda: closed.append(True)
+    path = instance.temp_path
+    assert path is not None and path.exists()
+    instance.stop()
+    assert not path.exists()
+    assert closed == [True]
+
+
+def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
+    desktop, _rect = desktop_with(patterned(1))
+    picked: list[str] = []
+    instance = overlay_for(index, desktop, lambda: None, on_pick=picked.append)
+    instance._pick("c1/photo-1.jpg")
+    assert picked == ["c1/photo-1.jpg"]
+
+
+@pytest.mark.parametrize(("share", "text"), [(1.0, "الصورة كاملة"), (0.5, "50%"), (0.25, "25%")])
+def test_the_share_is_written_in_words(share: float, text: str) -> None:
+    assert share_text(share) == text

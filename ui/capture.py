@@ -1,0 +1,270 @@
+"""طبقة الالتقاط: صورة الشاشة مجمّدة، ومستطيل يُسحب عليها، ثم المطابقات.
+
+الصورة تُجمّد أولاً ثم يُسحب فوقها، لا العكس: لو صوّرنا بعد السحب لكان
+مستطيل السحب نفسه داخل الصورة. والمؤشر يُقرأ من النظام لا من أحداث الواجهة،
+فالسحب يعمل حتى حين لا تُسلَّم الأحداث إلى النافذة.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import tempfile
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import flet as ft
+
+import capture
+import tiles
+from core import result_count
+from ui.theme import ACCENT, BORDER, CARD, MUTED, TEXT
+
+POLL_SECONDS = 0.03
+HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
+
+
+def share_text(share: float) -> str:
+    """نسبة الصورة التي طابقت، بكلمات لا بكسر."""
+    percent = max(1, min(100, round(share * 100)))
+    if percent >= 100:
+        return "الصورة كاملة"
+    return f"{percent}%"
+
+
+class CaptureOverlay:
+    """طبقة تغطي النافذة: صورة الشاشة، والسحب، والمطابقات."""
+
+    def __init__(
+        self,
+        page,
+        index: tiles.TileIndex,
+        *,
+        on_pick: Callable[[str], None] | None = None,
+        desktop_provider: Callable[[], tuple[Any, capture.Layout]] | None = None,
+        pointer_reader: Callable[[], tuple[int, int, bool] | None] | None = None,
+        indexing: Callable[[], bool] | None = None,
+        interval: float = POLL_SECONDS,
+    ) -> None:
+        self.page = page
+        self.index = index
+        self.on_pick = on_pick
+        self.on_close: Callable[[], None] | None = None
+        self.desktop_provider = desktop_provider or self._grab_desktop
+        self.pointer_reader = pointer_reader or capture.read_pointer
+        self.indexing = indexing or (lambda: False)
+        self.interval = interval
+        self.desktop: Any = None
+        self.layout: capture.Layout | None = None
+        self.mapper: capture.WindowMapper | None = None
+        self.tracker = capture.DragTracker()
+        self.temp_path: Path | None = None
+        self.selection = ft.Container(
+            left=0,
+            top=0,
+            width=0,
+            height=0,
+            visible=False,
+            border=ft.Border.all(2, ACCENT),
+            bgcolor="#FFFFFF22",
+            border_radius=4,
+        )
+        self.status = ft.Text(HINT, size=12, color=TEXT)
+        self.results = ft.Row([], spacing=10, wrap=True)
+        self.results_box = ft.Container(
+            content=self.results,
+            visible=False,
+            padding=10,
+            bgcolor=CARD,
+            border_radius=12,
+        )
+        self.image = ft.Image(src="", fit=ft.BoxFit.FILL, expand=True)
+        self.root = ft.Stack(
+            [
+                self.image,
+                ft.Container(bgcolor="#00000055", expand=True),
+                self.selection,
+                ft.Container(
+                    content=ft.Row(
+                        [
+                            ft.Text("التقاط", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                            self.status,
+                            ft.Container(expand=True),
+                            ft.TextButton("إلغاء", on_click=lambda _event: self.stop()),
+                        ],
+                        spacing=12,
+                    ),
+                    left=16,
+                    right=16,
+                    top=12,
+                    padding=10,
+                    bgcolor=CARD,
+                    border_radius=12,
+                ),
+                ft.Container(content=self.results_box, left=16, right=16, bottom=16),
+            ],
+            expand=True,
+        )
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ---- دورة الحياة ---------------------------------------------------
+    def _grab_desktop(self) -> tuple[Any, capture.Layout]:
+        layout = capture.monitors()
+        left, top, width, height = layout.union()
+        shot = capture.grab(capture.Rect(left, top, width, height))
+        return shot, layout
+
+    def start(self, autostart: bool = True) -> ft.Control:
+        """يجمّد الشاشة، يبني الطبقة، ويبدأ قراءة المؤشر.
+
+        ``autostart=False`` للاختبارات: تُدار القراءة بنداء ``tick`` صريح،
+        فلا خيط ينافس الاختبار على المؤشر.
+        """
+        try:
+            self.desktop, self.layout = self.desktop_provider()
+        except capture.CaptureError as error:
+            self.status.value = error.message
+            self.status.color = "#B91C1C"
+            return self.root
+        handle, name = tempfile.mkstemp(suffix=".png")
+        os.close(handle)
+        self.temp_path = Path(name)
+        self.desktop.save(self.temp_path)
+        self.image.src = str(self.temp_path)
+        window = getattr(self.page, "window", None)
+        self.mapper = capture.WindowMapper(
+            getattr(window, "width", 1200) or 1200,
+            getattr(window, "height", 850) or 850,
+            *self.desktop.size,
+        )
+        self._stop.clear()
+        if autostart:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        return self.root
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self.temp_path is not None:
+            self.temp_path.unlink(missing_ok=True)
+            self.temp_path = None
+        if self.on_close is not None:
+            self.on_close()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self.tick()
+            if self.tracker.finished:
+                break
+            self._stop.wait(self.interval)
+
+    # ---- السحب ---------------------------------------------------------
+    def tick(self) -> None:
+        """قراءة واحدة للمؤشر: تحرّك المستطيل، وعند الإفلات تبحث."""
+        if self.mapper is None or self.tracker.finished:
+            return
+        reading = self.pointer_reader()
+        if reading is None:
+            return
+        x, y, pressed = reading
+        window_x, window_y = self.mapper.to_window(x, y)
+        rect = self.tracker.feed(round(window_x), round(window_y), pressed)
+        if rect is not None:
+            self.paint(rect)
+        if self.tracker.finished and rect is not None:
+            self.search(rect)
+
+    def paint(self, rect: capture.Rect) -> None:
+        self.selection.left = rect.left
+        self.selection.top = rect.top
+        self.selection.width = rect.width
+        self.selection.height = rect.height
+        self.selection.visible = rect.width > 0 and rect.height > 0
+        self._update()
+
+    def search(self, window_rect: capture.Rect) -> None:
+        """يقتطع من الصورة المجمّدة، لا من الشاشة، ثم يبحث."""
+        if self.mapper is None or self.desktop is None or self.layout is None:
+            return
+        left, top = self.mapper.to_desktop(window_rect.left, window_rect.top)
+        right, bottom = self.mapper.to_desktop(window_rect.right, window_rect.bottom)
+        origin_x, origin_y, _width, _height = self.layout.union()
+        rect = capture.Rect.from_points(left, top, right, bottom)
+        self.status.value = "أبحث…"
+
+        def grabber(chosen: capture.Rect):
+            return self.desktop.crop(
+                (
+                    chosen.left - origin_x,
+                    chosen.top - origin_y,
+                    chosen.right - origin_x,
+                    chosen.bottom - origin_y,
+                )
+            )
+
+        outcome = capture.capture_and_search(
+            self.layout, rect, self.index, grabber=grabber, indexing=self.indexing()
+        )
+        self.show(outcome)
+
+    # ---- العرض ---------------------------------------------------------
+    def show(self, outcome: capture.Outcome) -> None:
+        if outcome.state != "found":
+            self.status.value = outcome.message
+            self.status.color = "#B91C1C"
+            self.results_box.visible = False
+            self._update()
+            return
+        share = outcome.level or 1.0
+        count = len(outcome.matches)
+        self.status.value = f"طابق {share_text(share)} من الصورة، و{result_count(count)}."
+        self.status.color = TEXT
+        if outcome.rect is not None and self.mapper is not None:
+            self.paint(self.mapper.window_rect(outcome.rect))
+        self.results.controls = [self._result_tile(match) for match in outcome.matches[:12]]
+        self.results_box.visible = True
+        self._update()
+
+    def _result_tile(self, match: tiles.RegionMatch) -> ft.Control:
+        library = getattr(self.index, "library", None)
+        source = ""
+        if library is not None:
+            path = library.thumbnail_path_for(match.rel_path)
+            source = str(path) if path.exists() else ""
+        return ft.Container(
+            width=132,
+            padding=6,
+            bgcolor=CARD,
+            border=ft.Border.all(1, BORDER),
+            border_radius=10,
+            on_click=lambda _event, rel=match.rel_path: self._pick(rel),
+            content=ft.Column(
+                [
+                    ft.Image(
+                        src=source,
+                        width=120,
+                        height=90,
+                        fit=ft.BoxFit.COVER,
+                        border_radius=6,
+                        error_content=ft.Text("بلا مصغرة", size=10),
+                    ),
+                    ft.Text(Path(match.rel_path).name, size=10, color=TEXT, max_lines=1),
+                    ft.Text(f"{match.percent}% · {match.correlation:.2f}", size=9, color=MUTED),
+                ],
+                spacing=3,
+                tight=True,
+            ),
+        )
+
+    def _pick(self, rel_path: str) -> None:
+        if self.on_pick is not None:
+            self.on_pick(rel_path)
+        self.stop()
+
+    def _update(self) -> None:
+        # تحديث من خيط لا يجوز أن يُسقط السحب: أسوأ ما فيه إطار متأخر.
+        with contextlib.suppress(Exception):
+            self.page.update()

@@ -82,6 +82,9 @@ class ScreenBase:
     """يعلن ما تتشاركه الشاشات، ويعرّف المساعدات المشتركة."""
 
     _background_scan: Any
+    _capture_overlay: Any
+    _capture_saved: Any
+    tile_index: Any
     _badges: Any
     _card_slots: Any
     _crop_dims: Any

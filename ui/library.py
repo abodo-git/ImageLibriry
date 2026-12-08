@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 
 import flet as ft
 
+import tiles
 from core import (
     CategoryNode,
     Entry,
@@ -31,6 +32,7 @@ from core import (
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
+from ui.capture import CaptureOverlay
 from ui.justified import AspectCache, JustifiedRow, pack_rows
 from ui.labels import photo_verb
 from ui.theme import (
@@ -139,8 +141,6 @@ def reason_text(error: str) -> str | None:
     return None
 
 
-
-
 THUMB_FIT_COVER = "cover"
 THUMB_FIT_JUSTIFIED = "justified"
 THUMB_FIT_BLUR = "blur"
@@ -162,9 +162,7 @@ class _BlurMedia:
     العامل نفسه في كل وضع عرض.
     """
 
-    def __init__(
-        self, stack: ft.Stack, background: ft.Container, picture: ft.Container
-    ) -> None:
+    def __init__(self, stack: ft.Stack, background: ft.Container, picture: ft.Container) -> None:
         self.stack = stack
         self.background = background
         self.picture = picture
@@ -394,10 +392,7 @@ class LibraryScreen(ScreenBase):
                     "السبب غير معروف، وتفاصيله في تلميح البطاقة."
                 )
             else:
-                message = (
-                    f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. "
-                    f"أول سبب: {reason}."
-                )
+                message = f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. أول سبب: {reason}."
             alerts.append(
                 self._alert(
                     message + " الصور نفسها سليمة في مكانها ولم تُحذف.",
@@ -451,12 +446,8 @@ class LibraryScreen(ScreenBase):
                 )
             )
         for notice in shown:
-            bgcolor, color = (
-                ("#FEF2F2", "#991B1B") if notice.danger else ("#EFF6FF", "#1E3A8A")
-            )
-            icon = (
-                ft.Icons.STORAGE_OUTLINED if notice.danger else ft.Icons.INFO_OUTLINE
-            )
+            bgcolor, color = ("#FEF2F2", "#991B1B") if notice.danger else ("#EFF6FF", "#1E3A8A")
+            icon = ft.Icons.STORAGE_OUTLINED if notice.danger else ft.Icons.INFO_OUTLINE
             alerts.append(
                 self._alert(
                     notice.text,
@@ -466,9 +457,7 @@ class LibraryScreen(ScreenBase):
                     action=ft.TextButton(
                         "إخفاء",
                         icon=ft.Icons.CLOSE,
-                        on_click=lambda _event, text=notice.text: self._dismiss_notice(
-                            text
-                        ),
+                        on_click=lambda _event, text=notice.text: self._dismiss_notice(text),
                         style=ft.ButtonStyle(color=color),
                     ),
                 )
@@ -524,9 +513,7 @@ class LibraryScreen(ScreenBase):
 
     def _dismiss_notice(self, notice: str) -> None:
         """الإخفاء قرار المستخدم: لا تُزال الرسالة إلا بضغطه."""
-        self._event_notices = [
-            event for event in self._event_notices if event.text != notice
-        ]
+        self._event_notices = [event for event in self._event_notices if event.text != notice]
         self._refresh_alerts()
 
     @staticmethod
@@ -560,9 +547,9 @@ class LibraryScreen(ScreenBase):
                         alignment=ft.Alignment.CENTER_LEFT,
                         content=ft.Text(
                             ltr(elide_middle(detail)),
-                        size=11,
-                        color=color,
-                        text_align=ft.TextAlign.LEFT,
+                            size=11,
+                            color=color,
+                            text_align=ft.TextAlign.LEFT,
                             no_wrap=True,
                             overflow=ft.TextOverflow.CLIP,
                             tooltip=detail,
@@ -608,6 +595,13 @@ class LibraryScreen(ScreenBase):
                         tight=True,
                     ),
                     ft.Container(expand=True),
+                    ft.TextButton(
+                        "التقاط",
+                        icon=ft.Icons.SCREENSHOT_MONITOR,
+                        tooltip="ابحث عن صورة تراها على الشاشة",
+                        on_click=self._on_capture,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
                     ft.TextButton(
                         "تحديد",
                         icon=ft.Icons.CHECKLIST,
@@ -847,9 +841,7 @@ class LibraryScreen(ScreenBase):
         """كيف تُعرض المصغرة: مقصوصة، أو صفوفاً مبرَّرة، أو كاملة بخلفية مموّهة."""
         if not hasattr(self, "_thumb_fit_value"):
             stored = load_setting(self.THUMB_FIT_KEY, THUMB_FIT_COVER)
-            self._thumb_fit_value = (
-                stored if stored in THUMB_FITS else THUMB_FIT_COVER
-            )
+            self._thumb_fit_value = stored if stored in THUMB_FITS else THUMB_FIT_COVER
         return self._thumb_fit_value
 
     def _sync_fit_wanted(self) -> None:
@@ -943,9 +935,7 @@ class LibraryScreen(ScreenBase):
                         ft.Icons.EXPAND_MORE if expanded else ft.Icons.CHEVRON_LEFT,
                         icon_size=16,
                         tooltip="طي" if expanded else "فتح",
-                        on_click=lambda _event, value=category: self._toggle_category(
-                            value
-                        ),
+                        on_click=lambda _event, value=category: self._toggle_category(value),
                     )
                 )
             else:
@@ -972,9 +962,7 @@ class LibraryScreen(ScreenBase):
             bgcolor="#EFF6FF" if selected else None,
             padding=ft.Padding.symmetric(horizontal=6, vertical=2),
             on_click=lambda _event, value=category: self._select_category(value),
-            content=ft.Row(
-                parts, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER
-            ),
+            content=ft.Row(parts, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
 
     def _category_menu(self, category: str) -> ft.Control:
@@ -987,15 +975,15 @@ class LibraryScreen(ScreenBase):
                 ft.PopupMenuItem(
                     content="إعادة تسمية",
                     icon=ft.Icons.DRIVE_FILE_RENAME_OUTLINE,
-                    on_click=lambda _event=None, value=category: (
-                        self._rename_category_dialog(value)
+                    on_click=lambda _event=None, value=category: self._rename_category_dialog(
+                        value
                     ),
                 ),
                 ft.PopupMenuItem(
                     content="حذف التصنيف",
                     icon=ft.Icons.DELETE_OUTLINE,
-                    on_click=lambda _event=None, value=category: (
-                        self._delete_category_dialog(value)
+                    on_click=lambda _event=None, value=category: self._delete_category_dialog(
+                        value
                     ),
                 ),
             ],
@@ -1026,9 +1014,7 @@ class LibraryScreen(ScreenBase):
             self.page.pop_dialog()
             self._refresh_sidebar()
             self.show_library(restore=False)
-            self._toast(
-                f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}"
-            )
+            self._toast(f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}")
 
         self.page.show_dialog(
             ft.AlertDialog(
@@ -1038,8 +1024,7 @@ class LibraryScreen(ScreenBase):
                     [
                         field,
                         ft.Text(
-                            "ينتقل المجلد ومعه الصور والمصغرات، ويُحدَّث الفهرس "
-                            "في خطوة واحدة.",
+                            "ينتقل المجلد ومعه الصور والمصغرات، ويُحدَّث الفهرس في خطوة واحدة.",
                             size=11,
                             color=MUTED,
                         ),
@@ -1048,9 +1033,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton(
-                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
-                    ),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
                     ft.FilledButton("إعادة التسمية", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -1060,16 +1043,11 @@ class LibraryScreen(ScreenBase):
     def _delete_category_dialog(self, category: str) -> None:
         """الحذف يقول ما سيحدث قبل أن يحدث: العدد والأسماء والمصير."""
         photos = self.library.category_counts().get(category, 0)
-        sub = [
-            other
-            for other in self.library.categories()
-            if other.startswith(category + "/")
-        ]
+        sub = [other for other in self.library.categories() if other.startswith(category + "/")]
         lines: list[ft.Control] = [
-            ft.Text(f'هل تريد حذف التصنيف «{category}»؟'),
+            ft.Text(f"هل تريد حذف التصنيف «{category}»؟"),
             ft.Text(
-                f"{photo_count(photos)} فيه ستُنقل إلى السلة، وتُسترجع من «السلة» "
-                "في الشريط الجانبي.",
+                f"{photo_count(photos)} فيه ستُنقل إلى السلة، وتُسترجع من «السلة» في الشريط الجانبي.",
                 size=12,
                 color=TEXT,
             ),
@@ -1093,9 +1071,7 @@ class LibraryScreen(ScreenBase):
                 title=ft.Text("حذف التصنيف"),
                 content=ft.Column(lines, tight=True, spacing=10),
                 actions=[
-                    ft.TextButton(
-                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
-                    ),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
                     ft.FilledButton(
                         "حذف",
                         on_click=confirm,
@@ -1208,9 +1184,7 @@ class LibraryScreen(ScreenBase):
                 break
             made += step
         self._thumb_failures = self.library.thumb_failure_map()
-        self._toast(
-            f"أُعيد صنع مصغرات {photo_count(made)}." if made else "لم تُصنع مصغرة."
-        )
+        self._toast(f"أُعيد صنع مصغرات {photo_count(made)}." if made else "لم تُصنع مصغرة.")
         self._refresh_list(keep_position=False)
         self._refresh_alerts()
 
@@ -1373,9 +1347,7 @@ class LibraryScreen(ScreenBase):
             )
             for entry in items
         ]
-        rows = pack_rows(
-            aspects, self._grid_width(), JUSTIFIED_TARGET_HEIGHT, JUSTIFIED_GAP
-        )
+        rows = pack_rows(aspects, self._grid_width(), JUSTIFIED_TARGET_HEIGHT, JUSTIFIED_GAP)
         if not rows:
             self._justified_pending = items
             return
@@ -1437,6 +1409,42 @@ class LibraryScreen(ScreenBase):
             self.list_area.controls = [self.grid, self._footer()]
 
     # -- التحديد المتعدد ---------------------------------------------------
+
+    def _on_capture(self, _event) -> None:
+        """يفتح طبقة الالتقاط: الشاشة تُجمّد، والسحب يبحث في المكتبة."""
+        index = self.tile_index or tiles.TileIndex(self.library)
+        self.tile_index = index
+        overlay = CaptureOverlay(
+            self.page,
+            index,
+            on_pick=self._on_capture_pick,
+            indexing=lambda: bool(getattr(self, "tile_indexing", False)),
+        )
+        overlay.on_close = self._close_capture
+        self._capture_overlay = overlay
+        self._capture_saved = self.root.content
+        self.root.content = overlay.start()
+        with contextlib.suppress(Exception):
+            self.page.update()
+
+    def _close_capture(self) -> None:
+        """يعيد الشاشة كما كانت قبل الطبقة، مرة واحدة."""
+        saved = getattr(self, "_capture_saved", None)
+        self._capture_overlay = None
+        if saved is not None:
+            self._capture_saved = None
+            self.root.content = saved
+            with contextlib.suppress(Exception):
+                self.page.update()
+
+    def _on_capture_pick(self, rel_path: str) -> None:
+        """اختار نتيجة من الطبقة: نبحث عن اسمها في القائمة."""
+        name = Path(rel_path).name
+        self.query = name
+        with contextlib.suppress(Exception):
+            self.search_field.value = name
+        self._close_capture()
+        self.show_library(restore=False)
 
     def _on_toggle_select_mode(self, _event) -> None:
         """يدخل ويخرج من وضع التحديد؛ الخروج يلغي التحديد."""
@@ -1572,9 +1580,7 @@ class LibraryScreen(ScreenBase):
         if not entries:
             return
         self._exit_select_mode()
-        bar, count, name, stop = self._batch_progress_dialog(
-            "تدوير المحدد", len(entries)
-        )
+        bar, count, name, stop = self._batch_progress_dialog("تدوير المحدد", len(entries))
         progress = self._batch_progress(bar, count, name)
 
         def finish(report) -> None:
@@ -1582,9 +1588,7 @@ class LibraryScreen(ScreenBase):
             self._refresh_list()
             if not report.done:
                 if report.failure:
-                    self._error(
-                        f"تعذّر تدوير {_failed_name(report)}: {report.failure}"
-                    )
+                    self._error(f"تعذّر تدوير {_failed_name(report)}: {report.failure}")
                 return
             if report.cancelled:
                 message = (
@@ -1646,9 +1650,7 @@ class LibraryScreen(ScreenBase):
         if not entries:
             return
         self._exit_select_mode()
-        bar, count, name, stop = self._batch_progress_dialog(
-            "تصدير المحدد", len(entries)
-        )
+        bar, count, name, stop = self._batch_progress_dialog("تصدير المحدد", len(entries))
         progress = self._batch_progress(bar, count, name)
 
         def finish(report) -> None:
@@ -1697,16 +1699,13 @@ class LibraryScreen(ScreenBase):
     def _delete_category_now(self, category: str) -> str:
         """يحذف التصنيف ويعيد سطر النتيجة: العدد والمصير، بصيغة واحدة."""
         report = self.library.delete_category(category)
-        if self.active_category == category or (
-            self.active_category or ""
-        ).startswith(category + "/"):
+        if self.active_category == category or (self.active_category or "").startswith(
+            category + "/"
+        ):
             self.active_category = None
         self._refresh_sidebar()
         self.show_library(restore=False)
-        line = (
-            f"نُقلت {photo_count(report.trashed)} إلى السلة، وتُسترجع من "
-            "«السلة» في الشريط الجانبي"
-        )
+        line = f"نُقلت {photo_count(report.trashed)} إلى السلة، وتُسترجع من «السلة» في الشريط الجانبي"
         if report.failed:
             line += f"، وتعذّرت {photo_count(report.failed)}: {report.failure}"
         return line
@@ -1726,10 +1725,7 @@ class LibraryScreen(ScreenBase):
         self.show_library(restore=False)
         line = f"نُقلت {photo_count(moved)} إلى «{target or 'الجذر'}»"
         if failures:
-            line += (
-                f"، وتعذّرت {photo_count(len(failures))}: "
-                f"{failures[0][0]} — {failures[0][1]}"
-            )
+            line += f"، وتعذّرت {photo_count(len(failures))}: {failures[0][0]} — {failures[0][1]}"
         return line
 
     def _batch_move_to_category(self, _event=None) -> None:
@@ -1774,9 +1770,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton(
-                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
-                    ),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
                     ft.FilledButton("نقل", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -1792,9 +1786,7 @@ class LibraryScreen(ScreenBase):
         def confirm(_event) -> None:
             self.page.pop_dialog()
             self._exit_select_mode()
-            bar, count, name, stop = self._batch_progress_dialog(
-                "حذف المحدد", len(entries)
-            )
+            bar, count, name, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
             progress = self._batch_progress(bar, count, name)
 
             def finish(report) -> None:
@@ -1802,9 +1794,7 @@ class LibraryScreen(ScreenBase):
                 self._refresh_list()
                 if not report.done:
                     if report.failure:
-                        self._error(
-                            f"تعذّر حذف {_failed_name(report)}: {report.failure}"
-                        )
+                        self._error(f"تعذّر حذف {_failed_name(report)}: {report.failure}")
                     return
                 if report.cancelled:
                     message = (
@@ -1841,8 +1831,7 @@ class LibraryScreen(ScreenBase):
                 f"هل تريد حذف {photo_count(len(entries), accusative=True)}؟ ستُنقل إلى سلة البرنامج "
                 "ويمكن استرجاعها من الشريط الجانبي."
                 + (
-                    f" منها {photo_count(hidden)} خارج ما تراه الآن،"
-                    " وستعود وحدها إن تراجعت."
+                    f" منها {photo_count(hidden)} خارج ما تراه الآن، وستعود وحدها إن تراجعت."
                     if hidden
                     else ""
                 )
@@ -2330,9 +2319,7 @@ class LibraryScreen(ScreenBase):
             media.image = None
             media.bgcolor = "#F1F5F9"
             media.alignment = ft.Alignment.CENTER
-            media.content = ft.Icon(
-                ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8"
-            )
+            media.content = ft.Icon(ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8")
             media.update()
         except Exception:  # pragma: no cover - نافذة أُغلقت
             pass
@@ -2374,9 +2361,7 @@ class LibraryScreen(ScreenBase):
         def progress(done: int, total: int, label: str) -> None:
             def draw() -> None:
                 bar.value = (done / total) if total else None
-                count.value = (
-                    progress_count(done, total) if total else "جارٍ الفحص …"
-                )
+                count.value = progress_count(done, total) if total else "جارٍ الفحص …"
                 name.value = label
                 name.tooltip = label or None
                 with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
