@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import flet as ft
@@ -157,7 +158,22 @@ def test_pending_and_failed_cards_do_not_look_the_same(app) -> None:
     instance.show_library()
     labels = set(texts(instance.root))
     assert "المصغرة تعذّرت" not in labels
-    assert "بدون مصغرة" in labels
+
+    # البطاقة تُبنى هنا من صفٍّ لا مصغّرة له على القرص: بطاقة الصفحة تطلب
+    # مصغرتها من خيط الخلفية، وسرعة القرص تحسم ما يُقرأ أوّلاً. على ويندوز وصلت
+    # المصغرة قبل القراءة فظهرت صورة حقيقية، وهو سلوك صحيح، بينما كان الاختبار
+    # يقيس سباقاً لا قراراً. ما يُقاس هنا: البطاقة نفسها، في الحالتين.
+    entries, _total = library.page_with_total(0, 10)
+    orphan = replace(entries[0], rel_path="d/pending.jpg", thumb_path=None, card_thumb=None)
+    instance._thumb_failures = {}
+    pending = instance._card(orphan)
+    assert "بدون مصغرة" in set(texts(pending))
+    assert "المصغرة تعذّرت" not in set(texts(pending))
+
+    instance._thumb_failures = {orphan.rel_path: ERROR}
+    failed = instance._card(orphan)
+    assert "المصغرة تعذّرت" in set(texts(failed))
+    assert "بدون مصغرة" not in set(texts(failed))
 
 
 def test_alert_names_the_count_the_reason_and_the_way_out(app) -> None:
