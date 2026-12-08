@@ -136,9 +136,14 @@ class Recorder:
                 # الرقم حجم الملف النهائي لا حجمه قبل هذا السطر: السطر نفسه
                 # يُحسب داخل الرقم قبل كتابته، فيطابق ما يراه من يفتح المجلد.
                 marker = f"log: written path={self.path} bytes="
-                prefix = len(marker.encode("utf-8")) + 12 + 1
-                predicted = os.fstat(handle.fileno()).st_size + prefix
-                line = f"{marker}{predicted:012d}\n"
+                before = os.fstat(handle.fileno()).st_size
+                width = len(marker.encode("utf-8")) + 1  # +1 للسطر الجديد
+                predicted = before + width
+                for digits in range(1, 20):  # الرقم نفسه جزء من الحجم المحسوب
+                    predicted = before + width + digits
+                    if len(str(predicted)) == digits:
+                        break
+                line = f"{marker}{predicted}\n"
                 if len(line.encode("utf-8")) + self.written <= self.limit:
                     handle.write(line)
                     handle.flush()
