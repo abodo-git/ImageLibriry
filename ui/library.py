@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import flet as ft
 
@@ -52,6 +53,17 @@ ALERT_REFRESH_SECONDS = 2.0
 # يجوز أن تحوّل الشريط إلى جدار نص يضيع فيه المهم.
 EVENT_ALERTS_SHOWN = 3
 EVENT_ALERTS_KEPT = 20
+
+
+class EventNotice(NamedTuple):
+    """حدث جلسة: نصه وشدّته.
+
+    الشدّة ليست لوناً فقط: تحمل أيقونة مختلفة كذلك، لأن من لا يفصل الأحمر من
+    الأزرق عليه أن يفرّق بين «نُقل ملف» و«ما كان في الفهرس وحده لم يعد معروضاً».
+    """
+
+    text: str
+    danger: bool = False
 
 
 # أسباب الفشل التي ترفعها PIL والمكتبة القياسية على مسار فك ترميز صورة.
@@ -170,7 +182,7 @@ class LibraryScreen(ScreenBase):
         # القائمة تعيش الجلسة، وهذه الشاشة تُبنى من جديد عند كل عودة من
         # التفاصيل: بلا هذا الشرط كانت العودة تمحو كل حدث جرى قبلها.
         if not hasattr(self, "_event_notices"):
-            self._event_notices: list[str] = []
+            self._event_notices: list[EventNotice] = []
             self._events_expanded = False
         self._absorb_notices()
         self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
@@ -333,17 +345,25 @@ class LibraryScreen(ScreenBase):
                 )
             )
         for notice in shown:
+            bgcolor, color = (
+                ("#FEF2F2", "#991B1B") if notice.danger else ("#EFF6FF", "#1E3A8A")
+            )
+            icon = (
+                ft.Icons.STORAGE_OUTLINED if notice.danger else ft.Icons.INFO_OUTLINE
+            )
             alerts.append(
                 self._alert(
-                    notice,
-                    bgcolor="#EFF6FF",
-                    color="#1E3A8A",
-                    icon=ft.Icons.INFO_OUTLINE,
+                    notice.text,
+                    bgcolor=bgcolor,
+                    color=color,
+                    icon=icon,
                     action=ft.TextButton(
                         "إخفاء",
                         icon=ft.Icons.CLOSE,
-                        on_click=lambda _event, text=notice: self._dismiss_notice(text),
-                        style=ft.ButtonStyle(color="#1E3A8A"),
+                        on_click=lambda _event, text=notice.text: self._dismiss_notice(
+                            text
+                        ),
+                        style=ft.ButtonStyle(color=color),
                     ),
                 )
             )
@@ -358,8 +378,8 @@ class LibraryScreen(ScreenBase):
         """
         while self.library.notices:
             notice = self.library.notices.pop(0)
-            if notice not in self._event_notices:
-                self._event_notices.append(notice)
+            if all(event.text != notice for event in self._event_notices):
+                self._event_notices.append(EventNotice(notice))
         corrupt = self.library.corrupt_index_notice
         if corrupt:
             # تقرير الفهرس التالف حدث جلسة لا حالة: بعد نقله وبناء فهرس جديد
@@ -367,8 +387,8 @@ class LibraryScreen(ScreenBase):
             # إعادة البناء، ويُخفى بقرار المستخدم - ويعود في التشغيل القادم إن
             # تكرر التلف، لأن كل فتح يقرأ حالته من جديد.
             self.library.corrupt_index_notice = None
-            if corrupt not in self._event_notices:
-                self._event_notices.append(corrupt)
+            if all(event.text != corrupt for event in self._event_notices):
+                self._event_notices.append(EventNotice(corrupt, danger=True))
         if len(self._event_notices) > EVENT_ALERTS_KEPT:
             del self._event_notices[: len(self._event_notices) - EVENT_ALERTS_KEPT]
 
@@ -379,8 +399,9 @@ class LibraryScreen(ScreenBase):
 
     def _dismiss_notice(self, notice: str) -> None:
         """الإخفاء قرار المستخدم: لا تُزال الرسالة إلا بضغطه."""
-        if notice in self._event_notices:
-            self._event_notices.remove(notice)
+        self._event_notices = [
+            event for event in self._event_notices if event.text != notice
+        ]
         self._refresh_alerts()
 
     @staticmethod

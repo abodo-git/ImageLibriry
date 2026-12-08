@@ -114,7 +114,9 @@ def test_a_dismissed_corrupt_report_comes_back_when_it_happens_again(
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         assert "تالف" in texts(instance.root.content)
-        notice = next(text for text in instance._event_notices if "تالف" in text)
+        notice = next(
+            event.text for event in instance._event_notices if "تالف" in event.text
+        )
         instance._dismiss_notice(notice)
         assert "تالف" not in texts(instance.root.content)
         instance._refresh_alerts()
@@ -163,8 +165,8 @@ def test_the_session_list_keeps_twenty_and_drops_the_oldest(tmp_path: Path) -> N
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         assert len(instance._event_notices) == 20
-        assert instance._event_notices[-1] == "حدث رقم 25 في هذه الجلسة."
-        assert instance._event_notices[0] == "حدث رقم 6 في هذه الجلسة."
+        assert instance._event_notices[-1].text == "حدث رقم 25 في هذه الجلسة."
+        assert instance._event_notices[0].text == "حدث رقم 6 في هذه الجلسة."
     finally:
         instance.thumbs.stop()
         library.close()
@@ -186,6 +188,54 @@ def test_an_event_survives_leaving_the_screen_and_coming_back(tmp_path: Path) ->
         instance.show_detail(entry)
         instance.show_library()
         assert "library.json" in texts(instance.root.content), "ضاع الحدث بالتنقّل"
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def alert_rows(control) -> list[tuple[str, str | None, object]]:
+    """(النص، الخلفية، الأيقونة) لكل صف تحذير في الشجرة."""
+    rows: list[tuple[str, str | None, object]] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ft.Container) and isinstance(node.content, ft.Row):
+            row = node.content
+            text = next((c.value for c in row.controls if isinstance(c, ft.Text)), None)
+            icon = next(
+                (c.icon for c in row.controls if isinstance(c, ft.Icon)), None
+            )
+            if text is not None:
+                rows.append((text, node.bgcolor, icon))
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return rows
+
+
+def test_the_corrupt_report_does_not_look_like_a_housekeeping_note(
+    tmp_path: Path,
+) -> None:
+    """الأخطر على الشريط لا يشبه رسالة إدارية: اللون والأيقونة يختلفان.
+
+    «نُقل ملف» و«ما كان في الفهرس وحده لم يعد معروضاً» ليستان بخبرين مختلفين،
+    ومن لا يفصل الأحمر من الأزرق عليه أن يفرّقهما بالشكل أيضاً.
+    """
+    root = library_with_one_photo(tmp_path)
+    break_index(root)
+    library = Library(root=root, scan_now=True)
+    library.notices.append("تم نقل بيانات صورة واحدة من library.json إلى الفهرس.")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        rows = alert_rows(instance.root.content)
+        corrupt = next(row for row in rows if "تالف" in row[0])
+        plain = next(row for row in rows if "library.json" in row[0])
+        assert corrupt[1] != plain[1], "اللون نفسه لخبرين مختلفين"
+        assert corrupt[2] != plain[2], "الأيقونة نفسها لخبرين مختلفين"
     finally:
         instance.thumbs.stop()
         library.close()
