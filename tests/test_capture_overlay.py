@@ -269,3 +269,28 @@ def test_escape_mid_drag_leaves_nothing_behind(index: tiles.TileIndex) -> None:
     instance.show(capture.Outcome("found", capture.Rect(100, 100, 200, 200), [], "", 0.5))
     assert instance.status.value == before, "رُسمت نتيجة بعد الإلغاء"
     assert instance.results_box.visible is False
+
+
+def test_a_locked_frozen_image_does_not_break_the_close(
+    index: tiles.TileIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ويندوز يمنع حذف ملف مفتوح: الإغلاق لا يرفع استثناء ولا يترك الشاشة معلّقة."""
+    page = FakePage()
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    closed: list[bool] = []
+    instance = CaptureOverlay(
+        page,
+        index,
+        desktop_provider=lambda: (Image.new("RGB", (1200, 850), (245, 246, 251)), layout),
+        pointer_reader=lambda: None,
+    )
+    instance.on_close = lambda: closed.append(True)
+    instance.start(autostart=False)
+
+    def locked(self, missing_ok: bool = False):
+        raise PermissionError(32, "in use")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    instance.stop()
+    assert closed == [True], "الإغلاق توقّف قبل إعادة الشاشة"
+    assert page.window.full_screen is False

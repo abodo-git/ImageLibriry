@@ -303,8 +303,14 @@ class CaptureOverlay:
             self.page.update()
         with contextlib.suppress(Exception):
             self.page.on_keyboard_event = self._was_on_key
+        # الصورة تُفكّ عن الملف قبل حذفه: ويندوز يمنع حذف ملف ما زال مفتوحاً،
+        # فكان الإغلاق يرفع استثناءً ويترك ملفاً مؤقتاً في كل التقاط.
+        with contextlib.suppress(Exception):
+            self.image.src = ""
+            self.page.update()
         if self.temp_path is not None:
-            self.temp_path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                self.temp_path.unlink(missing_ok=True)
             self.temp_path = None
         if self.on_close is not None:
             self.on_close()
