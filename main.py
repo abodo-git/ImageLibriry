@@ -198,12 +198,15 @@ class ImageLibraryApp(
         def work() -> None:
             try:
                 filled = self.library.fill_missing_colours(
-                    should_stop=self._colour_stop.is_set
+                    should_stop=self._colour_stop.is_set,
+                    # الشريط يقول كم بقي: التحديث نفسه مهدَّأ إلى ثانيتين.
+                    progress=lambda _done, _total, _name: self._queue_alerts_refresh(),
                 )
             except Exception as exc:  # pragma: no cover - يعتمد على القرص
                 message = failure_text("حساب بصمات الألوان", exc)
                 self.on_ui_thread(lambda: self._toast(message))
                 return
+            self.on_ui_thread(self._queue_alerts_refresh)
             if filled:
                 self.on_ui_thread(
                     lambda: self._toast(

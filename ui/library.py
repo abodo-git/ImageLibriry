@@ -307,6 +307,22 @@ class LibraryScreen(ScreenBase):
                     ),
                 )
             )
+        progress = getattr(self.library, "colour_backfill", None)
+        if progress:
+            # خمس إلى إثنتي عشرة دقيقة من القراءة بلا كلمة هي نفس عيب شريط
+            # التحذيرات: التطبيق يعرف أنه يعمل ولا يقول.
+            done, total = progress
+            # الباقي لا المنجز: عند الصفر يصير «لا صور من صورتين» كلاماً مكسوراً
+            alerts.append(
+                self._alert(
+                    f"جاري حساب بصمة الألوان: {photo_verb('بقي')} "
+                    f"{photo_count(max(total - done, 1))} من {photo_count(total)}. "
+                    "التشابه اللوني يظهر بعدها.",
+                    bgcolor="#F1F5F9",
+                    color="#334155",
+                    icon=ft.Icons.PALETTE_OUTLINED,
+                )
+            )
         trouble = getattr(self.library.last_scan, "trouble", None)
         if trouble:
             alerts.append(

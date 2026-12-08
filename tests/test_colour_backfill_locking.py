@@ -1,0 +1,160 @@
+"""قاعدة: حساب البصمات في الخلف لا يحجز كاتب الفهرس.
+
+قيس قبل الإصلاح: حساب 150 صورة استغرق 11.2 ثانية، وفيها انتظر كاتب من اتصال
+آخر 10 ثوانٍ ثم فشل بـ database is locked. الفهرس في WAL فالقراءة لا تتأثر،
+لكن الكاتب واحد: معاملة واحدة تمتد دقائق على مكتبة حقيقية تعني أن الحذف
+وإعادة التسمية وحفظ القص وكتابة المصغرات تفشل كلها في تلك النافذة.
+
+هذا الاختبار يقيس ما يراه المستخدم: كتابة أثناء الحساب تنجح في وقت معقول،
+والحساب ينتهي وقد مُلئت كل الصفوف.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import flet as ft
+import pytest
+from PIL import Image
+from test_rotate_batch import FakePage
+
+import core
+import main as app_module
+from core import Library
+
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+
+
+def make_library(root: Path, count: int) -> Library:
+    data = root / "Data" / "d"
+    data.mkdir(parents=True)
+    image = Image.new("RGB", (200, 150), (30, 90, 160))
+    for index in range(count):
+        image.save(data / f"2026-01-{index % 28 + 1:02d}_{index:05d}.jpg")
+    return Library(root=root)
+
+
+def test_a_write_from_another_connection_succeeds_while_the_backfill_runs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الكاتب الآخر لا ينتظر دقائق ولا يفشل: هذا ما كان يحدث قبل الدفع."""
+    library = make_library(tmp_path, 300)
+    library.conn.execute("UPDATE items SET colour = NULL")
+    library.conn.commit()
+    first = library.all_entries()[0].rel_path
+
+    # كل بصمة تأخذ 10 مللي ثانية: ثلاث ثوانٍ من العمل، كنافذة حقيقية
+    real = core.colour_signature
+
+    def slow(path: Path) -> bytes | None:
+        time.sleep(0.01)
+        return real(path)
+
+    monkeypatch.setattr(core, "colour_signature", slow)
+
+    outcome: dict[str, object] = {}
+
+    def backfill() -> None:
+        outcome["filled"] = library.fill_missing_colours()
+
+    worker = threading.Thread(target=backfill)
+    worker.start()
+    try:
+        time.sleep(0.3)
+        other = sqlite3.connect(tmp_path / "library.db", timeout=2.0)
+        started = time.time()
+        try:
+            other.execute(
+                "UPDATE items SET rotate = 1 WHERE rel_path = ?", (first,)
+            )
+            other.commit()
+        except sqlite3.OperationalError as exc:  # pragma: no cover - الفشل المقيس
+            pytest.fail(f"الكاتب فشل أثناء الحساب: {exc}")
+        finally:
+            other.close()
+        waited = time.time() - started
+        assert waited < 1.0, f"الكاتب انتظر {waited:.1f} ثانية"
+    finally:
+        worker.join(timeout=30)
+
+    assert outcome["filled"] == 300
+    filled = library.conn.execute(
+        "SELECT count(*) FROM items WHERE colour IS NOT NULL"
+    ).fetchone()[0]
+    assert filled == 300
+    library.close()
+
+
+def test_a_locked_thumbnail_is_retried_not_recorded(tmp_path: Path) -> None:
+    """قفل مؤقت ليس فشلاً في الصورة: تُعاد ولا تُسجَّل «تعذّرت» أبداً."""
+    library = make_library(tmp_path, 2)
+    app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+    app.thumbs.stop()
+    try:
+        rel_path = library.all_entries()[0].rel_path
+        app.thumbs._report_failure(rel_path, "database is locked")
+        assert library.thumb_failure_map() == {}, "سُجّل قفل مؤقت فشلاً دائماً"
+        assert rel_path in app.thumbs._queued, "لم تُعد الصورة إلى الطابور"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_the_bar_says_how_much_of_the_backfill_is_left(tmp_path: Path) -> None:
+    """دقائق من القراءة لا تمرّ بلا كلمة: سطر يقول الباقي، ويزول عند الانتهاء."""
+    library = make_library(tmp_path, 2)
+    app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+    app.thumbs.stop()
+    try:
+        library.colour_backfill = (0, 2)
+        app._refresh_alerts()
+        said = " ".join(
+            control.value
+            for control in _walk(app.root.content)
+            if isinstance(control, ft.Text)
+        )
+        assert "بصمة الألوان" in said
+        assert "لا صور" not in said, "عند الصفر تُقرأ الجملة مكسورة"
+        assert "صورتان" in said
+
+        library.colour_backfill = (1200, 10_000)
+        app._refresh_alerts()
+        said = " ".join(
+            control.value
+            for control in _walk(app.root.content)
+            if isinstance(control, ft.Text)
+        )
+        assert "بصمة الألوان" in said and "صورة" in said
+
+        library.colour_backfill = None
+        app._refresh_alerts()
+        said = " ".join(
+            control.value
+            for control in _walk(app.root.content)
+            if isinstance(control, ft.Text)
+        )
+        assert "بصمة الألوان" not in said, "بقي السطر بعد انتهاء الحساب"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def _walk(control) -> list[object]:
+    found: list[object] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        for attr in ("content", "controls"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found

@@ -16,7 +16,7 @@ import threading
 from collections import deque
 from collections.abc import Callable
 
-from core import Entry, Library
+from core import Entry, Library, is_transient_index_error
 
 
 class ThumbWorker:
@@ -85,7 +85,18 @@ class ThumbWorker:
         return cleared
 
     def _report_failure(self, rel_path: str, error: str) -> None:
-        """يسجّل الفشل ويبلّغ الواجهة، فلا تبقى صورة فاشلة بلا سبب ظاهر."""
+        """يسجّل الفشل ويبلّغ الواجهة، فلا تبقى صورة فاشلة بلا سبب ظاهر.
+
+        استثناء واحد: قفل مؤقت في الفهرس. صورة سليمة تعذّرت لأن كاتباً آخر
+        كان يدفع معاملته ليست صورة فاشلة، فتٌعاد إلى الطابور بدل أن تُسجَّل.
+        """
+        if is_transient_index_error(error):
+            with self._lock:
+                if rel_path not in self._queued:
+                    self._queued.add(rel_path)
+                    self._queue.append(rel_path)
+            self._event.set()
+            return
         self.failed += 1
         with contextlib.suppress(Exception):
             self.library.record_thumb_failure(rel_path, error)

@@ -42,6 +42,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -749,6 +750,19 @@ COLOUR_THRESHOLD_DEFAULT = 10.0
 COLOUR_THRESHOLD_MIN = 2.0
 COLOUR_THRESHOLD_MAX = 40.0
 
+# متى تُدفع المعاملة أثناء حساب البصمات. المعاملة الطويلة تحجز كاتب الفهرس
+# كله: قيس أن كتابة من اتصال آخر تنتظر 10 ثوانٍ ثم تفشل بـ database is
+# locked، والحساب على صور حقيقية يستغرق دقائق. الدفع كل 400 صف أو كل 1.5
+# ثانية يبقي الاحتجاز قصيراً أياً كان حجم الصورة: 400 صورة بحجم 9.5 ميغابايت
+# تساوي نصف دقيقة احتجاز، والثانية والنصف تساوي عشرين صورة منها.
+COLOUR_COMMIT_ROWS = 400
+COLOUR_COMMIT_SECONDS = 0.5
+# بعد كل دفع: مهلة قصيرة يجد فيها كاتب آخر القفل. قيس أن الدفع وحده لا يكفي:
+# الحلقة تعيد أخذ القفل في ميكروثانية، فكاتب ينتظر يخسر السباق ويفشل رغم
+# الدفع (2.0 ثانية ثم database is locked). بمهلة 20 مللي ثانية نجح في 1.23
+# ثانية، والكلفة نحو 4% من زمن الحساب.
+COLOUR_COMMIT_YIELD = 0.02
+
 
 def _lab_of(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
     """sRGB (0..255) إلى Lab بمرجع D65.
@@ -808,6 +822,17 @@ def colour_signature(path: Path) -> bytes | None:
     except Exception:
         return None
     return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells)
+
+
+def is_transient_index_error(message: str) -> bool:
+    """قفل مؤقت في الفهرس: يُعاد، ولا يُسجَّل فشلاً في الصورة.
+
+    أثناء دفع معاملة في الفهرس ينتظر الكاتب الآخر ثم يفشل بـ
+    database is locked. صورة سليمة تعذّرت مصغرتها لهذا السبب ليست صورة
+    فاشلة، وتسجيلاتها فشلاً تترك «تعذّرت» أبداً على صورة سليمة.
+    """
+    text = message.lower()
+    return "database is locked" in text or "database table is locked" in text
 
 
 def colour_distance(left: bytes | None, right: bytes | None) -> float:
@@ -1301,6 +1326,8 @@ class Library:
         # تقرير الفهرس التالف: حالة تُقرأ عند كل رسم، لا رسالة في طابور
         # يمحوها أول بناء لشريط التحذيرات.
         self.corrupt_index_notice: str | None = None
+        # تقدّم حساب بصمات الألوان: (تم، الكل) أثناء العمل، وNone بعده.
+        self.colour_backfill: tuple[int, int] | None = None
         # ذاكرة مسارات نتيجة البحث الأخيرة: المسح الكامل يُدفع مرة واحدة،
         # والصفحات التالية والرسم المتكرر يقرآن منها. تُبطَل بأي تغيير في
         # الفهرس لأن total_changes يزيد مع كل كتابة.
@@ -1747,23 +1774,40 @@ class Library:
         rows = list(self.conn.execute(query))
         total = len(rows)
         filled = 0
-        for index, row in enumerate(rows):
-            if should_stop is not None and should_stop():
-                break
-            rel_path = row["rel_path"]
-            if progress is not None:
-                progress(index, total, Path(rel_path).name)
-            path = self.data_dir / rel_path
-            if not path.exists():
-                continue
-            signature = colour_signature(path)
-            if signature is None:
-                continue
-            self.conn.execute(
-                "UPDATE items SET colour = ? WHERE rel_path = ?", (signature, rel_path)
-            )
-            filled += 1
-        self.conn.commit()
+        self.colour_backfill = (0, total) if total else None
+        since_commit = 0
+        last_commit = time.monotonic()
+        try:
+            for index, row in enumerate(rows):
+                if should_stop is not None and should_stop():
+                    break
+                rel_path = row["rel_path"]
+                if progress is not None:
+                    progress(index, total, Path(rel_path).name)
+                path = self.data_dir / rel_path
+                if not path.exists():
+                    continue
+                signature = colour_signature(path)
+                if signature is None:
+                    continue
+                self.conn.execute(
+                    "UPDATE items SET colour = ? WHERE rel_path = ?",
+                    (signature, rel_path),
+                )
+                filled += 1
+                since_commit += 1
+                self.colour_backfill = (index + 1, total)
+                if (
+                    since_commit >= COLOUR_COMMIT_ROWS
+                    or time.monotonic() - last_commit >= COLOUR_COMMIT_SECONDS
+                ):
+                    self.conn.commit()
+                    since_commit = 0
+                    last_commit = time.monotonic()
+                    time.sleep(COLOUR_COMMIT_YIELD)
+            self.conn.commit()
+        finally:
+            self.colour_backfill = None
         return filled
 
     def close(self) -> None:
