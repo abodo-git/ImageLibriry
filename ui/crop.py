@@ -119,6 +119,7 @@ class CropScreen(ZoomPane, ScreenBase):
             on_pan_start=self._crop_pan_start,
             on_pan_update=self._crop_pan_update,
             on_pan_end=self._crop_pan_end,
+            on_scroll=self._crop_scroll,
         )
 
         def back(_event) -> None:
@@ -297,10 +298,28 @@ class CropScreen(ZoomPane, ScreenBase):
         return ((self._box[0] + self._box[2]) / 2, (self._box[1] + self._box[3]) / 2)
 
     def _zoom_in(self, _event=None) -> None:
-        self._zoom_by(1.25, self._box_centre())
+        self._zoom_by(1.25, self._crop_anchor())
 
     def _zoom_out(self, _event=None) -> None:
-        self._zoom_by(1 / 1.25, self._box_centre())
+        self._zoom_by(1 / 1.25, self._crop_anchor())
+
+    def _crop_anchor(self) -> tuple[float, float]:
+        """نقطة الصورة تحت المؤشر: ما يُكبَّر عليه يبقى مكانه على الشاشة."""
+        point = getattr(self, "_crop_pointer", None)
+        if point is None:
+            return self._box_centre()
+        return self._image_point(point[0], point[1])
+
+    def _crop_scroll(self, event) -> None:
+        """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الإطار."""
+        delta = getattr(event, "scroll_delta_y", None)
+        if not delta:
+            return
+        x = getattr(event, "local_x", None)
+        y = getattr(event, "local_y", None)
+        if x is not None and y is not None:
+            self._crop_pointer = (x, y)
+        self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._crop_anchor())
 
     # -- الرسم -------------------------------------------------------------
 
