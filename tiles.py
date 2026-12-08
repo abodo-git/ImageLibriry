@@ -434,7 +434,13 @@ class TileIndex:
             return ((float(left), float(top), 1.0), width / side, original)
         return None
 
-    def _verify_source(self, rel_path: str, hits: list[tuple[int, int, int, int]]) -> Any:
+    def _verify_source(
+        self,
+        rel_path: str,
+        hits: list[tuple[int, int, int, int]],
+        *,
+        originals: bool = False,
+    ) -> Any:
         """أصغر صورة تكفي للتحقق، ومعها تحويل بكسلاتها إلى بكسل الأصل.
 
         المصغرة المخزّنة تُقرأ قبل الأصل (40 كيلوبايت لا 4 ميغابايت)، مربعةً
@@ -443,7 +449,8 @@ class TileIndex:
         """
         fit = self.library.fit_thumbnail_path_for(rel_path)
         square = self.library.thumbnail_path_for(rel_path)
-        for path in (fit, square):
+        # إعداد «التحقق من الأصل»: يفتح الأصل دائماً، أبطأ وأدقّ، ومغلق افتراضياً
+        for path in (() if originals else (fit, square)):
             size = _header_size(path)
             if size is None:
                 continue
@@ -551,6 +558,8 @@ class TileIndex:
         verify_r: float = VERIFY_R,
         limit: int = 24,
         verify_gap: int = VERIFY_GAP,
+        verify_batch: int = VERIFY_BATCH,
+        originals: bool = False,
         progress: Callable[[str, int, int], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         stats: dict[str, Any] | None = None,
@@ -618,7 +627,7 @@ class TileIndex:
                 if should_stop is not None and should_stop():
                     stopped = True
                     break
-                batch = ordered[start : start + VERIFY_BATCH]
+                batch = ordered[start : start + max(1, verify_batch)]
                 for rel_path in batch:
                     if should_stop is not None and should_stop():
                         stopped = True
@@ -630,7 +639,11 @@ class TileIndex:
                         start = total
                         break
                     hits = sorted(best.get(rel_path, {}).values())
-                    checked = self._verify(regions, rel_path, hits) if hits else None
+                    checked = (
+                        self._verify(regions, rel_path, hits, originals=originals)
+                        if hits
+                        else None
+                    )
                     if hits:
                         verified += 1
                     if checked is not None:
@@ -663,7 +676,8 @@ class TileIndex:
                 done=done,
                 skipped=skipped,
                 stopped=stopped,
-                batch=VERIFY_BATCH,
+                batch=max(1, verify_batch),
+                originals=originals,
                 thumb_opens=self.source_counts["thumb"],
                 original_opens=self.source_counts["original"],
                 scan_seconds=scan_seconds,
@@ -691,13 +705,14 @@ class TileIndex:
         hits: list[tuple[int, int, int, int]],
         *,
         verify_r: float = VERIFY_R,
+        originals: bool = False,
     ) -> RegionMatch | None:
         """أفضل ارتباط بين أي استعلام وأي مستطيل بلاطة في هذه الصورة.
 
         المصغرة تُقرأ أولاً لأنها أرخص بمرات. فإن لم تُظهر ما يكفي لأن البلاطة
         تقع خارج قصّها، يُقرأ الأصل مرة واحدة بدلها بدل أن تُعلن الصورة خالية.
         """
-        source = self._verify_source(rel_path, hits)
+        source = self._verify_source(rel_path, hits, originals=originals)
         if source is None:
             return None
         checked, short = self._best_against(regions, rel_path, hits, source, verify_r)

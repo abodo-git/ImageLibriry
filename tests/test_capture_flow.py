@@ -162,7 +162,17 @@ class SlowIndex:
     def photos(self) -> int:
         return self.photos_count
 
-    def search_many(self, _regions, *, limit=24, progress=None, should_stop=None, stats=None):
+    def search_many(
+        self,
+        _regions,
+        *,
+        limit=24,
+        verify_batch=100,
+        originals=False,
+        progress=None,
+        should_stop=None,
+        stats=None,
+    ):
         self.started.set()
         if progress is not None:
             progress("scan", 40, 120)

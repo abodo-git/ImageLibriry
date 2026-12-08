@@ -22,6 +22,7 @@ import flet as ft
 import capture
 import selector
 import tiles
+from core import load_search_settings, save_search_settings
 from ui.search_view import SearchView
 from ui.theme import BORDER, CARD, MUTED, TEXT
 
@@ -132,6 +133,8 @@ class CaptureFlow:
         self.view: SearchView | None = None
         self._cancel = threading.Event()
         self._stats: dict = {}
+        # إعدادات البحث المتقدمة: تُقرأ مرة عند الفتح، وتُطبَّق على كل بحث
+        self.settings = load_search_settings()
         self._crop_path = ""
         self._photos = 0
         self._last_progress = 0.0
@@ -239,6 +242,10 @@ class CaptureFlow:
                 self.index,
                 grabber=grabber,
                 indexing=self.indexing(),
+                limit=self.settings.results,
+                verify_batch=self.settings.batch,
+                verify_originals=self.settings.originals,
+                budget_seconds=float(self.settings.budget_seconds),
                 progress=self._progress,
                 should_stop=self._cancel.is_set,
                 stats=self._stats,
@@ -302,8 +309,59 @@ class CaptureFlow:
             on_close=self._forget_crop,
             tile_builder=lambda match, pick: result_tile(self.index, match, pick),
             on_pick=self._pick_result,
+            settings=self.settings,
+            on_settings=self._save_settings,
+            measure=self._measure_device,
         )
         self.view.open()
+
+    def _save_settings(self, values: dict | None):
+        """حفظ ما اختاره المستخدم، ثم إعادة قراءته كما سيُطبَّق فعلاً.
+
+        ``None`` يعني «أعد القراءة فقط»: القياس يغيّر الأرقام التلقائية بلا
+        أن يحفظ المستخدم شيئاً.
+        """
+        if values:
+            with contextlib.suppress(Exception):
+                save_search_settings(values)
+        self.settings = load_search_settings()
+        self._log(
+            "step",
+            "search_settings",
+            count=self.settings.batch,
+            detail=(
+                f"batch={self.settings.batch} budget={self.settings.budget_seconds}"
+                f" results={self.settings.results} originals={self.settings.originals}"
+                f" batch_auto={self.settings.batch_auto}"
+                f" budget_auto={self.settings.budget_auto}"
+            ),
+        )
+        return self.settings
+
+    def _measure_device(self, done: Callable[[dict], None]) -> None:
+        """يقيس الجهاز على صور المستخدم في الخلف، ويسجّل ما قاسه بالأرقام."""
+
+        def work() -> None:
+            measured: dict = {}
+            with contextlib.suppress(Exception):
+                measured = tiles.measure_device(self.index)
+            if measured:
+                with contextlib.suppress(Exception):
+                    save_search_settings({"search_measured": measured})
+                self._log(
+                    "step",
+                    "device_measure",
+                    count=int(measured.get("photos", 0)),
+                    detail=(
+                        f"thumb_ms={measured.get('thumb_ms', 0):.2f}"
+                        f" original_ms={measured.get('original_ms', 0):.2f}"
+                        f" rows_per_second={measured.get('rows_per_second', 0):.0f}"
+                    ),
+                )
+                self.settings = load_search_settings()
+            self._on_ui(lambda: done(measured))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _pick_result(self, rel_path: str) -> None:
         with contextlib.suppress(Exception):
@@ -342,7 +400,9 @@ class CaptureFlow:
 
     def _view_stopped_early(self, outcome: capture.Outcome) -> None:
         if self.view is not None:
-            self.view.stopped_early(outcome, self._stats)
+            self.view.stopped_early(
+                outcome, self._stats, by_time=self._stats.get("stopped_by") == "time"
+            )
 
     def _log_search_split(self) -> None:
         """تفصيل البحث: المسح، والمرشحون، وثواني التحقق. هذا ما يفسّر الزمن."""

@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -559,6 +560,9 @@ def capture_and_search(
     grabber: Callable[[Rect], Image.Image] | None = None,
     indexing: bool = False,
     limit: int = 24,
+    verify_batch: int = tiles.VERIFY_BATCH,
+    verify_originals: bool = False,
+    budget_seconds: float = 0.0,
     progress: Callable[[str, int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     stats: dict[str, Any] | None = None,
@@ -599,8 +603,32 @@ def capture_and_search(
     if not pieces:
         return Outcome("flat", clamped, [], CaptureError("flat").message)
 
+    deadline = time.monotonic() + budget_seconds if budget_seconds > 0 else None
+
+    def stop_now() -> bool:
+        """الإيقاف: طلب المستخدم أولاً، ثم انتهاء الوقت المحدّد.
+
+        الوقت المحدّد يفوز على الدفعة: من كتب حدّاً زمنياً أراد ذلك الحدّ،
+        فيُقال في النافذة إنه توقف بالوقت لا أن البحث انتهى.
+        """
+        if should_stop is not None and should_stop():
+            if stats is not None:
+                stats["stopped_by"] = "user"
+            return True
+        if deadline is not None and time.monotonic() >= deadline:
+            if stats is not None:
+                stats["stopped_by"] = "time"
+            return True
+        return False
+
     found = index.search_many(
-        pieces, limit=limit, progress=progress, should_stop=should_stop, stats=stats
+        pieces,
+        limit=limit,
+        verify_batch=verify_batch,
+        originals=verify_originals,
+        progress=progress,
+        should_stop=stop_now,
+        stats=stats,
     )
     stopped = bool((stats or {}).get("stopped"))
     if not found:

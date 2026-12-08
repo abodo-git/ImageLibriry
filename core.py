@@ -177,6 +177,22 @@ def resolve_search_settings(saved: dict, measured: dict | None = None) -> Search
     )
 
 
+def load_search_settings(path: Path | None = None) -> SearchSettings:
+    """إعدادات البحث كما تُطبَّق الآن، ومعها آخر قياس للجهاز إن وُجد."""
+    file = Path(path) if path is not None else settings_file()
+    payload = _read_settings(file)
+    measured = payload.get("search_measured")
+    return resolve_search_settings(payload, measured if isinstance(measured, dict) else None)
+
+
+def save_search_settings(values: dict, path: Path | None = None) -> Path:
+    """يحفظ ما اختاره المستخدم مفتاحاً مفتاحاً، فلا يمحو إعداداً جاره."""
+    file = Path(path) if path is not None else settings_file()
+    for key, value in values.items():
+        save_setting(key, value, path=file)
+    return file
+
+
 def _clamp_int(value: object, low: int, high: int, fallback: int) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return fallback
