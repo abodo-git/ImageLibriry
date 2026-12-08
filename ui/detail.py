@@ -797,46 +797,59 @@ class DetailScreen(ZoomPane, ScreenBase):
         """
         threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
         found = self.library.similar_by_colour(entry.rel_path, threshold=threshold)
-        if not found:
-            return []
         chips = [
             self._similar_chip(other, distance)
             for member, distance in found[:8]
             for other in [self.library.entries.get(member)]
             if other is not None
         ]
-        if not chips:
+        # بلا بصمة لا يعني «لا شيء يشبهها»: يعني أن المقارنة لم تحدث بعد.
+        # إخفاء القسم كله كان يُقرأ «لا يوجد»، وهو كلام عن صورة لم تُقَس.
+        pending = self.library.colour_of(entry.rel_path) is None
+        if not chips and not pending:
             return []
+        heading = (
+            "تشبهها في اللون"
+            if pending
+            else f"تشبهها في اللون ({photo_count(len(chips))}) - ليست مكررة"
+        )
+        lines: list[ft.Control] = [
+            ft.Row(
+                [
+                    ft.Icon(ft.Icons.PALETTE_OUTLINED, size=14, color=MUTED),
+                    ft.Text(
+                        heading,
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color=TEXT,
+                    ),
+                ],
+                spacing=6,
+            )
+        ]
+        if pending:
+            lines.append(
+                ft.Text(
+                    "لم تُحسب بصمة هذه الصورة بعد؛ تُحسب في الخلف وتظهر هنا بعدها.",
+                    size=10,
+                    color=MUTED,
+                )
+            )
+        else:
+            lines.append(
+                ft.Text(
+                    "للعلم فقط: لا مربع اختيار هنا، والربط يبقى لما تختاره أنت.",
+                    size=10,
+                    color=MUTED,
+                )
+            )
+            lines.append(ft.Row(chips, wrap=True, spacing=8, run_spacing=8))
         return [
             ft.Container(
                 bgcolor="#F1F5F9",
                 border_radius=12,
                 padding=10,
-                content=ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                ft.Icon(ft.Icons.PALETTE_OUTLINED, size=14, color=MUTED),
-                                ft.Text(
-                                    f"تشبهها في اللون ({photo_count(len(chips))})"
-                                    " - ليست مكررة",
-                                    size=11,
-                                    weight=ft.FontWeight.W_600,
-                                    color=TEXT,
-                                ),
-                            ],
-                            spacing=6,
-                        ),
-                        ft.Text(
-                            "للعلم فقط: لا مربع اختيار هنا، والربط يبقى لما تختاره أنت.",
-                            size=10,
-                            color=MUTED,
-                        ),
-                        ft.Row(chips, wrap=True, spacing=8, run_spacing=8),
-                    ],
-                    spacing=6,
-                    tight=True,
-                ),
+                content=ft.Column(lines, spacing=6, tight=True),
             )
         ]
 

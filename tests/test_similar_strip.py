@@ -126,6 +126,9 @@ def test_a_photo_without_a_signature_says_so_instead_of_nothing(
     library = library_with_twin(tmp_path)
     app, _page = open_app(library)
     try:
+        # عامل المصغرات يوقف أولاً: البصمة تصل الآن مع المصغرة، فلو عمل
+        # أثناء الاختبار لملأ ما نُفرغه بعده وكأن الحالة لم تُفرَّغ.
+        app.thumbs.stop()
         entry = entry_of(library, "d/2026-09-01_101010.jpg")
         library.conn.execute(
             "UPDATE items SET colour = NULL WHERE rel_path = ?", (entry.rel_path,)

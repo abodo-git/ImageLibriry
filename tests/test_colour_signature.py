@@ -99,6 +99,12 @@ def test_a_missing_signature_is_not_treated_as_a_match(tmp_path: Path) -> None:
 
 
 def test_import_stores_one_signature_per_photo(tmp_path: Path) -> None:
+    """البصمة تصل مع المصغرة لا مع النسخ: مصدر واحد لكل الصفوف.
+
+    الإضافة لا تحسب البصمة من الأصل بعد الآن: المصغرة تُصنع بعدها بقليل،
+    والبصمة تُقرأ منها (colour_source_path)، فلو حُسبت هنا لخُزّنت من مصدر
+    آخر يفترق 5.1 وسيطاً عن بقية المكتبة.
+    """
     source = tmp_path / "incoming"
     for index, colour in enumerate([(30, 90, 160), (200, 40, 40), (60, 160, 70)]):
         painted(source / f"2026-09-0{index + 1}_101010.jpg", colour)
@@ -109,8 +115,15 @@ def test_import_stores_one_signature_per_photo(tmp_path: Path) -> None:
         rows = list(library.conn.execute("SELECT rel_path, colour FROM items"))
         assert len(rows) == 3
         for row in rows:
-            assert row["colour"] is not None, row["rel_path"]
-            assert len(row["colour"]) == COLOUR_BYTES
+            assert row["colour"] is None, "حُسبت من الأصل عند الإضافة"
+
+        assert library.fill_missing_thumbs() >= 3
+        for row in rows:
+            stored = library.colour_of(row["rel_path"])
+            assert stored is not None, row["rel_path"]
+            assert len(stored) == COLOUR_BYTES
+            thumb = library.thumbnail_path_for(row["rel_path"])
+            assert stored == colour_signature(thumb), row["rel_path"]
     finally:
         library.close()
 

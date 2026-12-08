@@ -741,6 +741,11 @@ def full_hash(path: Path) -> str | None:
 # هيستوغرام عام، لأن السؤال «هل هاتان الصورتان تبدوان متشابهتين» يحتاج أن
 # يعرف أن الأزرق في اليسار والأحمر في اليمين، لا أن الصورة فيها أزرق وأحمر.
 COLOUR_GRID = 4
+# البصمة تُقرأ من المصغرة لا من الأصل: المصغرة هي ما يراه المستخدم،
+# وأرخص بسبع مرات (0.83 مللي مقابل 6.03). البصمة القديمة من الأصل لا
+# تُقارن ببصمة من المصغرة، فتُلغى مرة واحدة عند أول إقلاع بعد التغيير.
+COLOUR_SOURCE_META = "colour_source"
+COLOUR_SOURCE_THUMB = "thumbnail"
 COLOUR_BYTES = COLOUR_GRID * COLOUR_GRID * 3
 
 # المسافة جذر متوسط مربع الفرق في Lab (ΔE76) بين الخلايا. المقاسة على صور
@@ -1532,8 +1537,9 @@ class Library:
                     size=stat.st_size,
                     mtime=stat.st_mtime,
                     time_known=time_known,
-                    # مرة واحدة عند الإضافة: البحث اللوني لا يفتح الصور بعدها.
-                    colour=colour_signature(destination),
+                    # لا تُحسب هنا: البصمة تُقرأ من المصغرة (colour_source_path)،
+                    # والمصغرة تُصنع بعد الإضافة بقليل. حسابها الآن من الأصل
+                    # يخزّن بصمة من مصدر آخر تفترق 5.1 وسيطاً عن الباقي.
                 )
                 self.conn.commit()
             except (OSError, ValueError, sqlite3.Error) as error:
@@ -1712,6 +1718,13 @@ class Library:
             # العمود يُضاف فارغاً، والحساب يجري في الخلف مرة واحدة.
             conn.execute("ALTER TABLE items ADD COLUMN colour BLOB")
             conn.commit()
+        if self._meta(COLOUR_SOURCE_META) != COLOUR_SOURCE_THUMB:
+            # البصمة صارت من المصغرة (انظر colour_source_path). بصمة قديمة من
+            # الأصل وبصمة جديدة من المصغرة تفترقان 5.1 وسيطاً على شبكة 4x4،
+            # أي نصف الحد الافتراضي: خلطهما يجعل نسخة قريبة تبدو بعيدة.
+            conn.execute("UPDATE items SET colour = NULL")
+            self._set_meta(COLOUR_SOURCE_META, COLOUR_SOURCE_THUMB)
+            conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
             rows = list(conn.execute("SELECT rel_path FROM items"))
@@ -1720,6 +1733,28 @@ class Library:
                 [(folder_of(row["rel_path"]), row["rel_path"]) for row in rows],
             )
             conn.commit()
+
+    def _fill_colour_from(
+        self, rel_path: str, source: Path, *, replace: bool = False
+    ) -> None:
+        """يحفظ بصمة اللون من ملف المصغرة، ولا يمحو بصمة قائمة إلا بـreplace.
+
+        صورة أُضيفت الآن صُنعت مصغرتها قبل أن تمرّ على الحساب الخلفي: تُحسب
+        بصمتها من مصغرتها فوراً، فلا تبقى «لم تُحسب بعد» على صورة جديدة.
+        والقصّ يغيّر المصغرة، فيتبعها التوقيع: البصمة تصف ما يراه.
+        """
+        row = self.conn.execute(
+            "SELECT colour FROM items WHERE rel_path = ?", (rel_path,)
+        ).fetchone()
+        if row is None or (row["colour"] is not None and not replace):
+            return
+        signature = colour_signature(source)
+        if signature is None:
+            return
+        self.conn.execute(
+            "UPDATE items SET colour = ? WHERE rel_path = ?", (signature, rel_path)
+        )
+        self.conn.commit()
 
     def colour_of(self, rel_path: str) -> bytes | None:
         """البصمة اللونية لصورة، أو None إن لم تُحسب بعد."""
@@ -1767,6 +1802,8 @@ class Library:
         يُنادى في الخلف: أول تشغيل على مكتبة قائمة يقرأ كل صورة فيها مرة
         واحدة، وبعدها لا يُقرأ شيء. صورة تعذّرت قراءتها تبقى بلا بصمة
         وتُحاول في المرة القادمة، ولا تُحسب خطأً بصورة لا تشبه شيئاً.
+        والقراءة من المصغرة إن وُجدت (``colour_source_path``)، فالصور التي
+        جهّزت مصغرتها لا تُفكّ من الأصل.
         """
         query = "SELECT rel_path FROM items WHERE colour IS NULL ORDER BY date DESC"
         if limit:
@@ -1784,10 +1821,10 @@ class Library:
                 rel_path = row["rel_path"]
                 if progress is not None:
                     progress(index, total, Path(rel_path).name)
-                path = self.data_dir / rel_path
-                if not path.exists():
+                source = self.colour_source_path(rel_path)
+                if not source.exists():
                     continue
-                signature = colour_signature(path)
+                signature = colour_signature(source)
                 if signature is None:
                     continue
                 self.conn.execute(
@@ -3416,6 +3453,18 @@ class Library:
         """
         return self.thumbs_dir / Path(rel_path).parent / thumb_file_name(rel_path)
 
+    def colour_source_path(self, rel_path: str) -> Path:
+        """الملف الذي تُقرأ منه بصمة اللون: المصغرة إن وُجدت، وإلا الأصل.
+
+        المصغرة هي ما يراه المستخدم في البطاقة، وهي مربع مقصوص من مركز
+        الصورة: فالبصمة تصف ما يُعرض لا ما في الملف. وهي أيضاً أرخص بكثير -
+        600 بكسل بدل 48 ميغابكسل، 0.83 مللي مقابل 6.03.
+        """
+        thumb = self.thumbnail_path_for(rel_path)
+        if thumb.exists():
+            return thumb
+        return self.data_dir / rel_path
+
     def _write_card(
         self,
         entry: Entry,
@@ -3528,6 +3577,7 @@ class Library:
         self._stored(entry).thumb_path = output
         self._write_card(entry, output, cropped)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
+        self._fill_colour_from(entry.rel_path, output)
         # نجحت المصغرة: لا سبب لبقاء الصورة في قائمة الفشل
         self.conn.execute(
             "DELETE FROM thumb_failures WHERE rel_path = ?", (entry.rel_path,)
@@ -3938,6 +3988,8 @@ class Library:
             rotate=rotation,
             angle=tilt,
         )
+        # القصّ غيّر المصغرة، والبصمة تصف المصغرة: تتبعها.
+        self._fill_colour_from(entry.rel_path, output, replace=True)
         self.conn.commit()
         if old_thumb is not None and old_thumb != output and old_thumb.exists():
             old_thumb.unlink(missing_ok=True)
