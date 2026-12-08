@@ -184,9 +184,19 @@ class CaptureOverlay:
         # المقاس يُثبَّت على الطبقة صراحةً: Stack داخل Container يتمدّد بلا
         # حدود إلى مقاس الطفل، فتظهر صورة الشاشة أصغر من النافذة ويصير
         # تحويل المؤشر إلى الصورة خطأً.
-        self.root.width = width
-        self.root.height = height
-        self.mapper = capture.WindowMapper(width, height, *self.desktop.size)
+        # التكبير: النافذة تُقاس بوحدات منطقية، وصورة الشاشة ببكسلات فعلية.
+        # الطبقة تُثبَّت على المقاس المنطقي، والتحويل يقسم على المعامل، فيقع
+        # المستطيل تحت المؤشر على أي تكبير لشاشة واحدة.
+        scale = 1.0
+        if self.layout is not None and len(self.layout.monitors) == 1:
+            scale = float(getattr(self.layout.monitors[0], "scale", 1.0) or 1.0)
+        logical_width = width / scale
+        logical_height = height / scale
+        self.root.width = logical_width
+        self.root.height = logical_height
+        self.mapper = capture.WindowMapper(
+            logical_width, logical_height, *self.desktop.size
+        )
         reason = capture.unsupported_reason(self.layout) if self.layout is not None else None
         if reason is not None:
             # الرفض قبل السحب لا بعده: مستطيل في غير موضعه أسوأ من رسالة صريحة.

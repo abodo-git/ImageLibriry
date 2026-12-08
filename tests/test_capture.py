@@ -217,12 +217,35 @@ def test_two_monitors_are_refused_with_a_reason() -> None:
     assert "أكثر من شاشة" in reason
 
 
-def test_scaling_above_100_percent_is_refused() -> None:
-    """تكبير 150%: بكسلات الشاشة غير وحدات النافذة، والمستطيل يزحف."""
-    layout = capture.Layout([capture.Monitor(0, 0, 2560, 1440, scale=1.5, primary=True)])
-    reason = capture.unsupported_reason(layout)
-    assert reason, "تكبير 150% مرّ بلا رفض"
-    assert "150%" in reason
+def test_one_screen_at_any_scale_is_supported() -> None:
+    """شاشة واحدة مكبّرة تُحسب: معامل واحد معروف، لا سبب للرفض."""
+    for scale in (1.0, 1.25, 1.5, 2.0):
+        layout = capture.Layout([capture.Monitor(0, 0, 2560, 1440, scale=scale, primary=True)])
+        assert capture.unsupported_reason(layout) is None, f"رُفضت شاشة واحدة بتكبير {scale}"
+
+
+def test_the_drawn_rectangle_equals_the_pointer_rectangle_at_every_scale() -> None:
+    """المستطيل المرسوم يقع على بكسل المؤشر نفسه من 100% إلى 200%.
+
+    النافذة تُقاس بوحدات منطقية (بكسلات الشاشة ÷ المعامل)، والصورة ببكسلات
+    فعلية؛ فالسحب يُقرأ ببكسلات ويُرسم بوحدات، والعودة تُعيده إلى ما كان.
+    """
+    for scale in (1.0, 1.25, 1.5, 2.0):
+        width, height = 2560, 1440
+        mapper = capture.WindowMapper(width / scale, height / scale, width, height)
+        drag = capture.Rect(300, 200, 500, 500)
+        drawn = mapper.window_rect(drag)
+        # ما يُرسم بوحدات منطقية، ويظهر على الشاشة بضربه في المعامل
+        assert drawn.left * scale == pytest.approx(drag.left)
+        assert drawn.top * scale == pytest.approx(drag.top)
+        assert drawn.width * scale == pytest.approx(drag.width)
+        assert drawn.height * scale == pytest.approx(drag.height)
+        back_left, back_top = mapper.to_desktop(drawn.left, drawn.top)
+        back_right, back_bottom = mapper.to_desktop(
+            drawn.left + drawn.width, drawn.top + drawn.height
+        )
+        assert (back_left, back_top) == (drag.left, drag.top)
+        assert (back_right, back_bottom) == (drag.left + drag.width, drag.top + drag.height)
 
 
 def test_one_screen_at_100_percent_is_supported() -> None:
