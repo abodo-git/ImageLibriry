@@ -1436,24 +1436,14 @@ class LibraryScreen(ScreenBase):
         # بطاقة كانت تفكّ ترميز 120 صورة كاملة.
         source = picture_source(entry)
         failure = getattr(self, "_thumb_failures", {}).get(entry.rel_path)
-        if failure is not None:
-            # صورة تعذّرت مصغرتها تُظهر إطاراً محايداً بعلامة صورة تالفة،
-            # لا مستطيلاً أبيض يبدو كصورة بيضاء.
-            base_media = ft.Container(
-                expand=True,
-                bgcolor="#F1F5F9",
-                alignment=ft.Alignment.CENTER,
-                content=ft.Icon(
-                    ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8"
-                ),
-            )
-        else:
-            base_media = ft.Container(
-                # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها
-                # مهما كان مقاس النافذة، ولا يُقص نصها.
-                expand=True,
-                image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
-            )
+        # الصورة تُعرض دائماً. صورة تعذّرت مصغرتها صورة سليمة: علامة صورة
+        # تالفة فوقها تقول عنها ما ليس فيها، والكلمة وحدها تحمل الخبر.
+        base_media = ft.Container(
+            # المصغرة تتمدد، والشرح يحتفظ بارتفاعه: البطاقة تملأ خليتها
+            # مهما كان مقاس النافذة، ولا يُقص نصها.
+            expand=True,
+            image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
+        )
         media: ft.Control = base_media
         overlays: list[ft.Control] = []
         group = self.library.duplicate_group_of(entry.rel_path)
@@ -1480,44 +1470,36 @@ class LibraryScreen(ScreenBase):
                 )
             )
         badge: ft.Control | None = None
-        if picture_source(entry) == str(entry.path):
-            if failure is None:
-                badge = ft.Container(
-                    right=8,
-                    bottom=8,
-                    bgcolor="#FEF3C7",
-                    border_radius=8,
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    content=ft.Row(
-                        [
-                            ft.Icon(ft.Icons.CROP, size=12, color="#92400E"),
-                            ft.Text("بدون مصغرة", size=10, color="#92400E"),
-                        ],
-                        spacing=4,
-                        tight=True,
-                    ),
-                )
-            else:
-                # صورة تعذّرت مصغرتها ليست صورة قيد التجهيز: تقول ذلك،
-                # وتضع السبب في التلميح حتى لا يبقى الفشل بلا تفسير.
-                badge = ft.Container(
-                    right=8,
-                    bottom=8,
-                    bgcolor="#FEE2E2",
-                    border_radius=8,
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    tooltip=failure,
-                    content=ft.Row(
-                        [
-                            ft.Icon(
-                                ft.Icons.BROKEN_IMAGE_OUTLINED, size=12, color="#991B1B"
-                            ),
-                            ft.Text("المصغرة تعذّرت", size=10, color="#991B1B"),
-                        ],
-                        spacing=4,
-                        tight=True,
-                    ),
-                )
+        if failure is not None:
+            # صورة تعذّرت مصغرتها صورة سليمة: تُعرض الصورة، وتقول الشارة ما
+            # حدث بالكلمة. علامة صورة تالفة فوق صورة جيدة تقول عنها ما ليس
+            # فيها، والسبب يبقى في التلميح حتى لا يبقى الفشل بلا تفسير.
+            badge = ft.Container(
+                right=8,
+                bottom=8,
+                bgcolor="#FEE2E2",
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                tooltip=failure,
+                content=ft.Text("المصغرة تعذّرت", size=10, color="#991B1B"),
+            )
+        elif picture_source(entry) == str(entry.path):
+            badge = ft.Container(
+                right=8,
+                bottom=8,
+                bgcolor="#FEF3C7",
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                content=ft.Row(
+                    [
+                        ft.Icon(ft.Icons.CROP, size=12, color="#92400E"),
+                        ft.Text("بدون مصغرة", size=10, color="#92400E"),
+                    ],
+                    spacing=4,
+                    tight=True,
+                ),
+            )
+        if badge is not None:
             overlays.append(badge)
         if self.select_mode:
             badge_control = ft.Container(

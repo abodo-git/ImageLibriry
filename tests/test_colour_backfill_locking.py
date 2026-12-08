@@ -52,9 +52,9 @@ def test_a_write_from_another_connection_succeeds_while_the_backfill_runs(
     # كل بصمة تأخذ 10 مللي ثانية: ثلاث ثوانٍ من العمل، كنافذة حقيقية
     real = core.colour_signature
 
-    def slow(path: Path) -> bytes | None:
+    def slow(path: Path, grid: int = 4) -> bytes | None:
         time.sleep(0.01)
-        return real(path)
+        return real(path, grid)
 
     monkeypatch.setattr(core, "colour_signature", slow)
 

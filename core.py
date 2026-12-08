@@ -752,6 +752,11 @@ def full_hash(path: Path) -> str | None:
 # هيستوغرام عام، لأن السؤال «هل هاتان الصورتان تبدوان متشابهتين» يحتاج أن
 # يعرف أن الأزرق في اليسار والأحمر في اليمين، لا أن الصورة فيها أزرق وأحمر.
 COLOUR_GRID = 4
+# المقاس صار إعداداً محفوظاً لا ثابتاً في الشيفرة: الشبكة الأصغر تقيس ما
+# تُظهره المصغرة بدقة، والأكبر تفقد المحتوى حين يتحرك بين الخلايا. القيمة
+# هنا افتراضي فقط، والمحفوظ في ``meta`` هو المرجع.
+COLOUR_GRID_META = "colour_grid"
+COLOUR_GRIDS = (4, 8, 12)
 # البصمة تُقرأ من المصغرة لا من الأصل: المصغرة هي ما يراه المستخدم،
 # وأرخص بسبع مرات (0.83 مللي مقابل 6.03). البصمة القديمة من الأصل لا
 # تُقارن ببصمة من المصغرة، فتُلغى مرة واحدة عند أول إقلاع بعد التغيير.
@@ -817,7 +822,7 @@ def _lab_bytes(lab: tuple[float, float, float]) -> bytes:
     )
 
 
-def colour_signature(path: Path) -> bytes | None:
+def colour_signature(path: Path, grid: int = COLOUR_GRID) -> bytes | None:
     """بصمة لونية للصورة: 4x4 متوسط اللون في Lab، أو None إن تعذّرت القراءة.
 
     ``draft`` يجعل JPEG يفكّ نفسه بحجم صغير من البداية بدل فكّ 48 ميغابكسل
@@ -828,12 +833,12 @@ def colour_signature(path: Path) -> bytes | None:
         with open_photo(path) as handle, Image.open(handle) as image:
             image.draft("RGB", (64, 64))
             small = image.convert("RGB").resize(
-                (COLOUR_GRID, COLOUR_GRID), Image.Resampling.BOX
+                (grid, grid), Image.Resampling.BOX
             )
             cells = [
                 cast(tuple[int, int, int], small.getpixel((column, row)))
-                for row in range(COLOUR_GRID)
-                for column in range(COLOUR_GRID)
+                for row in range(grid)
+                for column in range(grid)
             ]
     except Exception:
         return None
@@ -859,15 +864,18 @@ def colour_distance(left: bytes | None, right: bytes | None) -> float:
     """
     if not left or not right:
         return math.inf
-    if len(left) != COLOUR_BYTES or len(right) != COLOUR_BYTES:
+    # الطول نفسه هو الشبكة: بصمة 8x8 لا تُقارن ببصمة 4x4، والطول المختلف
+    # يعني أن إحداهما بقيت من إعداد سابق، فلا نقرأها كتشابه.
+    if len(left) != len(right) or len(left) % 3:
         return math.inf
+    cells = len(left)
     total = 0.0
-    for index in range(0, COLOUR_BYTES, 3):
+    for index in range(0, cells, 3):
         lightness = (left[index] - right[index]) * (100.0 / 255.0)
         green_red = (left[index + 1] - 128) - (right[index + 1] - 128)
         blue_yellow = (left[index + 2] - 128) - (right[index + 2] - 128)
         total += lightness * lightness + green_red * green_red + blue_yellow * blue_yellow
-    return math.sqrt(total / (COLOUR_BYTES // 3))
+    return math.sqrt(total / (cells // 3))
 
 
 def picture_source(entry: Entry) -> str:
@@ -1772,7 +1780,7 @@ class Library:
         ).fetchone()
         if row is None or (row["colour"] is not None and not replace):
             return
-        signature = colour_signature(source)
+        signature = colour_signature(source, self.colour_grid())
         if signature is None:
             return
         self.conn.execute(
@@ -1838,6 +1846,7 @@ class Library:
         self.colour_backfill = (0, total) if total else None
         since_commit = 0
         last_commit = time.monotonic()
+        grid = self.colour_grid()
         try:
             for index, row in enumerate(rows):
                 if should_stop is not None and should_stop():
@@ -1848,7 +1857,7 @@ class Library:
                 source = self.colour_source_path(rel_path)
                 if not source.exists():
                     continue
-                signature = colour_signature(source)
+                signature = colour_signature(source, grid)
                 if signature is None:
                     continue
                 self.conn.execute(
@@ -1905,6 +1914,35 @@ class Library:
                 conn = self._connect()
                 self._local.conn = conn
         return conn
+
+    def colour_grid(self) -> int:
+        """مقاس شبكة البصمة المحفوظ، أو الافتراضي إن لم يُحفظ شيء بعد."""
+        raw = self._meta(COLOUR_GRID_META)
+        try:
+            grid = int(raw) if raw is not None else COLOUR_GRID
+        except ValueError:
+            return COLOUR_GRID
+        return grid if grid in COLOUR_GRIDS else COLOUR_GRID
+
+    def set_colour_grid(self, grid: int) -> int:
+        """يغيّر شبكة البصمة ويُبطل كل بصمة قائمة مرة واحدة.
+
+        بصمة شبكة أخرى لا تُقارن بهذه، فإبقاؤها يعني قراءة تشابه من أرقام
+        لا تعني شيئاً. يعيد عدد البصمات التي أُبطلت، وهو الرقم الذي يُقال
+        للمستخدم قبل أن ينتظر إعادة الحساب.
+        """
+        if grid not in COLOUR_GRIDS:
+            raise ValueError(f"شبكة غير مدعومة: {grid}")
+        if grid == self.colour_grid():
+            return 0
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT count(*) AS n FROM items WHERE colour IS NOT NULL"
+            ).fetchone()
+            cleared = int(row["n"])
+            self.conn.execute("UPDATE items SET colour = NULL")
+            self._set_meta(COLOUR_GRID_META, str(grid))
+        return cleared
 
     def _meta(self, key: str) -> str | None:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

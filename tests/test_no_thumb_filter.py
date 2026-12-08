@@ -159,3 +159,26 @@ def test_a_card_never_points_at_a_missing_file(tmp_path: Path) -> None:
     finally:
         app.thumbs.stop()
         library.close()
+
+
+def test_a_failed_thumbnail_still_shows_the_photo(tmp_path: Path) -> None:
+    """صورة تعذّرت مصغرتها صورة سليمة: تُعرض، والكلمة وحدها تحمل الخبر.
+
+    كانت البطاقة تُرسم إطاراً محايداً بعلامة صورة تالفة، فتقول عن صورة
+    جيدة إنها تالفة. الصورة تُعرض الآن، والشرح كلمة في شارة.
+    """
+    library = library_with_three(tmp_path)
+    failed = "d/2026-09-03_101010.jpg"
+    library.record_thumb_failure(failed, "cannot identify image file")
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+
+    _entry, media, _badge = instance._card_slots[failed]
+    assert media.image is not None, "البطاقة لا تعرض الصورة"
+    assert Path(media.image.src).exists(), media.image.src
+    said = " ".join(
+        str(node.value)
+        for node in walk(instance.root.content)
+        if isinstance(node, ft.Text)
+    )
+    assert "المصغرة تعذّرت" in said
