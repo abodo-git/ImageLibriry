@@ -13,17 +13,21 @@ from typing import NamedTuple
 import flet as ft
 
 from core import (
+    CategoryNode,
     Entry,
+    category_count,
     describe_io_error,
     event_count,
     format_date_ltr,
     isolate_ltr,
     isolate_rtl,
+    load_setting,
     parse_timestamp,
     photo_count,
     picture_source,
     progress_count,
     result_count,
+    save_setting,
 )
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
@@ -193,12 +197,15 @@ class LibraryScreen(ScreenBase):
         self._absorb_notices()
         self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
         self._alerts_area.visible = bool(self._alerts_area.controls)
+        # الشريط يُبنى مرة ويُستبدل محتواه عند الطي أو الإخفاء: إعادة بناء الصفحة
+        # كاملة لكل سهم تُعيد رسم الشبكة وتفقد موضع التمرير.
+        self.sidebar_host = ft.Container(content=self._build_sidebar(summary))
         self.root.content = self._page_shell(
             self._build_header(),
             self._alerts_area,
             ft.Row(
                 [
-                    self._build_sidebar(summary),
+                    self.sidebar_host,
                     ft.Column(
                         [
                             ft.Row([self.search_field]),
@@ -562,16 +569,52 @@ class LibraryScreen(ScreenBase):
         categories = self.library.categories()
         duplicates = len(self.library.duplicate_groups_live())
         trashed = self.library.count("trashed")
-        signature = (tuple(categories), self.active_category)
+        signature = (
+            tuple(categories),
+            self.active_category,
+            self._categories_section_open(),
+            tuple(sorted(self._collapsed_categories())),
+        )
         cache = getattr(self, "_sidebar_cache", None)
         if cache is not None and cache[0] == signature:
             cached = cache[2]
-            cached["all"].value = str(summary["ok"])
+            all_text = cached.get("all")
+            if all_text is not None:
+                all_text.value = str(summary["ok"])
             for category in categories:
-                cached[category].value = str(counts.get(category, 0))
-            cached["trash"].value = str(trashed)
-            cached["dupes"].value = str(duplicates)
+                # القسم المطوي أو العقدة المطوية لا بطاقة لها في هذا الرسم
+                text = cached.get(category)
+                if text is not None:
+                    text.value = str(counts.get(category, 0))
+            for key, value in (("trash", trashed), ("dupes", duplicates)):
+                text = cached.get(key)
+                if text is not None:
+                    text.value = str(value)
             return cache[1]
+
+        if not self._categories_section_open():
+            # الإخفاء الحقيقي: الشريط يصير شريطاً رفيعاً بزر واحد، والشبكة تأخذ
+            # العرض كله. إخفاء البطاقات وحده كان يترك 270 بكسل فارغة على الشاشة.
+            strip = ft.Container(
+                width=52,
+                bgcolor=CARD,
+                border_radius=16,
+                border=ft.Border.all(1, BORDER),
+                padding=ft.Padding.symmetric(vertical=10, horizontal=6),
+                content=ft.Column(
+                    [
+                        ft.IconButton(
+                            ft.Icons.CHEVRON_LEFT,
+                            tooltip="إظهار التصنيفات",
+                            icon_size=18,
+                            on_click=self._toggle_categories_section,
+                        ),
+                    ],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+            self._sidebar_cache = (signature, strip, dict[str, ft.Text]())
+            return strip
         texts: dict[str, ft.Text] = {}
         all_tile = self._category_tile(
             None,
@@ -581,15 +624,19 @@ class LibraryScreen(ScreenBase):
         )
         texts["all"] = self._count_text_of(all_tile)
         tiles: list[ft.Control] = [all_tile]
-        for category in categories:
-            tile = self._category_tile(
-                category,
-                category or "بدون تصنيف",
-                counts.get(category, 0),
-                ft.Icons.FOLDER_OUTLINED,
-            )
-            texts[category] = self._count_text_of(tile)
-            tiles.append(tile)
+        if self._categories_section_open():
+            for node, depth in self._visible_nodes(self.library.category_tree()):
+                tile = self._category_tile(
+                    node.path,
+                    node.path.rsplit("/", 1)[-1] or "بدون تصنيف",
+                    counts.get(node.path, 0),
+                    ft.Icons.FOLDER_OUTLINED,
+                    depth=depth,
+                    has_children=bool(node.children),
+                    expanded=node.path not in self._collapsed_categories(),
+                )
+                texts[node.path] = self._count_text_of(tile)
+                tiles.append(tile)
 
         sidebar = ft.Container(
             width=270,
@@ -601,14 +648,37 @@ class LibraryScreen(ScreenBase):
                 [
                     ft.Row(
                         [
-                            ft.Icon(ft.Icons.CATEGORY_OUTLINED, size=18, color=PRIMARY),
-                            ft.Text(
-                                "التصنيفات",
-                                size=15,
-                                weight=ft.FontWeight.BOLD,
-                                color=TEXT,
+                            ft.IconButton(
+                                ft.Icons.EXPAND_MORE
+                                if self._categories_section_open()
+                                else ft.Icons.CHEVRON_LEFT,
+                                tooltip="طي التصنيفات"
+                                if self._categories_section_open()
+                                else "إظهار التصنيفات",
+                                icon_size=18,
+                                on_click=self._toggle_categories_section,
                             ),
-                            ft.Container(expand=True),
+                            ft.Container(
+                                expand=True,
+                                on_click=self._toggle_categories_section,
+                                content=ft.Row(
+                                    [
+                                        ft.Icon(
+                                            ft.Icons.CATEGORY_OUTLINED,
+                                            size=18,
+                                            color=PRIMARY,
+                                        ),
+                                        ft.Text(
+                                            "التصنيفات",
+                                            size=15,
+                                            weight=ft.FontWeight.BOLD,
+                                            color=TEXT,
+                                        ),
+                                    ],
+                                    spacing=6,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                            ),
                             ft.IconButton(
                                 ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
                                 tooltip="تصنيف جديد",
@@ -665,41 +735,239 @@ class LibraryScreen(ScreenBase):
         self._sidebar_cache = (signature, sidebar, texts)
         return sidebar
 
+    # مفتاح إعدادات قسم التصنيفات: يُحفظ مع مجلد المكتبة في ملف واحد
+    CATEGORIES_SECTION_KEY = "categories_section_open"
+
+    def _categories_section_open(self) -> bool:
+        """هل قسم التصنيفات مفتوح؟ يُحفظ مع إعدادات المستخدم خارج المكتبة."""
+        if not hasattr(self, "_categories_open_state"):
+            stored = load_setting(self.CATEGORIES_SECTION_KEY, True)
+            self._categories_open_state = stored if isinstance(stored, bool) else True
+        return self._categories_open_state
+
+    def _toggle_categories_section(self, _event=None) -> None:
+        """يُخفي القسم كله أو يُظهره، ويُحفظ الاختيار فلا يعود مع كل إقلاع."""
+        value = not self._categories_section_open()
+        self._categories_open_state = value
+        with contextlib.suppress(OSError):
+            save_setting(self.CATEGORIES_SECTION_KEY, value)
+        self._refresh_sidebar()
+
+    def _collapsed_categories(self) -> set[str]:
+        """العقد المطوية: فارغة تعني كل شيء مفتوح، فلا يختفي تصنيف بلا سبب."""
+        if not hasattr(self, "_collapsed_nodes"):
+            self._collapsed_nodes: set[str] = set()
+        return self._collapsed_nodes
+
+    def _toggle_category(self, path: str) -> None:
+        """السهم وحده يفتح ويطوي: النقر على البطاقة يُرشّح كما كان."""
+        collapsed = self._collapsed_categories()
+        if path in collapsed:
+            collapsed.discard(path)
+        else:
+            collapsed.add(path)
+        self._refresh_sidebar()
+
+    def _visible_nodes(
+        self, nodes: list[CategoryNode], depth: int = 0
+    ) -> list[tuple[CategoryNode, int]]:
+        """العقد المرئية بترتيب الشجرة: أبناء العقدة المطوية لا تُعرض."""
+        collapsed = self._collapsed_categories()
+        visible: list[tuple[CategoryNode, int]] = []
+        for node in nodes:
+            visible.append((node, depth))
+            if node.children and node.path not in collapsed:
+                visible.extend(self._visible_nodes(node.children, depth + 1))
+        return visible
+
     def _category_tile(
         self,
         category: str | None,
         label: str,
         count: int,
         icon: ft.IconData,
+        *,
+        depth: int = 0,
+        has_children: bool = False,
+        expanded: bool = False,
     ) -> ft.Container:
+        """بطاقة تصنيف في الشجرة: النقر عليها يُرشّح، والسهم وحده يفتح ويطوي.
+
+        المسافة البادئة تُبنى بعنصر فارغ في أول الصف لا بحشوة: الصف يُرسم من
+        اليمين إلى اليسار، والحشوة اليمنى تعني جهة مختلفة في كل اتجاه.
+        """
         selected = self.active_category == category
         count_text = ft.Text(str(count), size=11, color=MUTED)
+        parts: list[ft.Control] = []
+        if category is not None:
+            parts.append(ft.Container(width=depth * 14))
+            if has_children:
+                parts.append(
+                    ft.IconButton(
+                        ft.Icons.EXPAND_MORE if expanded else ft.Icons.CHEVRON_LEFT,
+                        icon_size=16,
+                        tooltip="طي" if expanded else "فتح",
+                        on_click=lambda _event, value=category: self._toggle_category(
+                            value
+                        ),
+                    )
+                )
+            else:
+                parts.append(ft.Container(width=28))
+        parts.extend(
+            [
+                ft.Icon(icon, size=17, color=PRIMARY if selected else "#94A3B8"),
+                ft.Text(
+                    label,
+                    size=13,
+                    expand=True,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    color=PRIMARY if selected else TEXT,
+                    weight=ft.FontWeight.W_600 if selected else None,
+                ),
+            ]
+        )
+        if category is not None:
+            parts.append(self._category_menu(category))
+        parts.append(count_text)
         return ft.Container(
             border_radius=10,
             bgcolor="#EFF6FF" if selected else None,
-            padding=ft.Padding.symmetric(horizontal=10, vertical=9),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
             on_click=lambda _event, value=category: self._select_category(value),
             content=ft.Row(
-                [
-                    ft.Icon(
-                        icon,
-                        size=17,
-                        color=PRIMARY if selected else "#94A3B8",
-                    ),
-                    ft.Text(
-                        label,
-                        size=13,
-                        expand=True,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        color=PRIMARY if selected else TEXT,
-                        weight=ft.FontWeight.W_600 if selected else None,
-                    ),
-                    count_text,
-                ],
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                parts, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER
             ),
+        )
+
+    def _category_menu(self, category: str) -> ft.Control:
+        """إعادة تسمية أو حذف: الفعلان على التصنيف نفسه، من مكانه."""
+        return ft.PopupMenuButton(
+            icon=ft.Icons.MORE_VERT,
+            icon_size=16,
+            tooltip="خيارات التصنيف",
+            items=[
+                ft.PopupMenuItem(
+                    content="إعادة تسمية",
+                    icon=ft.Icons.DRIVE_FILE_RENAME_OUTLINE,
+                    on_click=lambda _event=None, value=category: (
+                        self._rename_category_dialog(value)
+                    ),
+                ),
+                ft.PopupMenuItem(
+                    content="حذف التصنيف",
+                    icon=ft.Icons.DELETE_OUTLINE,
+                    on_click=lambda _event=None, value=category: (
+                        self._delete_category_dialog(value)
+                    ),
+                ),
+            ],
+        )
+
+    def _rename_category_dialog(self, category: str) -> None:
+        """إعادة التسمية من مكانها: الصور تتبع الاسم الجديد."""
+        field = ft.TextField(
+            label="الاسم الجديد",
+            value=category,
+            autofocus=True,
+            border=self._input_border(),
+        )
+
+        def save(_event) -> None:
+            try:
+                moved = self.library.rename_category(category, field.value or "")
+            except ValueError as exc:
+                field.error = str(exc)
+                field.update()
+                return
+            new_name = field.value.strip().strip("/")
+            current = self.active_category
+            if current == category:
+                self.active_category = new_name
+            elif current and current.startswith(category + "/"):
+                self.active_category = new_name + current[len(category) :]
+            self.page.pop_dialog()
+            self._refresh_sidebar()
+            self.show_library(restore=False)
+            self._toast(
+                f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}"
+            )
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("إعادة تسمية التصنيف"),
+                content=ft.Column(
+                    [
+                        field,
+                        ft.Text(
+                            "ينتقل المجلد ومعه الصور والمصغرات، ويُحدَّث الفهرس "
+                            "في خطوة واحدة.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                    ],
+                    tight=True,
+                    spacing=10,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                    ft.FilledButton("إعادة التسمية", on_click=save),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def _delete_category_dialog(self, category: str) -> None:
+        """الحذف يقول ما سيحدث قبل أن يحدث: العدد والأسماء والمصير."""
+        photos = self.library.category_counts().get(category, 0)
+        sub = [
+            other
+            for other in self.library.categories()
+            if other.startswith(category + "/")
+        ]
+        lines: list[ft.Control] = [
+            ft.Text(f'هل تريد حذف التصنيف «{category}»؟'),
+            ft.Text(
+                f"{photo_count(photos)} فيه ستُنقل إلى السلة، وتُسترجع من «السلة» "
+                "في الشريط الجانبي.",
+                size=12,
+                color=TEXT,
+            ),
+        ]
+        if sub:
+            lines.append(
+                ft.Text(
+                    f"ومعه {category_count(len(sub))} فرعية: " + "، ".join(sub),
+                    size=11,
+                    color=MUTED,
+                )
+            )
+
+        def confirm(_event) -> None:
+            self.page.pop_dialog()
+            self._toast(self._delete_category_now(category))
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("حذف التصنيف"),
+                content=ft.Column(lines, tight=True, spacing=10),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                    ft.FilledButton(
+                        "حذف",
+                        on_click=confirm,
+                        style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+                    ),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
         )
 
     def _count_text_of(self, tile: ft.Container) -> ft.Text:
@@ -881,20 +1149,35 @@ class LibraryScreen(ScreenBase):
         تنتهي بـ show_library تُعيد بناء الشريط فتظهر صحيحة، وما ينتهي بـ
         _refresh_list وحده كان يعرض رقماً قديماً.
         """
-        cache = getattr(self, "_sidebar_cache", None)
-        if cache is None:
+        if getattr(self, "_sidebar_cache", None) is None:
             return
-        texts = cache[2]
+        # يُعاد البناء عند تغيّر الشكل (طيّ عقدة، إخفاء القسم)، وإلا رجع الكاش
+        # نفسه: تعديل الأرقام وحده كان يترك الشجرة كما هي فلا يظهر الطي أبداً.
+        rebuilt = self._build_sidebar()
+        host = getattr(self, "sidebar_host", None)
+        if host is not None and host.content is not rebuilt:
+            host.content = rebuilt
+        texts = self._sidebar_cache[2]
         counts = self.library.category_counts()
-        texts["all"].value = str(self.library.summary_counts()["ok"])
+        all_text = texts.get("all")
+        if all_text is not None:
+            all_text.value = str(self.library.summary_counts()["ok"])
         for category, control in texts.items():
             if category in {"all", "trash", "dupes"}:
                 continue
             control.value = str(counts.get(category, 0))
-        texts["trash"].value = str(self.library.count("trashed"))
-        texts["dupes"].value = str(len(self.library.duplicate_groups_live()))
+        for key, value in (
+            ("trash", self.library.count("trashed")),
+            ("dupes", len(self.library.duplicate_groups_live())),
+        ):
+            text = texts.get(key)
+            if text is not None:
+                text.value = str(value)
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-            cache[1].update()
+            if host is not None:
+                host.update()
+            else:
+                rebuilt.update()
 
     def _append_page(self, update: bool = True) -> None:
         """يضيف الصفحة التالية إلى الشبكة."""
@@ -1054,6 +1337,12 @@ class LibraryScreen(ScreenBase):
                         style=ft.ButtonStyle(color="#FFFFFF"),
                     ),
                     ft.TextButton(
+                        "نقل إلى تصنيف",
+                        icon=ft.Icons.DRIVE_FILE_MOVE_OUTLINE,
+                        on_click=self._batch_move_to_category,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
                         "حذف",
                         icon=ft.Icons.DELETE_OUTLINE,
                         on_click=self._batch_delete,
@@ -1205,6 +1494,95 @@ class LibraryScreen(ScreenBase):
             work()
         else:
             runner(work)
+
+    def _delete_category_now(self, category: str) -> str:
+        """يحذف التصنيف ويعيد سطر النتيجة: العدد والمصير، بصيغة واحدة."""
+        report = self.library.delete_category(category)
+        if self.active_category == category or (
+            self.active_category or ""
+        ).startswith(category + "/"):
+            self.active_category = None
+        self._refresh_sidebar()
+        self.show_library(restore=False)
+        line = (
+            f"نُقلت {photo_count(report.trashed)} إلى السلة، وتُسترجع من "
+            "«السلة» في الشريط الجانبي"
+        )
+        if report.failed:
+            line += f"، وتعذّرت {photo_count(report.failed)}: {report.failure}"
+        return line
+
+    def _move_selection_to(self, target: str) -> str:
+        """ينقل المحدد ويعيد سطر نتيجة واحداً: كم نُقل، وكم تعذّر ولماذا."""
+        entries = [entry for entry in self.selected.values() if entry.status == "ok"]
+        moved = 0
+        failures: list[tuple[str, str]] = []
+        for entry in entries:
+            try:
+                self.library.move_to_category(entry, target)
+                moved += 1
+            except (OSError, ValueError) as error:
+                failures.append((entry.name, describe_io_error(error)))
+        self._exit_select_mode()
+        self.show_library(restore=False)
+        line = f"نُقلت {photo_count(moved)} إلى «{target or 'الجذر'}»"
+        if failures:
+            line += (
+                f"، وتعذّرت {photo_count(len(failures))}: "
+                f"{failures[0][0]} — {failures[0][1]}"
+            )
+        return line
+
+    def _batch_move_to_category(self, _event=None) -> None:
+        """نقل المحدد كعملية واحدة: سطر نتيجة واحد يقول كم نُقل وكم تعذّر.
+
+        لا يتوقف عند أول فشل: صورة واحدة لا تُنقل لا تُسقط البقية، والنهاية
+        تقول العدد والاسم والسبب الأول، فلا يبقى المستخدم يخمّن ما جرى.
+        """
+        entries = [entry for entry in self.selected.values() if entry.status == "ok"]
+        if not entries:
+            self._toast("لا صور محددة")
+            return
+        categories = [""] + [value for value in self.library.categories() if value]
+        dropdown = ft.Dropdown(
+            label="التصنيف الجديد",
+            options=[
+                ft.DropdownOption(key=value, text=value or "بدون تصنيف (الجذر)")
+                for value in categories
+            ],
+            border=self._input_border(),
+        )
+
+        def save(_event) -> None:
+            target = dropdown.value or ""
+            self.page.pop_dialog()
+            self._toast(self._move_selection_to(target))
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("نقل إلى تصنيف"),
+                content=ft.Column(
+                    [
+                        dropdown,
+                        ft.Text(
+                            f"سيُنقل {photo_count(len(entries))} من التحديد الحالي.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                    ],
+                    tight=True,
+                    spacing=10,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                    ft.FilledButton("نقل", on_click=save),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
 
     def _batch_delete(self, _event) -> None:
         entries = self._batch_entries()

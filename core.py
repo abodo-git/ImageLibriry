@@ -102,6 +102,40 @@ def settings_file() -> Path:
     return root / SETTINGS_APP_NAME / "settings.json"
 
 
+def _read_settings(file: Path) -> dict:
+    """محتوى ملف الإعدادات كقاموس، أو قاموس فارغ إن كان تالفاً أو غائباً.
+
+    إعداد تالف لا يجوز أن يصير عطلاً يمنع فتح البرنامج.
+    """
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_setting(key: str, default: object = None, *, path: Path | None = None) -> object:
+    """إعداد واحد من ملف الإعدادات، أو القيمة الافتراضية إن غاب."""
+    file = Path(path) if path is not None else settings_file()
+    return _read_settings(file).get(key, default)
+
+
+def save_setting(key: str, value: object, *, path: Path | None = None) -> Path:
+    """يحفظ إعداداً واحداً ويُبقي غيره: كتابة مفتاح لا تمحو إعداداً آخر.
+
+    كتابة الملف كله بمفتاح واحد كانت تمحو ما ليس في تلك الكتابة، فأي إعداد
+    جديد يمحو جاره.
+    """
+    file = Path(path) if path is not None else settings_file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    payload = _read_settings(file)
+    payload[key] = value
+    file.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return file
+
+
 def load_library_root(default: Path, *, path: Path | None = None) -> Path:
     """يقرأ مجلد المكتبة المحفوظ، أو الافتراضي إن لم يوجد إعداد صالح.
 
@@ -121,13 +155,7 @@ def load_library_root(default: Path, *, path: Path | None = None) -> Path:
 
 def save_library_root(root: Path, *, path: Path | None = None) -> Path:
     """يحفظ مجلد المكتبة ويعيد مسار الملف الذي كُتب فيه."""
-    file = Path(path) if path is not None else settings_file()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"library_root": str(Path(root))}
-    file.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return file
+    return save_setting("library_root", str(Path(root)), path=path)
 
 
 def resolve_library_root(picked: Path) -> Path:
@@ -465,6 +493,18 @@ def result_count(count: int) -> str:
     """عدد نتائج البحث بالعربية: نتيجة واحدة، نتيجتان، 3 نتائج، 11 نتيجة."""
     return arabic_count(
         count, one="نتيجة واحدة", two="نتيجتان", few="نتائج", many="نتيجة", zero="لا نتائج"
+    )
+
+
+def category_count(count: int) -> str:
+    """عدد التصنيفات بالعربية: تصنيف واحد، تصنيفان، 3 تصنيفات، 11 تصنيفاً."""
+    return arabic_count(
+        count,
+        one="تصنيف واحد",
+        two="تصنيفان",
+        few="تصنيفات",
+        many="تصنيفاً",
+        zero="لا تصنيفات",
     )
 
 
