@@ -529,6 +529,21 @@ def isolate_ltr(text: str) -> str:
     return "\u2066" + marked + "\u2069"
 
 
+def duration_count(seconds: float) -> str:
+    """مدة بالعربية بعددها الصحيح: «أقل من ثانية»، «ثانيتان»، ثم جمعا القلة والكثرة."""
+    if seconds < 1:
+        return "أقل من ثانية"
+    return isolate_rtl(
+        arabic_count(
+            int(round(seconds)),
+            one="ثانية واحدة",
+            two="ثانيتان",
+            few="ثوانٍ",
+            many="ثانية",
+        )
+    )
+
+
 def progress_count(done: int, total: int) -> str:
     """عدّ التقدّم «14 من 40» معزولاً كي لا يظهر الرقمان معكوسين."""
     return isolate_rtl(f"{done} من {total}")
@@ -1925,6 +1940,13 @@ class Library:
         except ValueError:
             return COLOUR_GRID
         return grid if grid in COLOUR_GRIDS else COLOUR_GRID
+
+    def signature_count(self) -> int:
+        """عدد البصمات المحسوبة الآن: الرقم الذي يُقال للمستخدم قبل مسحها."""
+        row = self.conn.execute(
+            "SELECT count(*) AS n FROM items WHERE colour IS NOT NULL"
+        ).fetchone()
+        return int(row["n"])
 
     def colour_threshold(self) -> float:
         """الحد الافتراضي المحفوظ، أو الافتراضي المصدري إن لم يُحفظ شيء."""

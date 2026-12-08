@@ -18,9 +18,14 @@ from pathlib import Path
 import flet as ft
 
 from core import (
+    COLOUR_GRID,
+    COLOUR_GRIDS,
+    COLOUR_THRESHOLD_MAX,
+    COLOUR_THRESHOLD_MIN,
     HASH_SAMPLE,
     Library,
     count_images_in,
+    duration_count,
     photo_count,
     preview_count,
     resolve_library_root,
@@ -34,6 +39,12 @@ from ui.theme import ACCENT, MUTED, TEXT
 
 # أقل مدة بين تحديثي عدد إعادة القراءة: العدد يتغيّر مع كل صورة
 RESCAN_STATUS_MS = 150
+
+# تكلفة إعادة حساب بصمة واحدة من مصغرتها، مقيسة على 2,000 صورة حقيقية
+# (0.43 مللي للصورة). الرقم يُقال قبل التغيير، لا بعد أن ينتظر المستخدم.
+COLOUR_SECONDS_PER_PHOTO = 0.00043
+# الاسترجاع عند نسبة الخطأ نفسها 0.100%، على 39 صورة بثلاث نسخ مشتقة.
+COLOUR_RETRIEVAL = {4: "99.1%", 8: "90.6%", 12: "82.9%"}
 
 
 class SettingsScreen(ScreenBase):
@@ -125,6 +136,7 @@ class SettingsScreen(ScreenBase):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )
+        lines.extend(self._colour_section())
         lines.append(
             ft.Text(f"يُحفظ اختيارك في: {settings_file()}", size=11, color=MUTED)
         )
@@ -181,6 +193,121 @@ class SettingsScreen(ScreenBase):
                 actions=actions,
             )
         )
+
+    def _colour_section(self) -> list[ft.Control]:
+        """مقاس الشبكة والحد الافتراضي: رقمان يخصّان مكتبته لا الشيفرة."""
+        grid = self.library.colour_grid()
+        threshold = self.library.colour_threshold()
+        return [
+            ft.Divider(height=1, color="#E2E8F0"),
+            ft.Text("مطابقة الألوان", size=13, weight=ft.FontWeight.W_600, color=TEXT),
+            ft.Text(
+                "المقاس يحدد دقة بصمة اللون: خلية أصغر تقيس تفصيلاً أدق. "
+                "تغييره يمسح البصمات ويُعاد حسابها مرة واحدة.",
+                size=11,
+                color=MUTED,
+            ),
+            ft.RadioGroup(
+                value=str(grid),
+                on_change=self._on_colour_grid,
+                content=ft.Column(
+                    [
+                        ft.Radio(value=str(size), label=self._grid_label(size))
+                        for size in COLOUR_GRIDS
+                    ],
+                    tight=True,
+                    spacing=2,
+                ),
+            ),
+            ft.Text(f"الحد الافتراضي: {threshold:g}", size=12, color=TEXT),
+            ft.Slider(
+                min=COLOUR_THRESHOLD_MIN,
+                max=COLOUR_THRESHOLD_MAX,
+                divisions=int(COLOUR_THRESHOLD_MAX - COLOUR_THRESHOLD_MIN),
+                value=threshold,
+                label="{value}",
+                on_change_end=self._on_colour_threshold,
+            ),
+            ft.Text(
+                "الصور التي مسافتها أقل من الحد تُعرض قريبة لوناً. "
+                "تغييره لا يمسّ البصمات.",
+                size=11,
+                color=MUTED,
+            ),
+        ]
+
+    @staticmethod
+    def _grid_label(size: int) -> str:
+        """المقاس وتكلفته في الاسترجاع، والمقاس الافتراضي يقول إنه الموصى به."""
+        label = f"{size}×{size} · استرجاع {COLOUR_RETRIEVAL[size]}"
+        if size == COLOUR_GRID:
+            return label + " · الموصى به"
+        return label + " · متاح وغير موصى به"
+
+    def _on_colour_grid(self, event) -> None:
+        self._choose_colour_grid(int(event.control.value))
+
+    def _choose_colour_grid(self, grid: int) -> None:
+        """يقول ما سيحدث بالرقم المقيس قبل أن يمسح بصمة واحدة."""
+        if grid == self.library.colour_grid():
+            return
+        count = self.library.signature_count()
+        seconds = count * COLOUR_SECONDS_PER_PHOTO
+        when = duration_count(seconds) if count else "لا شيء الآن"
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text(f"تغيير المقاس إلى {grid}×{grid}"),
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            f"ستُمسح بصمة اللون لـ{photo_count(count)}، "
+                            f"وتُعاد في الخلف مرة واحدة: {when}.",
+                            size=12,
+                            color=TEXT,
+                        ),
+                        ft.Text(
+                            "التقدير من قياس على صور حقيقية: نصف مللي ثانية "
+                            "للصورة، أي نحو خمس ثوانٍ لكل عشرة آلاف صورة.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                        ft.Text(
+                            "الصور نفسها لا تُمسّ، وأثناء إعادة الحساب لا تظهر "
+                            "اقتراحات الألوان.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                    ],
+                    tight=True,
+                    spacing=8,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء",
+                        on_click=lambda _event: self.page.pop_dialog(),
+                    ),
+                    ft.FilledButton(
+                        "امسح وأعد الحساب",
+                        on_click=lambda _event: self._apply_colour_grid(grid),
+                    ),
+                ],
+            )
+        )
+
+    def _apply_colour_grid(self, grid: int) -> None:
+        """يمسح البصمات مرة واحدة، ثم يشغّل الحساب في الخلف."""
+        cleared = self.library.set_colour_grid(grid)
+        self.page.pop_dialog()
+        self.open_library_dialog()
+        starter = getattr(self, "_start_colour_backfill", None)
+        if starter is not None:
+            starter()
+        self._toast(f"أُبطلت بصمة اللون لـ{photo_count(cleared)}، ويُعاد حسابها الآن")
+
+    def _on_colour_threshold(self, event) -> None:
+        value = float(event.control.value)
+        self.library.set_colour_threshold(value)
+        self._toast(f"الحد الافتراضي صار {value:g}")
 
     def _clear_previews(self, _event) -> None:
         """يحذف المعاينات المؤقتة: تُبنى عند الطلب، فحذفها لا يفقد صورة."""
