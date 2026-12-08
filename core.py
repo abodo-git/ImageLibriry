@@ -159,6 +159,76 @@ IMAGE_EXTENSIONS = {
     ".tiff",
 }
 
+# صيغ صور لا يقرأها البرنامج بعد: تُعدّ وتُسمّى في نتيجة الاستيراد بدل أن
+# تُسقط بصمت. مجلد من صور iPhone بصيغة HEIC كان يقول "لم تُضف صور" بلا سبب.
+UNSUPPORTED_PHOTO_EXTENSIONS = {
+    ".heic",
+    ".heif",
+    ".avif",
+    ".jxl",
+    ".dng",
+    ".cr2",
+    ".cr3",
+    ".nef",
+    ".arw",
+    ".orf",
+    ".rw2",
+    ".raf",
+    ".psd",
+    ".svg",
+    ".ico",
+    ".tga",
+    ".jp2",
+}
+
+
+def count_images_in(folder: Path, limit: int = 200_000) -> int:
+    """كم صورة يقرأها البرنامج داخل مجلد، بلا فهرس وبلا نسخ.
+
+    حين يختار المستخدم مجلداً فيه صوره بالفعل، الرقم هو ما يفرّق بين "مجلد
+    فارغ" و"مجلد فيه 1200 صورة وData غير موجود": الحالتان تُعرضان الآن
+    بالكلمة نفسها، والثانية ليست خطأ المستخدم.
+    """
+    total = 0
+    try:
+        for path in Path(folder).rglob("*"):
+            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
+                total += 1
+                if total >= limit:
+                    break
+    except OSError:
+        return total
+    return total
+
+
+def _looks_like_photo(suffix: str) -> bool:
+    """صيغة صورة نعرفها ولا نقرأها، لا ملفاً ليس صورة."""
+    return suffix.lower() in UNSUPPORTED_PHOTO_EXTENSIONS
+
+
+# صور iPhone بصيغة HEIC هي الافتراضية على الجهاز، وPillow لا يقرأها وحدها.
+# المكتبة pillow-heif تضيف القارئ؛ تُستعمل إن كانت مثبّتة، وإن لم تكن تُعدّ
+# الصيغة وتُسمّى في نتيجة الاستيراد بدل أن يقول المجلد "لم تُضف صور" بلا سبب.
+HEIF_EXTENSIONS = {".heic", ".heif"}
+
+
+def _register_heif() -> bool:
+    """يصل قارئ HEIC بـ Pillow إن كان مثبّتاً. الفشل يعني: الصيغة تُسمّى ولا تُقرأ."""
+    try:
+        import pillow_heif  # noqa: PLC0415 - اختياري، ولا يجوز أن يُسقط البرنامج
+    except Exception:
+        return False
+    try:
+        pillow_heif.register_heif_opener()
+    except Exception:
+        return False
+    return True
+
+
+HEIF_SUPPORTED = _register_heif()
+if HEIF_SUPPORTED:
+    IMAGE_EXTENSIONS |= HEIF_EXTENSIONS
+
 # أسماء الأشهر بالإنجليزية كما هي مستخدمة في مجلدات Data (مثال: 07-Dec-2026)
 _MONTH_NAMES = (
     "Jan",
@@ -992,6 +1062,9 @@ class ImportReport:
     # قرص ممتلئ: التوقّف عند أول فشل بدل تجربة كل صورة تالية على القرص نفسه
     disk_full: bool = False
     target: str = ""
+    # صيغ صور وجدها المشي ولم يقرأها البرنامج: {".heic": 300}. تُميَّز عن
+    # الملفات التي ليست صوراً أصلاً (نص، فيديو) فلا تُذكر في الرسالة.
+    unsupported: dict[str, int] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
@@ -1162,6 +1235,7 @@ class Library:
         progress: Callable[[int, int, str], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         counting: Callable[[int], None] | None = None,
+        allow_own_folder: bool = False,
     ) -> ImportReport:
         """يستورد مجلداً كاملاً بمجلداته الفرعية إلى المكتبة.
 
@@ -1172,47 +1246,125 @@ class Library:
           الثاني يضيف الجديد فقط ويقول كم تُخطّي.
         - مجلد المكتبة نفسه لا يُستورد أبداً، ولو اختار المستخدم مجلداً أعلى
           يحتويه: Data وThumbnails وEdited وTrash تُستثنى ملفاً ملفاً.
+        - ``allow_own_folder``: مجلد المكتبة نفسه، حين يختاره المستخدم ليدخل
+          صوره التي فيه. الصور تُنسخ إلى Data، ولا يُنسخ مجلد البرنامج نفسه.
         - فشل صورة واحدة يُسجَّل ولا يوقف الباقي، والإلغاء يقع بين ملفين.
+        - صيغة صورة لا يقرأها البرنامج (HEIC مثلاً) تُعدّ وتُسمّى في النتيجة،
+          فمجلد كله بهذه الصيغة كان يقول "لم تُضف صور" بلا سبب.
         """
         source = Path(source).resolve()
         root = self.root.resolve()
         data_root = self.data_dir.resolve()
-        if source == root or source.is_relative_to(data_root):
+        if not allow_own_folder and (source == root or source.is_relative_to(data_root)):
             raise ValueError("هذا المجلد داخل مكتبتك بالفعل، فلا يُستورد مرة ثانية.")
-        for folder in (self.thumbs_dir, self.edited_dir, self.trash_dir):
-            if source.is_relative_to(folder.resolve()) or source == folder.resolve():
-                raise ValueError("هذا مجلد يكتبه البرنامج بنفسه، لا مجلد صور.")
+        own = [folder.resolve() for folder in self._own_folders()]
+        if any(source == folder or source.is_relative_to(folder) for folder in own):
+            raise ValueError("هذا مجلد يكتبه البرنامج بنفسه، لا مجلد صور.")
 
         base = (category or source.name).strip("/")
+        if allow_own_folder and source == root and not category:
+            # مجلد المكتبة نفسه: التصنيف لا يحمل اسم المجلد وإلا صار Data/اسم/اسم
+            base = ""
         report = ImportReport(target=base)
+        pairs, unsupported = self._collect_import_files(
+            source, should_stop=should_stop, counting=counting
+        )
+        report.unsupported = unsupported
+        if should_stop is not None and should_stop():
+            report.cancelled = True
+        self._import_pairs(pairs, base, report, progress=progress, should_stop=should_stop)
+        return report
 
-        files: list[tuple[Path, Path]] = []
+    def import_files(
+        self,
+        paths: list[Path],
+        *,
+        category: str | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> ImportReport:
+        """يضيف عدة ملفات مختارة معاً، بقواعد الاستيراد نفسها.
+
+        الاختيار المتعدد في منتقي الملفات كان يُسقط كل ما بعد الأول، فيضيف
+        المستخدم صوره واحدة واحدة. هذا المسار يعطي كل ملف ما تعطيه إضافة
+        الصورة الواحدة - نسخة في Data وسجل في الفهرس - ويتخطّى الموجود
+        بالبصمة، ويقول في النهاية ما جرى.
+        """
+        base = (category or "").strip("/")
+        report = ImportReport(target=base)
+        pairs: list[tuple[Path, Path]] = []
+        unsupported: dict[str, int] = {}
+        for path in paths:
+            path = Path(path)
+            suffix = path.suffix.lower()
+            if suffix not in IMAGE_EXTENSIONS:
+                if _looks_like_photo(suffix):
+                    unsupported[suffix] = unsupported.get(suffix, 0) + 1
+                continue
+            pairs.append((path, Path(path.name)))
+        report.unsupported = unsupported
+        self._import_pairs(pairs, base, report, progress=progress, should_stop=should_stop)
+        return report
+
+    def _own_folders(self) -> tuple[Path, Path, Path, Path]:
+        """مجلدات البرنامج داخل المكتبة: لا تُستورد أبداً ولا تُعدّ صوراً."""
+        return (self.data_dir, self.thumbs_dir, self.edited_dir, self.trash_dir)
+
+    def _collect_import_files(
+        self,
+        source: Path,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+        counting: Callable[[int], None] | None = None,
+    ) -> tuple[list[tuple[Path, Path]], dict[str, int]]:
+        """يمشي في شجرة المصدر: أزواج (المصدر، المسار داخل Data)، وصيغ لم تُقرأ.
+
+        العدّاد أثناء المشي: المشي نفسه قد يطول على شجرة كبيرة، فالرقم يتحرك
+        من أول لحظة بدل أن يقف العرض على "جارٍ الفحص" بلا نهاية.
+        """
+        pairs: list[tuple[Path, Path]] = []
+        unsupported: dict[str, int] = {}
+        own = [folder.resolve() for folder in self._own_folders()]
         for path in sorted(source.rglob("*")):
             if should_stop is not None and should_stop():
-                report.cancelled = True
                 break
-            if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
+            if not path.is_file():
                 continue
-            if path.resolve().is_relative_to(root):
-                # مكتبة البرنامج نفسها داخل المجلد المختار: لا تُستورد
+            suffix = path.suffix.lower()
+            if suffix not in IMAGE_EXTENSIONS:
+                if _looks_like_photo(suffix):
+                    unsupported[suffix] = unsupported.get(suffix, 0) + 1
                 continue
-            files.append((path, path.relative_to(source)))
-            # العدّاد أثناء المشي: المشي نفسه قد يطول على شجرة كبيرة، فالرقم
-            # يتحرك من أول لحظة بدل أن يقف العرض على "جارٍ الفحص" بلا نهاية.
-            if counting is not None and len(files) % 25 == 0:
-                counting(len(files))
-
+            resolved = path.resolve()
+            if any(resolved.is_relative_to(folder) for folder in own):
+                # مكتبة البرنامج نفسها داخل المجلد المختار: لا تُستورد.
+                continue
+            pairs.append((path, path.relative_to(source)))
+            if counting is not None and len(pairs) % 25 == 0:
+                counting(len(pairs))
         if counting is not None:
-            counting(len(files))
+            counting(len(pairs))
+        return pairs, unsupported
+
+    def _import_pairs(
+        self,
+        pairs: list[tuple[Path, Path]],
+        base: str,
+        report: ImportReport,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
+        """ينسخ الأزواج إلى Data ويسجّلها، ويكتب في التقرير ما جرى لكل ملف."""
         known = {
             row["content_hash"]
             for row in self.conn.execute(
                 "SELECT content_hash FROM items WHERE content_hash IS NOT NULL"
             )
         }
-        total = len(files)
+        total = len(pairs)
         report.planned = 0 if report.cancelled else total
-        for index, (path, rel) in enumerate(files):
+        for index, (path, rel) in enumerate(pairs):
             if should_stop is not None and should_stop():
                 report.cancelled = True
                 break
@@ -1274,8 +1426,6 @@ class Library:
 
         if progress is not None:
             progress(total, total, "")
-        return report
-
     # -- الفهرس -----------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:

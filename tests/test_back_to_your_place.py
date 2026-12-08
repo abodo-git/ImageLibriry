@@ -159,6 +159,31 @@ def test_back_restores_the_scroll_offset(app, monkeypatch) -> None:
     assert offsets == [1234]
 
 
+def test_the_place_we_return_to_is_the_position_the_screen_reported(
+    app, monkeypatch
+) -> None:
+    """الموضع المُعاد هو ما أبلغ عنه العميل أنه رسمه، ويبقى عبر رحلتين.
+
+    لا يُعاد حسابه من الشبكة الجديدة، ولا يُصفَّر بإعادة البناء: صورة يفتحها
+    ثم يرجع ثم يفتح أخرى ثم يرجع تجد الموضع نفسه.
+    """
+    instance, _page, library = app
+    instance._append_page(update=False)
+    instance._on_grid_scroll(SimpleNamespace(pixels=1234, max_scroll_extent=9000))
+
+    offsets: list[float] = []
+    monkeypatch.setattr(
+        ft.GridView, "scroll_to", lambda self, offset=None, **kw: offsets.append(offset)
+    )
+
+    instance.show_detail(library.all_entries()[3])
+    instance.show_library()
+    instance.show_detail(library.all_entries()[7])
+    instance.show_library()
+
+    assert offsets == [1234, 1234]
+
+
 def test_a_view_change_starts_from_the_first_page(app) -> None:
     instance, _page, library = app
 

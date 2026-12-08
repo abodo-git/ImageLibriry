@@ -1128,7 +1128,14 @@ class LibraryScreen(ScreenBase):
             self._append_page(update=True)
 
     def _restore_scroll(self) -> None:
-        """يعيد الشبكة إلى موضع التمرير الذي غادره المستخدم."""
+        """يعيد الشبكة إلى موضع التمرير الذي غادره المستخدم.
+
+        الرقم هو آخر ما أبلغ عنه العميل في on_scroll (pixels)، أي آخر موضع رُسم
+        فعلاً، لا موضعاً نحسبه من عدد البطاقات. و``scroll_interval=120`` يعني أن
+        الإبلاغ يُجمَّع كل 120ms، فالموضع قد يتأخر عن آخر بكسل رآه بمقدار تمريرة
+        سريعة واحدة. أما أين تهبط الشبكة بعد scroll_to فلا يُقرأ من هنا: Flet
+        يرسل الأمر بلا قيمة مرتجعة، وهذا وحده ما بقي غير مُثبت.
+        """
         offset = getattr(self, "_scroll_offset", 0.0)
         if not offset:
             return
@@ -1557,15 +1564,22 @@ class LibraryScreen(ScreenBase):
     async def _on_add(self, _event) -> None:
         try:
             files = await self.file_picker.pick_files(
-                dialog_title="اختر صورة",
+                dialog_title="اختر صوراً",
                 file_type=ft.FilePickerFileType.IMAGE,
-                allow_multiple=False,
+                allow_multiple=True,
             )
         except Exception as exc:  # pragma: no cover - يعتمد على البيئة
             self._error(failure_text("فتح منتقي الملفات", exc))
             return
 
         if not files:
+            return
+
+        # اختيار متعدد: كل ملف يأخذ ما تعطيه إضافة الصورة الواحدة، بلا نموذج
+        # اسم لكل واحد منها. والاختيار المفرد يبقى على النموذج كما كان.
+        chosen = [Path(item.path) for item in files if item.path]
+        if len(chosen) > 1:
+            self._start_bulk_add(chosen)
             return
 
         picked = files[0]

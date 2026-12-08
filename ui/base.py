@@ -96,6 +96,9 @@ class ScreenBase:
     _import_stop: Any
     _startup_error: Any
     open_import_dialog: Any
+    # حوارات الاستيراد والإضافة المتعددة: تعيش في ui/bulk.py وتُنادى من هنا.
+    _start_import: Any
+    _start_bulk_add: Any
     open_library_dialog: Any
     _refresh_after_background: Any
     _search_timer: Any

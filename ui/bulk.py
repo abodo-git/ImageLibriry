@@ -60,7 +60,58 @@ class BulkImportScreen(ScreenBase):
         self.page.pop_dialog()
         self._start_import(Path(folder))
 
-    def _start_import(self, source: Path) -> None:
+    def _start_bulk_add(self, paths: list[Path]) -> None:
+        """عدة صور مختارة معاً: نسخ في الخيط، وتقدّم، وملخّص واحد.
+
+        منتقي الملفات كان يعود بملف واحد (allow_multiple=False)، فكان المستخدم
+        يضيف صوره واحدة واحدة. هذا المسار يعطي كل ملف ما تعطيه إضافة الواحدة.
+        """
+        self._import_stop = threading.Event()
+        self._import_bar = rtl_progress_bar(0)
+        self._import_status = ft.Text("جارٍ إضافة الصور …", size=12, color=MUTED)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("إضافة صور"),
+                content=ft.Column(
+                    [
+                        ft.Text(files_label(len(paths)), size=12, color=TEXT),
+                        self._import_bar,
+                        self._import_status,
+                    ],
+                    tight=True,
+                    spacing=12,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء",
+                        icon=ft.Icons.STOP_CIRCLE_OUTLINED,
+                        on_click=lambda _event: self._cancel_import(),
+                    )
+                ],
+            )
+        )
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            self._run_bulk_add(paths)
+        else:
+            runner(self._run_bulk_add, paths)
+
+    def _run_bulk_add(self, paths: list[Path]) -> None:
+        stop = self._import_stop
+        try:
+            report = self.library.import_files(
+                paths,
+                progress=self._import_progress,
+                should_stop=stop.is_set if stop is not None else None,
+            )
+        except Exception as exc:  # pragma: no cover - خطأ غير متوقع في خيط
+            message = failure_text("إضافة الصور", exc)
+            self.on_ui_thread(lambda: self._finish_import_error(message))
+            return
+        self.on_ui_thread(lambda: self._finish_import(report))
+
+    def _start_import(self, source: Path, *, allow_own_folder: bool = False) -> None:
         """يفتح حوار التقدّم ثم ينسخ في خيط منفصل، فلا تتجمد النافذة."""
         self._import_stop = threading.Event()
         self._import_bar = rtl_progress_bar(0)
@@ -87,6 +138,7 @@ class BulkImportScreen(ScreenBase):
                 ],
             )
         )
+        self._import_own_folder = allow_own_folder
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
             self._run_import(source)
@@ -132,6 +184,7 @@ class BulkImportScreen(ScreenBase):
         self.on_ui_thread(draw)
 
     def _run_import(self, source: Path) -> None:
+        allow_own_folder = getattr(self, "_import_own_folder", False)
         stop = self._import_stop
         try:
             report = self.library.import_folder(
@@ -139,6 +192,7 @@ class BulkImportScreen(ScreenBase):
                 progress=self._import_progress,
                 counting=self._import_counting,
                 should_stop=stop.is_set if stop is not None else None,
+                allow_own_folder=allow_own_folder,
             )
         except ValueError as exc:
             message = str(exc)
@@ -191,6 +245,14 @@ class BulkImportScreen(ScreenBase):
         if report.failed:
             reason = f": {report.failure}" if report.failure else ""
             parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}")
+        if report.unsupported:
+            # الصيغة تُسمّى: "لم تُضف صور" وحدها تترك صاحب مجلد HEIC يظن أن
+            # مجلده فارغ أو أن البرنامج لم يره.
+            named = "، ".join(
+                f"{suffix.upper()} {photo_count(count)}"
+                for suffix, count in sorted(report.unsupported.items())
+            )
+            parts.append(f"صيغ لا يقرأها البرنامج بعد: {named}")
         if report.disk_full:
             parts.append(
                 "فرّغ مساحة على القرص ثم أعد الاستيراد لإكمال الباقي،"

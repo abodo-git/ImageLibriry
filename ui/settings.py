@@ -20,6 +20,7 @@ import flet as ft
 from core import (
     HASH_SAMPLE,
     Library,
+    count_images_in,
     photo_count,
     preview_count,
     resolve_library_root,
@@ -49,6 +50,7 @@ class SettingsScreen(ScreenBase):
             # سبب الفشل يُعرض هنا أيضاً: زر "إعادة المحاولة" بلا سبب مكتوب
             # بجانبه يترك المستخدم يضغط بلا أن يعرف ما الذي فشل.
             lines.insert(0, ft.Text(self._startup_error, size=12, color="#991B1B"))
+        found_here = count_images_in(self.library.root) if missing else 0
         if missing:
             lines.append(
                 ft.Text(
@@ -58,6 +60,17 @@ class SettingsScreen(ScreenBase):
                     color=MUTED,
                 )
             )
+            if found_here:
+                # مجلد فيه صور بالفعل: "أنشئ المجلد" وحدها تعطي مكتبة فارغة
+                # ويظن المستخدم أن صوره لم تُرَ. الرقم يفرّق بين الحالتين.
+                lines.append(
+                    ft.Text(
+                        f"وفي هذا المجلد {photo_count(found_here)} خارج Data. "
+                        "استيرادها ينشئ Data ويضعها فيه، بدل مكتبة فارغة.",
+                        size=12,
+                        color=MUTED,
+                    )
+                )
         else:
             lines.append(
                 ft.Text(
@@ -126,6 +139,15 @@ class SettingsScreen(ScreenBase):
                     "إعادة المحاولة",
                     icon=ft.Icons.REFRESH,
                     on_click=lambda _event: self._retry_library(failed),
+                )
+            )
+        if missing and found_here:
+            actions.append(
+                ft.FilledButton(
+                    "استيراد صور هذا المجلد",
+                    icon=ft.Icons.DRIVE_FOLDER_UPLOAD_OUTLINED,
+                    on_click=self._import_root_photos,
+                    style=self._button_style(ACCENT, text_color="#1F2937"),
                 )
             )
         if missing:
@@ -289,6 +311,21 @@ class SettingsScreen(ScreenBase):
         self.page.pop_dialog()
         self._reload_library(self.library.root)
         self._toast(f"أُنشئ مجلد البيانات: {target}")
+
+    def _import_root_photos(self, _event) -> None:
+        """مجلد فيه صور ولا Data فيه: تُنشأ Data وتُستورد صوره بدل مكتبة فارغة.
+
+        هذا الطريق هو ما كان ينقص: من اختار مجلد صوره من زر مجلد المكتبة كان
+        يحصل على Data فارغ وصفر صور، ويظن أن البرنامج لم يرَ صوره.
+        """
+        self.page.pop_dialog()
+        try:
+            self.library.data_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._error(failure_text("إنشاء المجلد", exc))
+            return
+        self.library.data_available = True
+        self._start_import(self.library.root, allow_own_folder=True)
 
     async def _pick_library_folder(self, _event) -> None:
         """يفتح منتقي المجلدات ويحوّل الاختيار إلى جذر مكتبة."""
