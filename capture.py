@@ -557,6 +557,9 @@ def capture_and_search(
     grabber: Callable[[Rect], Image.Image] | None = None,
     indexing: bool = False,
     limit: int = 24,
+    progress: Callable[[str, int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    stats: dict[str, Any] | None = None,
 ) -> Outcome:
     """المسار كاملاً: التقاط، رفض ما لا يُبحث، بحث، نتيجة.
 
@@ -594,7 +597,9 @@ def capture_and_search(
     if not pieces:
         return Outcome("flat", clamped, [], CaptureError("flat").message)
 
-    found = index.search_many(pieces, limit=limit)
+    found = index.search_many(
+        pieces, limit=limit, progress=progress, should_stop=should_stop, stats=stats
+    )
     if not found:
         return Outcome("no_match", clamped, [], CaptureError("no_match").message)
     best = found[0]

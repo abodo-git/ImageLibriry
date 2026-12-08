@@ -26,7 +26,7 @@ class FakeIndex:
     def search(self, image, limit: int = 24):  # noqa: ARG002
         return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0)]
 
-    def search_many(self, images, limit: int = 24):  # noqa: ARG002
+    def search_many(self, images, limit: int = 24, **_kwargs):  # noqa: ARG002
         return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0, 0)]
 
 
@@ -34,7 +34,7 @@ class EmptyIndex:
     def search(self, image, limit: int = 24):  # noqa: ARG002
         return []
 
-    def search_many(self, images, limit: int = 24):  # noqa: ARG002
+    def search_many(self, images, limit: int = 24, **_kwargs):  # noqa: ARG002
         return []
 
 

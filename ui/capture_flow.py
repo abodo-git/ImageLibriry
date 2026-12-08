@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import contextlib
+import os
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -20,10 +22,13 @@ import flet as ft
 import capture
 import selector
 import tiles
-from core import result_count
+from ui.search_view import SearchView
 from ui.theme import BORDER, CARD, MUTED, TEXT
 
 HIDE_SETTLE_SECONDS = 0.6
+# أقل مدة بين تحديثين لسطر التقدّم: الرقم يتغيّر مع كل دفعة، وإعادة الرسم مع
+# كل صف تُثقل الواجهة بلا أن يقرأ المستخدم فرقاً.
+PROGRESS_SECONDS = 0.2
 # بعد إغلاق نافذة tk يحتاج DWM إطاراً ليزيلها قبل أن نصوّر.
 GONE_SETTLE_SECONDS = 0.3
 
@@ -124,6 +129,12 @@ class CaptureFlow:
         self.opened_at = opened_at
         self.log_path = str(getattr(recorder, "path", "") or "")
         self.thread: threading.Thread | None = None
+        self.view: SearchView | None = None
+        self._cancel = threading.Event()
+        self._stats: dict = {}
+        self._crop_path = ""
+        self._photos = 0
+        self._last_progress = 0.0
         self._hidden = False
         self._restored = False
         self._closed = False
@@ -139,6 +150,8 @@ class CaptureFlow:
     # ---- البدء (خيط الواجهة) -------------------------------------------
     def start(self) -> None:
         window = getattr(self.page, "window", None)
+        # العدد يُقرأ على خيط الواجهة: اتصال SQLite لا يُستعمل من خيط آخر.
+        self._photos = self._photo_count()
         try:
             if self.indexing():
                 self._finish(capture.CaptureError("indexing").message, "indexing")
@@ -210,15 +223,38 @@ class CaptureFlow:
         self._on_ui(self._restore)
         if shot is None:
             return failure or capture.CaptureError.MESSAGES["grab_failed"], "grab_failed"
+        # النافذة تُفتح قبل البحث لا بعده: الصورة الملتقطة تُعرض، ويُقال ما يجري.
+        self._crop_path = self._save_crop(shot)
+        self._on_ui(self._open_view)
 
         def grabber(chosen: capture.Rect):
             dx, dy = chosen.left - rect.left, chosen.top - rect.top
             return shot.crop((dx, dy, dx + chosen.width, dy + chosen.height))
 
         searched = time.monotonic()
-        outcome = capture.capture_and_search(
-            self._layout, rect, self.index, grabber=grabber, indexing=self.indexing()
-        )
+        try:
+            outcome = capture.capture_and_search(
+                self._layout,
+                rect,
+                self.index,
+                grabber=grabber,
+                indexing=self.indexing(),
+                progress=self._progress,
+                should_stop=self._cancel.is_set,
+                stats=self._stats,
+            )
+        except tiles.SearchCancelled:
+            self._log(
+                "step",
+                "search",
+                seconds=time.monotonic() - searched,
+                count=0,
+                ok=False,
+                detail="state=cancelled",
+            )
+            self._log_search_split()
+            self._on_ui(self._view_stopped)
+            return "", "search_cancelled"
         self._log(
             "step",
             "search",
@@ -227,10 +263,96 @@ class CaptureFlow:
             ok=outcome.state == "found",
             detail=f"state={outcome.state}",
         )
+        self._log_search_split()
         if outcome.state == "found":
-            self._on_ui(lambda: self._show_results(outcome))
+            self._on_ui(lambda: self._view_found(outcome))
             return "", "found"
-        return outcome.message, f"state_{outcome.state}"
+        self._on_ui(lambda: self._view_message(outcome.message))
+        return "", f"state_{outcome.state}"
+
+    # ---- النافذة (خيط الواجهة) -----------------------------------------
+    def _save_crop(self, shot: Any) -> str:
+        """المقصوص في ملف مؤقت يُعرض في النافذة، ويُحذف معها."""
+        try:
+            descriptor, name = tempfile.mkstemp(prefix="ImageLibrary-crop-", suffix=".png")
+            os.close(descriptor)
+            shot.convert("RGB").save(name, "PNG")
+            return name
+        except Exception as error:  # noqa: BLE001 - بلا صورة تعمل النافذة
+            self._log("exception", "crop", error)
+            return ""
+
+    def _photo_count(self) -> int:
+        photos = getattr(self.index, "photos", None)
+        if photos is None:
+            return 0
+        try:
+            return int(photos())
+        except Exception:  # noqa: BLE001 - العدد معلومة إضافية لا شرط
+            return 0
+
+    def _open_view(self) -> None:
+        self.view = SearchView(
+            self.page,
+            crop_path=self._crop_path,
+            on_cancel=self._cancel.set,
+            on_close=self._forget_crop,
+            tile_builder=lambda match, pick: result_tile(self.index, match, pick),
+            on_pick=self._pick_result,
+        )
+        self.view.open()
+
+    def _pick_result(self, rel_path: str) -> None:
+        with contextlib.suppress(Exception):
+            self.on_pick(rel_path)
+
+    def _forget_crop(self) -> None:
+        if self._crop_path:
+            with contextlib.suppress(OSError):
+                Path(self._crop_path).unlink(missing_ok=True)
+            self._crop_path = ""
+
+    def _progress(self, phase: str, done: int, total: int) -> None:
+        now = time.monotonic()
+        if phase == "scan" and now - self._last_progress < PROGRESS_SECONDS and done < total:
+            return
+        self._last_progress = now
+        self._on_ui(lambda: self._apply_progress(phase, done, total))
+
+    def _apply_progress(self, phase: str, done: int, total: int) -> None:
+        if self.view is not None:
+            self.view.progress(phase, done, total)
+
+    def _view_found(self, outcome: capture.Outcome) -> None:
+        if self.view is not None:
+            self.view.found(outcome, self._photos)
+
+    def _view_message(self, text: str) -> None:
+        if self.view is not None:
+            self.view.message(text, self._photos)
+
+    def _view_stopped(self) -> None:
+        if self.view is not None:
+            self.view.stopped()
+
+    def _log_search_split(self) -> None:
+        """تفصيل البحث: المسح، والمرشحون، وثواني التحقق. هذا ما يفسّر الزمن."""
+        if not self._stats:
+            return
+        self._log(
+            "step",
+            "search_scan",
+            seconds=self._stats.get("scan_seconds", 0.0),
+            count=int(self._stats.get("rows", 0)),
+            detail=f"queries={self._stats.get('queries', 0)}",
+        )
+        self._log(
+            "step",
+            "search_verify",
+            seconds=self._stats.get("verify_seconds", 0.0),
+            count=int(self._stats.get("candidates", 0)),
+            detail=f"photos={self._photos}",
+        )
 
     # ---- العودة (خيط الواجهة) ------------------------------------------
     def _on_ui(self, callback: Callable[[], None]) -> None:
@@ -268,31 +390,3 @@ class CaptureFlow:
             if note:
                 with contextlib.suppress(Exception):
                     self.toast(note, True)
-
-    def _show_results(self, outcome: capture.Outcome) -> None:
-        share = outcome.level or 1.0
-        count = len(outcome.matches)
-        of_photo = "" if share >= 0.999 else " من الصورة"
-        title = f"طابق {share_text(share)}{of_photo}، و{result_count(count)}."
-
-        def pick(rel_path: str) -> None:
-            with contextlib.suppress(Exception):
-                self.page.pop_dialog()
-            self.on_pick(rel_path)
-
-        row = ft.Row(
-            [result_tile(self.index, match, pick) for match in outcome.matches[:12]],
-            wrap=True,
-            spacing=8,
-            run_spacing=8,
-        )
-        with contextlib.suppress(Exception):
-            self.page.show_dialog(
-                ft.AlertDialog(
-                    title=ft.Text(title, size=15),
-                    content=ft.Container(content=row, width=640),
-                    actions=[
-                        ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog())
-                    ],
-                )
-            )

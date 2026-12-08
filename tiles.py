@@ -16,10 +16,11 @@ from __future__ import annotations
 import math
 import sqlite3
 import threading
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from PIL import Image, ImageOps
 
@@ -65,11 +66,23 @@ CREATE TABLE IF NOT EXISTS tile_index_state (
 
 
 def _open_rgb(path: Path) -> Image.Image | None:
+    """الصورة كاملة اللون، ولفكّ JPEG يُطلب نصف المقاس قبل القراءة.
+
+    فكّ صورة 12 ميغابكسل يستغرق 86ms، وهي أكثر ما يُنفق في التحقق: يُفكّ ملف
+    كامل ليُصغَّر إلى 640. ``draft`` يجعل فاكّ JPEG يعطينا نصف المقاس من مسار
+    الترميز نفسه (36ms في القياس)، والمصغّرة الناتجة هي نفسها تقريباً.
+    """
     try:
         with Image.open(path) as opened:
+            if opened.format == "JPEG":
+                opened.draft("RGB", (FIT_SOURCE * 2, FIT_SOURCE * 2))
             return opened.convert("RGB")
     except OSError:
         return None
+
+
+class SearchCancelled(Exception):
+    """أُوقف البحث بطلب من المستخدم: لا نتيجة ولا خطأ، والخيط يعود فوراً."""
 
 
 class RegionMatch(NamedTuple):
@@ -346,19 +359,29 @@ class TileIndex:
         bits: int = MATCH_BITS,
         verify_r: float = VERIFY_R,
         limit: int = 24,
+        progress: Callable[[str, int, int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        stats: dict[str, Any] | None = None,
     ) -> list[RegionMatch]:
         """عدة استعلامات في مسحة واحدة: السحب يُقارن بعدة مقاسات معاً.
 
         المسح يقرأ البلاطات كلها لأن Hamming لا يُفهرَس في SQLite؛ لذلك
         الاستعلامات تُقارن في المرور نفسه بدل مسحة لكل مقاس.
+
+        ``progress`` يقول ما يجري بالعدد (مسح، ثم تحقق) و``should_stop`` يُقطع
+        به البحث في أي لحظة، و``stats`` يحمل التفصيل الذي يُكتب في السجل: كم
+        صفاً قُرئ، وكم مرشحاً قُورن، وثواني كل مرحلة.
         """
         queries = [dhash(region) for region in regions]
-        # أفضل موضع لكل استعلام على حدة، لا أفضل ثلاثة عموماً: الاستعلام
-        # الكامل قد يبقى خارج الثلاثة لأن بصمته أبعد، فلا يُتحقق منه أبداً،
-        # فيُعلن النصف فائزاً لسحب يطابق الصورة كلها.
+        rows_total = self.count()
         best: dict[str, dict[int, tuple[int, int, int, int]]] = {}
+        scan_started = time.monotonic()
+        seen = 0
         cursor = self._db().execute("SELECT level, pos, hash, rel_path FROM tiles")
         for level, pos, value, rel_path in cursor:
+            seen += 1
+            if should_stop is not None and seen % 512 == 0 and should_stop():
+                raise SearchCancelled
             stored = from_db(int(value))
             for index, query in enumerate(queries):
                 gap = distance(query, stored)
@@ -368,19 +391,39 @@ class TileIndex:
                 current = found.get(index)
                 if current is None or gap < current[0]:
                     found[index] = (gap, level, pos, index)
-        if not best:
-            return []
-        ordered = sorted(
-            ((rel_path, min(hits.values())[0]) for rel_path, hits in best.items()),
-            key=lambda item: item[1],
-        )
+            if progress is not None and seen % 2048 == 0:
+                progress("scan", seen, rows_total)
+        scan_seconds = time.monotonic() - scan_started
+        if progress is not None:
+            progress("scan", rows_total, rows_total)
+        candidates = 0
+        verify_started = time.monotonic()
         matches: list[RegionMatch] = []
-        for rel_path, _gap in ordered[: max(limit * 4, limit)]:
-            checked = self._verify(regions, rel_path, sorted(best[rel_path].values()))
-            if checked is not None:
-                matches.append(checked)
-            if len(matches) >= limit:
-                break
+        if best:
+            ordered = sorted(
+                ((rel_path, min(hits.values())[0]) for rel_path, hits in best.items()),
+                key=lambda item: item[1],
+            )
+            shortlist = ordered[: max(limit * 4, limit)]
+            for position, (rel_path, _gap) in enumerate(shortlist, 1):
+                if should_stop is not None and should_stop():
+                    raise SearchCancelled
+                checked = self._verify(regions, rel_path, sorted(best[rel_path].values()))
+                candidates = position
+                if checked is not None:
+                    matches.append(checked)
+                if progress is not None:
+                    progress("verify", position, len(shortlist))
+                if len(matches) >= limit:
+                    break
+        if stats is not None:
+            stats.update(
+                rows=seen,
+                queries=len(queries),
+                candidates=candidates,
+                scan_seconds=scan_seconds,
+                verify_seconds=time.monotonic() - verify_started,
+            )
         # ارتباطٌ أعلى لجزء لا يعني اختياراً أدقّ: بلاطة النصف تطابق نصف الصورة
         # بارتباط أعلى قليلاً من مطابقة الصورة كلها، فيُعلن النصف فائزاً لسحبٍ
         # يطابق الصورة كلها، ويقول «50%» لمن سحب الصورة كاملة. بين المتقاربين
