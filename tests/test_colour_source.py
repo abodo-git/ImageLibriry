@@ -200,7 +200,7 @@ def test_the_link_window_says_the_signature_is_not_computed(
         assert library.colour_of(entry.rel_path) is None
         said_text = said(instance._similar_in_link(entry))
         assert "لم تُحسب" in said_text
-        assert "تشبهها في اللون" in said_text
+        assert "أقرب الصور لوناً" in said_text
     finally:
         instance.thumbs.stop()
         library.close()

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +36,10 @@ def library_with_twin(tmp_path: Path) -> Library:
     painted(data / "2026-09-02_101010.jpg", (200, 60, 40))
     library = Library(root=tmp_path / "lib", scan_now=False)
     library.scan()
+    # المصغرات تُصنع هنا لا في عامل الخلفية: البصمة تصل معها، ولو تركنا
+    # العامل لصار القسم «لم تُحسب بعد» أو «أقرب الصور» حسب توقيت الجهاز.
+    while library.fill_missing_thumbs(50):
+        pass
     return library
 
 
@@ -90,8 +95,8 @@ def test_the_detail_window_shows_similar_photos_in_their_own_section(
         entry = entry_of(library, "d/2026-09-01_101010.jpg")
         app.show_detail(entry)
         said = texts(app.root.content)
-        assert any("تشبهها في اللون" in line for line in said), said
-        assert any("تشابه لوني لا تكرار" in line for line in said), said
+        assert any("أقرب الصور لوناً" in line for line in said), said
+        assert any("البصمة الكاملة" in line for line in said), said
         # والقسم الآخر (المكررة المحققة) لا يظهر إلا لمن رُبط فعلاً
         assert not any("صور مكررة مرتبطة" in line for line in said), said
     finally:
@@ -106,14 +111,20 @@ def test_the_slider_decides_what_counts_as_close(tmp_path: Path, monkeypatch) ->
     try:
         entry = entry_of(library, "d/2026-09-01_101010.jpg")
         app.show_detail(entry)
-        assert any("تشابه لوني لا تكرار" in line for line in texts(app.root.content))
+        assert any("البصمة الكاملة" in line for line in texts(app.root.content))
+
+        # الرقم مرئي تحت كل صورة لا في تلميح: القائمة ترتيب يقيسه المستخدم.
+        numbers = [line for line in texts(app.root.content) if re.fullmatch(r"\d+\.\d", line)]
+        assert numbers, "لا رقم مسافة ظاهراً"
 
         app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=1.0)))
         said = texts(app.root.content)
-        assert any("لا صورة أخرى داخل حد التشابه (1)" in line for line in said), said
+        # صفر مجرّد يُقرأ عطلاً؛ السطر يسمّي الحد فيُقرأ قياساً.
+        assert any("لا صورة داخل 1" in line for line in said), said
+        assert not any("أقرب الصور لوناً (0" in line for line in said), said
 
         app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=10.0)))
-        assert any("تشابه لوني لا تكرار" in line for line in texts(app.root.content))
+        assert any("أقرب الصور لوناً" in line for line in texts(app.root.content))
     finally:
         app.thumbs.stop()
         library.close()
@@ -154,8 +165,8 @@ def test_the_link_window_shows_similar_photos_without_a_checkbox(
         app._open_link_dialog(entry)
         dialog = page.dialogs[-1]
         said = texts(dialog)
-        assert any("تشبهها في اللون" in line for line in said), said
-        assert any("ليست مكررة" in line for line in said), said
+        assert any("أقرب الصور لوناً" in line for line in said), said
+        assert any("البصمة الكاملة" in line for line in said), said
         # المربعات في النافذة بعدد الصور الأخرى فقط: قسم التشابه لا يضيف واحداً
         boxes = find_all(dialog, ft.Checkbox)
         assert len(boxes) == len(library.all_entries()) - 1, len(boxes)

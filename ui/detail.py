@@ -26,6 +26,11 @@ from ui.theme import (
 )
 from ui.zoom import ZoomPane
 
+# ما يقيسه الرقم وما لا يقيسه: جملة واحدة، بلا اعتذار وبلا شرح طويل.
+COLOUR_MEANING = (
+    "الرقم مسافة لونية: أصغرها أقرب. والنسخة تُثبت بالبصمة الكاملة لا باللون."
+)
+
 
 class DetailScreen(ZoomPane, ScreenBase):
     """شاشة التفاصيل وما يفتح منها: التسمية، الحذف، النقل، وربط التكرار."""
@@ -657,27 +662,32 @@ class DetailScreen(ZoomPane, ScreenBase):
         تماماً. لا شيء هنا يُحدَّد تلقائياً، ولا زر جماعي يصل إليه.
         """
         threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
-        found = self.library.similar_by_colour(entry.rel_path, threshold=threshold)
+        found = self.library.similar_by_colour(
+            entry.rel_path, threshold=threshold, limit=12
+        )
         chips = [
             self._similar_chip(other, distance)
-            for member, distance in found[:12]
+            for member, distance in found
             for other in [self.library.entries.get(member)]
             if other is not None
         ]
         if self.library.colour_of(entry.rel_path) is None:
+            heading = "أقرب الصور لوناً"
             note = "لم تُحسب بصمة هذه الصورة بعد؛ تُحسب في الخلف وتظهر هنا بعدها."
         elif not chips:
-            note = f"لا صورة أخرى داخل حد التشابه ({threshold:.0f})."
+            # صفر مجرّد يُقرأ عطلاً؛ «لا صورة داخل 10» يُقرأ قياساً.
+            heading = f"لا صورة داخل {threshold:.0f}"
+            note = COLOUR_MEANING
         else:
-            note = "تشابه لوني لا تكرار: الصورة ليست نسخة من هذه بالضرورة."
+            heading = f"أقرب الصور لوناً ({photo_count(len(chips))})"
+            note = COLOUR_MEANING
         return [
             ft.Divider(height=1, color=BORDER),
             ft.Row(
                 [
                     ft.Icon(ft.Icons.PALETTE_OUTLINED, size=16, color=MUTED),
                     ft.Text(
-                        "تشبهها في اللون"
-                        + (f" ({photo_count(len(chips))})" if chips else ""),
+                        heading,
                         size=12,
                         weight=ft.FontWeight.W_600,
                         color=TEXT,
@@ -726,13 +736,26 @@ class DetailScreen(ZoomPane, ScreenBase):
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
                     ),
-                    ft.Text(
-                        other.name,
-                        size=11,
-                        color=TEXT,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        width=130,
+                    ft.Column(
+                        [
+                            ft.Text(
+                                other.name,
+                                size=11,
+                                color=TEXT,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                width=130,
+                            ),
+                            # الرقم مرئي لا في تلميح: 0.6 و9.4 ليسا الشيء نفسه.
+                            ft.Text(
+                                f"{distance:.1f}",
+                                size=10,
+                                color=MUTED,
+                                width=130,
+                            ),
+                        ],
+                        spacing=0,
+                        tight=True,
                     ),
                 ],
                 spacing=6,
@@ -796,10 +819,12 @@ class DetailScreen(ZoomPane, ScreenBase):
         ليُختار عنه: مربع اختيار واحد هنا يجعل «يشبه» و«نسخة» صفاً واحداً.
         """
         threshold = getattr(self, "colour_threshold", COLOUR_THRESHOLD_DEFAULT)
-        found = self.library.similar_by_colour(entry.rel_path, threshold=threshold)
+        found = self.library.similar_by_colour(
+            entry.rel_path, threshold=threshold, limit=8
+        )
         chips = [
             self._similar_chip(other, distance)
-            for member, distance in found[:8]
+            for member, distance in found
             for other in [self.library.entries.get(member)]
             if other is not None
         ]
@@ -809,9 +834,9 @@ class DetailScreen(ZoomPane, ScreenBase):
         if not chips and not pending:
             return []
         heading = (
-            "تشبهها في اللون"
+            "أقرب الصور لوناً"
             if pending
-            else f"تشبهها في اللون ({photo_count(len(chips))}) - ليست مكررة"
+            else f"أقرب الصور لوناً ({photo_count(len(chips))})"
         )
         lines: list[ft.Control] = [
             ft.Row(
@@ -843,6 +868,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                     color=MUTED,
                 )
             )
+            lines.append(ft.Text(COLOUR_MEANING, size=10, color=MUTED))
             lines.append(ft.Row(chips, wrap=True, spacing=8, run_spacing=8))
         return [
             ft.Container(
