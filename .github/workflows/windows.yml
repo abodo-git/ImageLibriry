@@ -1,11 +1,18 @@
 name: Windows build
 
-# Only a tag builds a release, and only a manual dispatch checks a candidate branch. A push to main is
-# the same tree the branch gate already passed, so it does not need a run of its own.
+# A run never packages on its own. The gate runs on every dispatch (and on a tag, so main is still
+# checked where it lands); the exe is built only when the person dispatching ticks the build flag.
+# Without that flag a dispatch exists to get a Windows verdict, and a verdict needs no binary.
+# A push to main is the same tree the branch gate already passed, so it does not need a run of its own.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      build:
+        description: "بناء الملف التنفيذي (اتركه فارغاً لفحص فقط)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -30,10 +37,12 @@ jobs:
   build:
     name: Standalone exe
     needs: gate
-    # الحزمة لا تُبنى من تلقاء نفسها: طلب إيقافها. تعمل فقط عند تشغيل يدوي،
-    # وحتى إصدار بوسم يحتاج تشغيلاً يدوياً على الوسم نفسه (ref = الوسم).
+    # الحزمة لا تُبنى من تلقاء نفسها: طلب إيقافها، ثم طلب فصلها عن الفحص.
+    # تعمل فقط حين يُختار خيار build عند التشغيل اليدوي، وهو فارغ افتراضياً،
+    # فتشغيلٌ بلا خيار يفحص ولا يبني. إصدار بوسم يحتاج تشغيلاً يدوياً على
+    # الوسم نفسه (ref = الوسم) مع اختيار الخيار، فلا يخرج ملف بلا طلب.
     # البوابة وحدها تبقى على كل تشغيل، فهي ما يكشف main أحمر قبل أن يصل إليه.
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ inputs.build == true }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
