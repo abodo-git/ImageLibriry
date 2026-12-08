@@ -267,6 +267,9 @@ class CaptureFlow:
         if outcome.state == "found":
             self._on_ui(lambda: self._view_found(outcome))
             return "", "found"
+        if outcome.stopped:
+            self._on_ui(lambda: self._view_stopped_early(outcome))
+            return "", "state_stopped"
         self._on_ui(lambda: self._view_message(outcome.message))
         return "", f"state_{outcome.state}"
 
@@ -313,8 +316,10 @@ class CaptureFlow:
             self._crop_path = ""
 
     def _progress(self, phase: str, done: int, total: int) -> None:
+        # المرحلتان تُخفَّفان بالوقت نفسه: التحقق يمرّ على آلاف الصور، فلا
+        # يجوز أن يُحدَّث سطح المكتب عند كل واحدة.
         now = time.monotonic()
-        if phase == "scan" and now - self._last_progress < PROGRESS_SECONDS and done < total:
+        if now - self._last_progress < PROGRESS_SECONDS and done < total:
             return
         self._last_progress = now
         self._on_ui(lambda: self._apply_progress(phase, done, total))
@@ -325,15 +330,19 @@ class CaptureFlow:
 
     def _view_found(self, outcome: capture.Outcome) -> None:
         if self.view is not None:
-            self.view.found(outcome, self._photos)
+            self.view.found(outcome, self._photos, self._stats)
 
     def _view_message(self, text: str) -> None:
         if self.view is not None:
-            self.view.message(text, self._photos)
+            self.view.message(text, self._photos, self._stats)
 
     def _view_stopped(self) -> None:
         if self.view is not None:
             self.view.stopped()
+
+    def _view_stopped_early(self, outcome: capture.Outcome) -> None:
+        if self.view is not None:
+            self.view.stopped_early(outcome, self._stats)
 
     def _log_search_split(self) -> None:
         """تفصيل البحث: المسح، والمرشحون، وثواني التحقق. هذا ما يفسّر الزمن."""
@@ -354,7 +363,11 @@ class CaptureFlow:
             detail=(
                 f"photos={self._stats.get('photos', self._photos)}"
                 f" candidates={int(self._stats.get('candidates', 0))}"
+                f" checked={int(self._stats.get('checked', 0))}"
+                f" done={int(self._stats.get('done', 0))}"
                 f" skipped={int(self._stats.get('skipped', 0))}"
+                f" stopped={bool(self._stats.get('stopped', False))}"
+                f" batch={int(self._stats.get('batch', 0))}"
                 f" thumbs={int(self._stats.get('thumb_opens', 0))}"
                 f" originals={int(self._stats.get('original_opens', 0))}"
             ),

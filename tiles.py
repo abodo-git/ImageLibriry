@@ -42,6 +42,12 @@ VERIFY_GAP = MATCH_BITS
 # عليها. المصغرة الافتراضية مربع من منتصف الصورة، فبلاطة الصورة كاملة تغطي
 # ثلثيها ويُقبل التحقق عليها؛ وبلاطة في طرفها تغطي أقل من ذلك فيُقرأ الأصل.
 VERIFY_MIN_COVER = 0.35
+# أكبر عدد صور يُشتغل عليها في الدفعة الواحدة. البحث يمرّ على المرشحين دفعةً
+# بعد دفعة، فيبقى ما هو مشتغل عليه محدوداً، ويُقال للمستخدم أين وصل، ويُقطع
+# في أي لحظة دون أن يضيع ما تأكّد.
+VERIFY_BATCH = 100
+# أقصر مدة بين تقريرين أثناء التحقق: الشريط يتحرك، والشاشة لا تُغرق بتحديث.
+REPORT_SECONDS = 0.3
 VERIFY_R = 0.85
 # فرقٌ في الارتباط لا يستحقّ تفضيل الجزء على الكلّ
 TIE_MARGIN = 0.03
@@ -588,6 +594,10 @@ class TileIndex:
         matches: list[RegionMatch] = []
         verified = 0
         skipped = 0
+        done = 0
+        stopped = False
+        confident = False
+        reached_limit = False
         total = 0
         candidates = 0
         # كل صورة في المكتبة تُقارن، لا سقف يُسقط صورة من البحث: صورة حقيقية
@@ -602,30 +612,46 @@ class TileIndex:
             ordered = sorted(photos, key=lambda rel_path: (gaps.get(rel_path, 1 << 30), rel_path))
             total = len(ordered)
             candidates = len(gaps)
-            skipped = 0
-            for position, rel_path in enumerate(ordered, 1):
+            start = 0
+            last_report = verify_started
+            while start < total and not (stopped or confident or reached_limit):
                 if should_stop is not None and should_stop():
-                    raise SearchCancelled
-                if gaps.get(rel_path, 1 << 30) > verify_gap:
-                    # مرتبة بالمسافة: كل ما بعده أبعد، فلا يُفتح منه شيء
-                    skipped = total - position + 1
+                    stopped = True
                     break
-                hits = sorted(best.get(rel_path, {}).values())
-                checked = self._verify(regions, rel_path, hits) if hits else None
-                if hits:
-                    verified += 1
-                if checked is not None:
-                    matches.append(checked)
-                if progress is not None:
-                    progress("verify", position, total)
-                if len(matches) >= limit:
-                    break
-                if (
-                    checked is not None
-                    and checked.share >= 0.999
-                    and checked.correlation >= CONFIDENT_R
-                ):
-                    break
+                batch = ordered[start : start + VERIFY_BATCH]
+                for rel_path in batch:
+                    if should_stop is not None and should_stop():
+                        stopped = True
+                        break
+                    done += 1
+                    if gaps.get(rel_path, 1 << 30) > verify_gap:
+                        # مرتبة بالمسافة: كل ما بعده أبعد، فلا يُفتح منه شيء
+                        skipped = total - done + 1
+                        start = total
+                        break
+                    hits = sorted(best.get(rel_path, {}).values())
+                    checked = self._verify(regions, rel_path, hits) if hits else None
+                    if hits:
+                        verified += 1
+                    if checked is not None:
+                        matches.append(checked)
+                        if (
+                            checked.share >= 0.999
+                            and checked.correlation >= CONFIDENT_R
+                        ):
+                            confident = True
+                            break
+                        if len(matches) >= limit:
+                            reached_limit = True
+                            break
+                    now = time.monotonic()
+                    if progress is not None and now - last_report >= REPORT_SECONDS:
+                        last_report = now
+                        progress("verify", done, total)
+                start += len(batch)
+                if progress is not None and not (confident or reached_limit):
+                    last_report = time.monotonic()
+                    progress("verify", done, total)
         if stats is not None:
             stats.update(
                 rows=seen,
@@ -633,7 +659,11 @@ class TileIndex:
                 candidates=candidates,
                 photos=total,
                 verified=verified,
+                checked=verified,
+                done=done,
                 skipped=skipped,
+                stopped=stopped,
+                batch=VERIFY_BATCH,
                 thumb_opens=self.source_counts["thumb"],
                 original_opens=self.source_counts["original"],
                 scan_seconds=scan_seconds,

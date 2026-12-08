@@ -143,6 +143,7 @@ class CaptureError(Exception):
         "grab_failed": "تعذّر تصوير الشاشة. جرّب مرة أخرى.",
         "indexing": "فهرس البحث قيد البناء. انتظر انتهاءه ثم أعد المحاولة.",
         "no_match": "لم أجد هذه المنطقة في المكتبة.",
+        "stopped": "أوقفت البحث قبل أن ينتهي.",
         "restore_failed": "تعذّر إرجاع نافذة البرنامج. أغلقها وافتحها من جديد.",
     }
 
@@ -547,6 +548,7 @@ class Outcome(NamedTuple):
     matches: list[tiles.RegionMatch]
     message: str
     level: float | None = None
+    stopped: bool = False
 
 
 def capture_and_search(
@@ -600,9 +602,14 @@ def capture_and_search(
     found = index.search_many(
         pieces, limit=limit, progress=progress, should_stop=should_stop, stats=stats
     )
+    stopped = bool((stats or {}).get("stopped"))
     if not found:
+        if stopped:
+            return Outcome(
+                "stopped", clamped, [], CaptureError("stopped").message, None, True
+            )
         return Outcome("no_match", clamped, [], CaptureError("no_match").message)
     best = found[0]
     snapped = rects[best.query] if 0 <= best.query < len(rects) else clamped
     level = tiles.LEVELS[best.level] if 0 <= best.level < len(tiles.LEVELS) else None
-    return Outcome("found", snapped, found, "", level)
+    return Outcome("found", snapped, found, "", level, stopped)
