@@ -1,4 +1,4 @@
-"""طبقة الالتقاط: صورة الشاشة مجمّدة، ومستطيل يُسحب عليها، ثم المطابقات.
+"""طبقة الالتقاط: نافذة شفافة على سطح المكتب الحقيقي، ومستطيل يُسحب عليها، ثم المطابقات.
 
 الصورة تُجمّد أولاً ثم يُسحب فوقها، لا العكس: لو صوّرنا بعد السحب لكان
 مستطيل السحب نفسه داخل الصورة. والمؤشر يُقرأ من النظام لا من أحداث الواجهة،
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import io
 import threading
 import time
 from collections.abc import Callable
@@ -29,10 +28,6 @@ HINT_SECONDS = 2.5
 # الإخفاء يصل إلى المركّب في الرسم التالي، وتصويرٌ قبل ذلك يُصوّر النافذة ظاهرة.
 HIDE_SETTLE_SECONDS = 0.6
 PREPARING = "أجهّز الشاشة…"
-BLANK = (
-    "لم أستطع تصوير الشاشة: الصورة وصلت رمادية. السحب يعمل على الشاشة كما هي، "
-    "وأصوّر ما تسحبه وقت الإفلات."
-)
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
 # علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
 MATCH_MARK = "#2563EB"
@@ -61,6 +56,7 @@ class CaptureOverlay:
         on_ui: Callable[[Callable[[], None]], None] | None = None,
         interval: float = POLL_SECONDS,
         cancel_reader: Callable[[], bool] | None = None,
+        region_grabber: Callable[[capture.Rect], Any] | None = None,
     ) -> None:
         self.page = page
         self.index = index
@@ -70,6 +66,8 @@ class CaptureOverlay:
         self.pointer_reader = pointer_reader or capture.read_pointer
         # الزر الأيمن يُلغي كما في البرنامج الذي يستخدمه: يده تعرفه من هناك.
         self.cancel_reader = cancel_reader or capture.right_button_down
+        # المنطقة تُصوَّر من الشاشة وقت الإفلات، بعد خروج الطبقة من الشاشة.
+        self.region_grabber = region_grabber or capture.grab
         self.indexing = indexing or (lambda: False)
         # كل ما يلمس الشاشة يمر من خيط الواجهة: تحديث من خيط القراءة لا يصل
         # إلى الشاشة أصلاً (قيس: الشريط والنتائج بقيا مخفيين).
@@ -79,7 +77,8 @@ class CaptureOverlay:
         self.layout: capture.Layout | None = None
         self.mapper: capture.WindowMapper | None = None
         self.tracker = capture.DragTracker()
-        self._desktop_blank = False
+        self._was_bg: Any = None
+        self._was_page_bg: Any = None
         self.selection = ft.Container(
             left=0,
             top=0,
@@ -116,9 +115,6 @@ class CaptureOverlay:
             right=16,
             bottom=16,
         )
-        # في Stack لا يتمدد الطفل بلا حدود صريحة: الصورة تُثبَّت على الأطراف
-        # الأربعة، وإلا رُسمت بمقاسها الأصلي وظهرت الشاشة ناقصة.
-        self.image = ft.Image(src="", fit=ft.BoxFit.FILL)
         # الشريط يُبنى أولاً ليُخفى وحده بعد ثوانٍ: البطاقة ضرورية لقراءة
         # النص فوق خلفية لا نعرف لونها، وهي أول ما يختفي حتى لا تحجب شيئاً.
         self.hint_bar = ft.Container(
@@ -140,15 +136,6 @@ class CaptureOverlay:
         )
         self.root = ft.Stack(
             [
-                ft.Container(
-                    left=0,
-                    top=0,
-                    right=0,
-                    bottom=0,
-                    content=self.image,
-                    alignment=ft.Alignment.CENTER,
-                ),
-                ft.Container(left=0, top=0, right=0, bottom=0, bgcolor="#99000000"),
                 self.selection,
                 self.match,
                 self.hint_bar,
@@ -158,6 +145,7 @@ class CaptureOverlay:
         )
         self._stop = threading.Event()
         self._hint_timer: threading.Timer | None = None
+        self._grab_thread: threading.Thread | None = None
         self._thread: threading.Thread | None = None
         self._cancelled = False
         self._was_on_key: Any = None
@@ -165,10 +153,22 @@ class CaptureOverlay:
 
     # ---- دورة الحياة ---------------------------------------------------
     def _grab_desktop(self) -> tuple[Any, capture.Layout]:
-        layout = capture.monitors()
-        left, top, width, height = layout.union()
-        shot = capture.grab(capture.Rect(left, top, width, height))
-        return shot, layout
+        """مقاس الشاشة فقط: لا تصوير قبل السحب، والصورة تُؤخذ عند الإفلات."""
+        return None, capture.monitors()
+
+    def _transparent(self, window, on: bool) -> None:
+        """نافذة شفافة تماماً: سطح المكتب يظهر كما هو، ولا تعتيم ولا لون."""
+        with contextlib.suppress(Exception):
+            if on:
+                self._was_bg = getattr(window, "bgcolor", None)
+                self._was_page_bg = getattr(self.page, "bgcolor", None)
+                if window is not None:
+                    window.bgcolor = "#00000000"
+                self.page.bgcolor = "#00000000"
+            else:
+                if window is not None:
+                    window.bgcolor = self._was_bg
+                self.page.bgcolor = self._was_page_bg
 
     def _hide_window(self, window) -> bool:
         """يخفي نافذة البرنامج مؤقتاً، ويقول هل أخفاها فعلاً.
@@ -223,12 +223,6 @@ class CaptureOverlay:
         self._worker.start()
         return self.root
 
-    def _encoded(self) -> bytes:
-        """صورة الشاشة كما تُسلَّم للواجهة: بايتات PNG في الذاكرة، بلا ملف."""
-        buffer = io.BytesIO()
-        self.desktop.save(buffer, format="PNG")
-        return buffer.getvalue()
-
     def _grab_then_ready(self, window) -> None:
         """خيط التصوير: ينتظر اختفاء النافذة فعلاً، ثم يُكمل على خيط الواجهة."""
         time.sleep(HIDE_SETTLE_SECONDS)
@@ -243,6 +237,8 @@ class CaptureOverlay:
             return
         try:
             self.desktop, self.layout = self.desktop_provider()
+            # لا صورة مجمّدة: الطبقة نافذة على سطح المكتب لا صورة أمامه.
+            self.desktop = None
         except capture.CaptureError as error:
             self.status.value = error.message
             self.status.color = "#B91C1C"
@@ -250,11 +246,8 @@ class CaptureOverlay:
             with contextlib.suppress(Exception):
                 self.page.update()
             return
+        self._transparent(window, True)
         self._show_window(window, True)
-        # الصورة تُنقل كبايتات لا كمسار: مسار ويندوز يحمل شرطات مائلة عكسية،
-        # فلم تكن الصورة تُحمَّل أصلاً وظهر مكانها حقل رمادي هو خلفية الصفحة.
-        self._desktop_blank = tiles.region_is_flat(self.desktop)
-        self.image.src = b"" if self._desktop_blank else self._encoded()
         # الطبقة تملأ الشاشة كاملة، فتساوي صورة الشاشة بكسل ببكسل ولا يحتاج
         # تحويل المؤشر إلى تخمين. إن رفض النظام ملء الشاشة يبقى مقاس النافذة.
         # المقاس من الشاشة لا من الصورة: صورة ناقصة أو رمادية لا تصغّر السطح
@@ -262,7 +255,7 @@ class CaptureOverlay:
         if self.layout is not None:
             _left, _top, width, height = self.layout.union()
         else:
-            width, height = self.desktop.size
+            width, height = 1200, 850
         # التكبير: النافذة تُقاس بوحدات منطقية، وصورة الشاشة ببكسلات فعلية.
         # الطبقة تُثبَّت على المقاس المنطقي، والتحويل يقسم على المعامل، فيقع
         # المستطيل تحت المؤشر على أي تكبير لشاشة واحدة.
@@ -303,7 +296,7 @@ class CaptureOverlay:
         self.root.width = logical_width
         self.root.height = logical_height
         self.mapper = capture.WindowMapper(
-            logical_width, logical_height, *self.desktop.size
+            logical_width, logical_height, width, height
         )
         reason = capture.unsupported_reason(self.layout) if self.layout is not None else None
         if reason is not None:
@@ -311,13 +304,9 @@ class CaptureOverlay:
             self.status.value = reason
             self.status.color = "#B91C1C"
             return
-        if self._desktop_blank:
-            self.status.value = BLANK
-            self.status.color = "#B91C1C"
-        else:
-            self.status.value = HINT
+        self.status.value = HINT
         self.page.update()
-        if autostart and not self._desktop_blank:
+        if autostart:
             self._start_hint_timer()
         self._stop.clear()
         if autostart:
@@ -383,10 +372,7 @@ class CaptureOverlay:
             self.page.update()
         with contextlib.suppress(Exception):
             self.page.on_keyboard_event = self._was_on_key
-        # لا ملف مؤقت أصلاً: الصورة في الذاكرة، فلا شيء يبقى على القرص بعد الإغلاق.
-        with contextlib.suppress(Exception):
-            self.image.src = b""
-            self.page.update()
+        self._transparent(window, False)
         if self.on_close is not None:
             self.on_close()
 
@@ -430,30 +416,71 @@ class CaptureOverlay:
         self._update()
 
     def search(self, window_rect: capture.Rect) -> None:
-        """يقتطع من الصورة المجمّدة، لا من الشاشة، ثم يبحث."""
-        if self.mapper is None or self.desktop is None or self.layout is None:
+        """يُخفي الطبقة أولاً، ثم يصوّر المستطيل من الشاشة كما هي، ثم يبحث.
+
+        الترتيب هو الضمان: ما يراه المستخدم جزء من النافذة، فتصويرٌ قبل
+        الإخفاء يضع ما رسمته الطبقة داخل الصورة المبحوث عنها.
+        """
+        if self.mapper is None or self.layout is None:
             return
         left, top = self.mapper.to_desktop(window_rect.left, window_rect.top)
         right, bottom = self.mapper.to_desktop(window_rect.right, window_rect.bottom)
-        origin_x, origin_y, _width, _height = self.layout.union()
         rect = capture.Rect.from_points(left, top, right, bottom)
-        self.status.value = "أبحث…"
+        self.status.value = "أصوّر المنطقة…"
+        self.status.color = TEXT
+        self._update()
+        window = getattr(self.page, "window", None)
+        with contextlib.suppress(Exception):
+            if window is not None:
+                window.visible = False
+            self.page.update()
+        self._grab_thread = threading.Thread(
+            target=self._grab_region, args=(window, rect), daemon=True
+        )
+        self._grab_thread.start()
+
+    def _grab_region(self, window, rect: capture.Rect) -> None:
+        """خيط التصوير: ينتظر خروج الطبقة من الشاشة، ثم يصوّر المنطقة."""
+        time.sleep(HIDE_SETTLE_SECONDS)
+        shot = None
+        failure = ""
+        try:
+            shot = self.region_grabber(rect)
+        except capture.CaptureError as error:
+            failure = error.message
+        except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
+            failure = str(error)
+        if self._ui_loop is not None:
+            self._ui_loop.call_soon_threadsafe(
+                lambda: self._after_grab(window, rect, shot, failure)
+            )
+        else:
+            self._after_grab(window, rect, shot, failure)
+
+    def _after_grab(self, window, rect: capture.Rect, shot, failure: str) -> None:
+        """على خيط الواجهة: تُعاد النافذة، ثم يُبحث في الصورة المأخوذة."""
+        if window is not None:
+            with contextlib.suppress(Exception):
+                window.visible = True
+                self.page.update()
+        if self._cancelled:
+            return
+        if shot is None:
+            self.status.value = failure or capture.CaptureError.MESSAGES["grab_failed"]
+            self.status.color = "#B91C1C"
+            self._update()
+            return
 
         def grabber(chosen: capture.Rect):
-            if self._desktop_blank:
-                # لا صورة مجمّدة تُقتطع: أصوّر ما سحبه من الشاشة وقت الإفلات.
-                return capture.grab(chosen)
-            return self.desktop.crop(
-                (
-                    chosen.left - origin_x,
-                    chosen.top - origin_y,
-                    chosen.right - origin_x,
-                    chosen.bottom - origin_y,
-                )
-            )
+            dx = chosen.left - rect.left
+            dy = chosen.top - rect.top
+            return shot.crop((dx, dy, dx + chosen.width, dy + chosen.height))
 
+        layout = self.layout
+        if layout is None:
+            return
         outcome = capture.capture_and_search(
-            self.layout, rect, self.index, grabber=grabber, indexing=self.indexing()
+            layout, rect, self.index, grabber=grabber, indexing=self.indexing()
         )
         self.show(outcome)
 

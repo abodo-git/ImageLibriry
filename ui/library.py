@@ -1426,6 +1426,10 @@ class LibraryScreen(ScreenBase):
         overlay.on_close = self._close_capture
         self._capture_overlay = overlay
         self._capture_saved = self.root.content
+        # الجذر نفسه يرسم خلفيته، فتبقى خلف الطبقة الشفافة ويراها المستخدم
+        # بدل سطح مكتبه. تُفرَّغ أثناء الالتقاط وتُعاد بعده.
+        self._capture_bg = self.root.bgcolor
+        self.root.bgcolor = "#00000000"
         self.root.content = overlay.start()
         with contextlib.suppress(Exception):
             self.page.update()
@@ -1434,6 +1438,10 @@ class LibraryScreen(ScreenBase):
         """يعيد الشاشة كما كانت قبل الطبقة، مرة واحدة."""
         saved = getattr(self, "_capture_saved", None)
         self._capture_overlay = None
+        bg = getattr(self, "_capture_bg", None)
+        if bg is not None:
+            self._capture_bg = None
+            self.root.bgcolor = bg
         if saved is not None:
             self._capture_saved = None
             self.root.content = saved

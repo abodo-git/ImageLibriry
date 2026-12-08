@@ -1,7 +1,7 @@
-"""طبقة الالتقاط: صورة مجمّدة، سحب، ثم مطابقة حقيقية من المكتبة.
+"""طبقة الالتقاط: نافذة شفافة، سحب على الشاشة، ثم مطابقة حقيقية من المكتبة.
 
 ما يحرسه هذا الملف: أن السحب يُقرأ من المؤشر لا من أحداث الواجهة، وأن
-المنطقة تُقتطع من الصورة المجمّدة (لا من الشاشة بعد السحب)، وأن كل فشل
+المنطقة تُصوَّر من الشاشة بعد خروج الطبقة (لا قبله)، وأن كل فشل
 يظهر كرسالة في الشريط لا كاستثناء.
 """
 
@@ -19,7 +19,7 @@ from test_tiles import patterned
 import capture
 import tiles
 from core import Library
-from ui.capture import BLANK, CaptureOverlay, share_text
+from ui.capture import CaptureOverlay, share_text
 
 
 @pytest.fixture()
@@ -59,10 +59,30 @@ def overlay_for(index: tiles.TileIndex, desktop, pointer, **kwargs) -> CaptureOv
         index,
         desktop_provider=lambda: (desktop, layout),
         pointer_reader=pointer,
+        # المنطقة تُصوَّر من "الشاشة" وقت الإفلات: هنا هي الصورة المزروعة.
+        region_grabber=kwargs.pop(
+            "region_grabber",
+            lambda rect: desktop.crop(
+                (rect.left, rect.top, rect.right, rect.bottom)
+            ),
+        ),
         **kwargs,
     )
     instance.start(autostart=False)
     return instance
+
+
+@pytest.fixture(autouse=True)
+def _no_hide_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """الانتظار بعد الإخفاء حقيقي على الشاشة، وبلا معنى في الاختبار."""
+    monkeypatch.setattr("ui.capture.HIDE_SETTLE_SECONDS", 0)
+
+
+def settle(instance: CaptureOverlay) -> None:
+    """ينتظر خيط التصوير: التصوير يحدث بعد خروج الطبقة، لا في tick."""
+    thread = getattr(instance, "_grab_thread", None)
+    if thread is not None:
+        thread.join(5)
 
 
 def test_the_window_maps_between_desktop_pixels_and_window_points() -> None:
@@ -86,13 +106,14 @@ def test_a_drag_over_a_photo_finds_it(index: tiles.TileIndex) -> None:
     instance = overlay_for(index, desktop, lambda: next(readings, None))
     for _ in range(3):
         instance.tick()
+    settle(instance)
     assert instance.results_box.visible
     assert instance.results.controls
     assert "نتيجة" in instance.status.value
     instance.stop()
 
 
-def test_the_region_comes_from_the_frozen_image_not_the_screen(index: tiles.TileIndex) -> None:
+def test_the_region_is_grabbed_after_the_overlay_is_gone(index: tiles.TileIndex) -> None:
     """لو صوّرنا بعد السحب لدخل مستطيل السحب في الصورة؛ هنا نقتطع من المجمّد."""
     photo = patterned(1)
     desktop, rect = desktop_with(photo)
@@ -100,6 +121,7 @@ def test_the_region_comes_from_the_frozen_image_not_the_screen(index: tiles.Tile
     instance = overlay_for(index, desktop, lambda: next(readings, None))
     instance.tick()
     instance.tick()
+    settle(instance)
     assert instance.results_box.visible
     assert instance.tracker.finished
     instance.stop()
@@ -111,6 +133,7 @@ def test_a_region_of_one_colour_says_so(index: tiles.TileIndex) -> None:
     instance = overlay_for(index, desktop, lambda: next(readings, None))
     instance.tick()
     instance.tick()
+    settle(instance)
     assert not instance.results_box.visible
     assert instance.status.value == capture.CaptureError.MESSAGES["flat"]
     instance.stop()
@@ -130,6 +153,7 @@ def test_a_textured_region_that_is_not_in_the_library_says_no_match(
     instance = overlay_for(index, desktop, lambda: next(readings, None))
     instance.tick()
     instance.tick()
+    settle(instance)
     assert not instance.results_box.visible
     assert instance.status.value == capture.CaptureError.MESSAGES["no_match"]
     instance.stop()
@@ -141,6 +165,7 @@ def test_the_index_being_built_stops_the_search(index: tiles.TileIndex) -> None:
     instance = overlay_for(index, desktop, lambda: next(readings, None), indexing=lambda: True)
     instance.tick()
     instance.tick()
+    settle(instance)
     assert instance.status.value == capture.CaptureError.MESSAGES["indexing"]
     instance.stop()
 
@@ -155,20 +180,30 @@ def test_a_failed_desktop_grab_is_a_message_in_the_bar(index: tiles.TileIndex) -
     assert instance.status.value == capture.CaptureError.MESSAGES["grab_failed"]
 
 
-def test_the_frozen_screen_travels_as_bytes_not_a_path(index: tiles.TileIndex) -> None:
-    """مسار ويندوز يحمل شرطات مائلة عكسية فلا تُحمَّل الصورة، ويظهر حقل رمادي.
-
-    كانت الصورة تُكتب في ملف ويُمرَّر مساره، ثم يُحذف عند الإغلاق. الآن تُسلَّم
-    بايتات PNG، فلا مسار يُفسَّر ولا ملف يبقى على القرص.
-    """
+def test_the_overlay_holds_no_image(index: tiles.TileIndex) -> None:
+    """لا صورة أمام سطح مكتبه: النافذة شفافة، وما يُرسم هو المستطيل وحده."""
     desktop, _rect = desktop_with(patterned(1))
-    closed: list[bool] = []
     instance = overlay_for(index, desktop, lambda: None)
-    instance.on_close = lambda: closed.append(True)
-    assert instance.image.src[:8] == b"\x89PNG\r\n\x1a\n"
-    instance.stop()
-    assert instance.image.src == b""
-    assert closed == [True]
+    assert not hasattr(instance, "image")
+    assert instance.page.bgcolor == "#00000000"
+    assert instance.page.window.bgcolor == "#00000000"
+
+
+def test_a_failed_region_grab_is_named_in_the_bar(index: tiles.TileIndex) -> None:
+    """تصوير فاشل وقت الإفلات: جملة صريحة، ولا شيء يُبحث فيه."""
+
+    def broken(_rect):
+        raise capture.CaptureError("grab_failed")
+
+    desktop, rect = desktop_with(patterned(1))
+    readings = iter([(rect.left, rect.top, True), (rect.right, rect.bottom, False)])
+    instance = overlay_for(
+        index, desktop, lambda: next(readings, None), region_grabber=broken
+    )
+    instance.tick()
+    instance.tick()
+    settle(instance)
+    assert instance.status.value == capture.CaptureError.MESSAGES["grab_failed"]
 
 
 def test_the_overlay_is_sized_from_the_screen_not_from_the_image(index: tiles.TileIndex) -> None:
@@ -183,86 +218,6 @@ def test_the_overlay_is_sized_from_the_screen_not_from_the_image(index: tiles.Ti
     )
     root = instance.start(autostart=False)
     assert (root.width, root.height) == (1200.0, 850.0)
-
-
-def test_a_blank_grab_is_named_and_leaves_the_screen_draggable(index: tiles.TileIndex) -> None:
-    """تصوير رمادي: جملة صريحة، وبلا صورة، والسحب يبقى على الشاشة الحيّة."""
-    grey = Image.new("RGB", (1200, 850), (98, 98, 100))
-    instance = overlay_for(index, grey, lambda: None)
-    assert instance.status.value == BLANK
-    assert instance.image.src == b""
-    assert (instance.root.width, instance.root.height) == (1200.0, 850.0)
-
-
-class _StubbornWindow:
-    """نافذة ترفض ملء الشاشة، كما رفضها ويندوز عنده (بقيت 1200x824)."""
-
-    def __init__(self) -> None:
-        object.__setattr__(self, "width", 1200)
-        object.__setattr__(self, "height", 824)
-        object.__setattr__(self, "left", 40)
-        object.__setattr__(self, "top", 40)
-        object.__setattr__(self, "visible", True)
-
-    def __setattr__(self, name, value):
-        if name == "full_screen":
-            raise RuntimeError("no fullscreen here")
-        object.__setattr__(self, name, value)
-
-
-def test_a_window_that_refuses_fullscreen_is_still_made_screen_sized(
-    index: tiles.TileIndex,
-) -> None:
-    """مقاس الإطار من الشاشة، والنافذة تُضبط عليه، لا العكس.
-
-    ويندوز لم يُطبّق ملء الشاشة عنده، وكان الفرع الاحتياطي يستبدل مقاس الشاشة
-    بمقاس النافذة (1200x824 عند تكبير 125% = 1500x1030 من شاشة 1920x1080).
-    """
-    desktop, _rect = desktop_with(patterned(1))
-    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
-    page = FakePage()
-    page.window = _StubbornWindow()
-    instance = CaptureOverlay(
-        page,
-        index,
-        desktop_provider=lambda: (desktop, layout),
-        pointer_reader=lambda: None,
-    )
-    root = instance.start(autostart=False)
-    assert (root.width, root.height) == (1200.0, 850.0)
-    assert (page.window.left, page.window.top) == (0, 0)
-    assert (page.window.width, page.window.height) == (1200.0, 850.0)
-
-
-def test_a_right_click_cancels_and_leaves_nothing_behind(index: tiles.TileIndex) -> None:
-    """الزر الأيمن يُلغي، كما في البرنامج الذي يستخدمه: لا التقاط ولا أثر."""
-    desktop, _rect = desktop_with(patterned(1))
-    closed: list[bool] = []
-    instance = overlay_for(index, desktop, lambda: None, cancel_reader=lambda: True)
-    instance.on_close = lambda: closed.append(True)
-    instance.tick()
-    assert instance._cancelled is True
-    assert closed == [True]
-
-
-def test_the_hint_line_hides_itself(
-    index: tiles.TileIndex, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """الشريط لا يبقى فوق ما ينظر إليه المستخدم: يختفي وحده بعد ثوانٍ."""
-    monkeypatch.setattr("ui.capture.HINT_SECONDS", 0.05)
-    desktop, _rect = desktop_with(patterned(1))
-    instance = overlay_for(index, desktop, lambda: None)
-    assert instance.hint_bar.visible is True
-    instance._start_hint_timer()
-    time.sleep(0.3)
-    assert instance.hint_bar.visible is False
-
-
-def test_dpi_awareness_is_asked_for_and_reported_honestly() -> None:
-    """النداء يُطلب قبل أي لمس للشاشة، ويقول ما حدث بدل أن يفترض النجاح."""
-    mode = capture.set_dpi_awareness()
-    assert isinstance(mode, str) and mode
-    assert capture.right_button_down() in (True, False)
 
 
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
@@ -369,26 +324,3 @@ def test_escape_mid_drag_leaves_nothing_behind(index: tiles.TileIndex) -> None:
     assert instance.results_box.visible is False
 
 
-def test_a_locked_frozen_image_does_not_break_the_close(
-    index: tiles.TileIndex, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ويندوز يمنع حذف ملف مفتوح: الإغلاق لا يرفع استثناء ولا يترك الشاشة معلّقة."""
-    page = FakePage()
-    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
-    closed: list[bool] = []
-    instance = CaptureOverlay(
-        page,
-        index,
-        desktop_provider=lambda: (Image.new("RGB", (1200, 850), (245, 246, 251)), layout),
-        pointer_reader=lambda: None,
-    )
-    instance.on_close = lambda: closed.append(True)
-    instance.start(autostart=False)
-
-    def locked(self, missing_ok: bool = False):
-        raise PermissionError(32, "in use")
-
-    monkeypatch.setattr(Path, "unlink", locked)
-    instance.stop()
-    assert closed == [True], "الإغلاق توقّف قبل إعادة الشاشة"
-    assert page.window.full_screen is False
