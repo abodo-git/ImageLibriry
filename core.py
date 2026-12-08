@@ -727,6 +727,101 @@ def full_hash(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+# -- البصمة اللونية ---------------------------------------------------------
+
+# 4x4 خلية، كل خلية متوسط لونها في Lab: 48 بايت للصورة. شبكة مكانية لا
+# هيستوغرام عام، لأن السؤال «هل هاتان الصورتان تبدوان متشابهتين» يحتاج أن
+# يعرف أن الأزرق في اليسار والأحمر في اليمين، لا أن الصورة فيها أزرق وأحمر.
+COLOUR_GRID = 4
+COLOUR_BYTES = COLOUR_GRID * COLOUR_GRID * 3
+
+# المسافة جذر متوسط مربع الفرق في Lab (ΔE76) بين الخلايا. المقاسة على صور
+# الاختبار: نفس الصورة معاد ضغطها 1.0-3.5، صورتان مختلفتان 18-60. الحد
+# الافتراضي بينهما، ويُعرض للمستخدم ليغيّره بدل أن نخفي الرقم.
+COLOUR_THRESHOLD_DEFAULT = 10.0
+COLOUR_THRESHOLD_MIN = 2.0
+COLOUR_THRESHOLD_MAX = 40.0
+
+
+def _lab_of(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    """sRGB (0..255) إلى Lab بمرجع D65.
+
+    حسبتُها هنا بدل ``Image.convert("LAB")``: تحويل PIL يخزّن المحور a
+    بقيمة تنقلب عند الصفر (0 و255 لنفس اللون تقريباً)، فقرأتُ فرقاً 255 بين
+    صورتين متطابقتين. الحساب المباشر لا يخفي شيئاً.
+    """
+    channels = []
+    for value in rgb:
+        fraction = value / 255.0
+        channels.append(
+            fraction / 12.92 if fraction <= 0.04045 else ((fraction + 0.055) / 1.055) ** 2.4
+        )
+    red, green, blue = channels
+    x = (red * 0.4124 + green * 0.3576 + blue * 0.1805) / 0.95047
+    y = red * 0.2126 + green * 0.7152 + blue * 0.0722
+    z = (red * 0.0193 + green * 0.1192 + blue * 0.9505) / 1.08883
+
+    def curve(value: float) -> float:
+        return value ** (1 / 3) if value > 0.008856 else 7.787 * value + 16 / 116
+
+    fx, fy, fz = curve(x), curve(y), curve(z)
+    return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+
+
+def _lab_bytes(lab: tuple[float, float, float]) -> bytes:
+    """Lab إلى ثلاث بايتات: L من 0..100، وa وb من -128..127 بإزاحة 128."""
+    lightness, green_red, blue_yellow = lab
+    return bytes(
+        (
+            max(0, min(255, round(lightness * 255 / 100))),
+            max(0, min(255, round(green_red + 128))),
+            max(0, min(255, round(blue_yellow + 128))),
+        )
+    )
+
+
+def colour_signature(path: Path) -> bytes | None:
+    """بصمة لونية للصورة: 4x4 متوسط اللون في Lab، أو None إن تعذّرت القراءة.
+
+    ``draft`` يجعل JPEG يفكّ نفسه بحجم صغير من البداية بدل فكّ 48 ميغابكسل
+    ثم تصغيرها: الفرق عشرات المللي ثانية لكل صورة، ورقم يتكرر مع كل صورة
+    في مكتبة.
+    """
+    try:
+        with open_photo(path) as handle, Image.open(handle) as image:
+            image.draft("RGB", (64, 64))
+            small = image.convert("RGB").resize(
+                (COLOUR_GRID, COLOUR_GRID), Image.Resampling.BOX
+            )
+            cells = [
+                small.getpixel((column, row))
+                for row in range(COLOUR_GRID)
+                for column in range(COLOUR_GRID)
+            ]
+    except Exception:
+        return None
+    return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells)
+
+
+def colour_distance(left: bytes | None, right: bytes | None) -> float:
+    """مسافة بصرية بين بصمتين، أو لا نهاية إن غابت إحداهما.
+
+    L مقيسة 0..255 في هذه البصمة، فتُحوَّل إلى 0..100 قبل الطرح حتى لا
+    تطغى الإضاءة على اللون.
+    """
+    if not left or not right:
+        return math.inf
+    if len(left) != COLOUR_BYTES or len(right) != COLOUR_BYTES:
+        return math.inf
+    total = 0.0
+    for index in range(0, COLOUR_BYTES, 3):
+        lightness = (left[index] - right[index]) * (100.0 / 255.0)
+        green_red = (left[index + 1] - 128) - (right[index + 1] - 128)
+        blue_yellow = (left[index + 2] - 128) - (right[index + 2] - 128)
+        total += lightness * lightness + green_red * green_red + blue_yellow * blue_yellow
+    return math.sqrt(total / (COLOUR_BYTES // 3))
+
+
 def card_path_of(thumb_path: Path | None) -> Path | None:
     """مسار مصغرة البطاقة المشتقة من مصغرة الصورة، أو None."""
     if thumb_path is None:
@@ -1400,6 +1495,8 @@ class Library:
                     size=stat.st_size,
                     mtime=stat.st_mtime,
                     time_known=time_known,
+                    # مرة واحدة عند الإضافة: البحث اللوني لا يفتح الصور بعدها.
+                    colour=colour_signature(destination),
                 )
                 self.conn.commit()
             except (OSError, ValueError, sqlite3.Error) as error:
@@ -1575,6 +1672,11 @@ class Library:
             # خُزّن على 00:00:00 نعدّه مجهولاً، وهذا أوضح من ادّعاء معرفته.
             conn.execute("UPDATE items SET time_known = 0 WHERE date LIKE '% 00:00:00'")
             conn.commit()
+        if "colour" not in columns:
+            # لا تُحسب هنا: مكتبة فيها آلاف الصور كانت ستُجمّد الإقلاع.
+            # العمود يُضاف فارغاً، والحساب يجري في الخلف مرة واحدة.
+            conn.execute("ALTER TABLE items ADD COLUMN colour BLOB")
+            conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
             rows = list(conn.execute("SELECT rel_path FROM items"))
@@ -1583,6 +1685,78 @@ class Library:
                 [(folder_of(row["rel_path"]), row["rel_path"]) for row in rows],
             )
             conn.commit()
+
+    def colour_of(self, rel_path: str) -> bytes | None:
+        """البصمة اللونية لصورة، أو None إن لم تُحسب بعد."""
+        row = self.conn.execute(
+            "SELECT colour FROM items WHERE rel_path = ?", (rel_path,)
+        ).fetchone()
+        return None if row is None else row["colour"]
+
+    def similar_by_colour(
+        self,
+        rel_path: str,
+        *,
+        threshold: float = COLOUR_THRESHOLD_DEFAULT,
+        limit: int = 24,
+    ) -> list[tuple[str, float]]:
+        """الصور التي تشبه هذه لونياً، الأقرب أولاً.
+
+        لا تفتح صورة: تقرأ البصمات المخزّنة فقط، فالسؤال عن صورة في مكتبة
+        فيها مئة ألف صورة لا يعني قراءة مئة ألف ملف. صورة بلا بصمة لا تظهر
+        في النتائج ولا تُسقط السؤال - تُحسب في الخلف وتظهر في المرة القادمة.
+        """
+        base = self.colour_of(rel_path)
+        if base is None:
+            return []
+        scored: list[tuple[str, float]] = []
+        for row in self.conn.execute(
+            "SELECT rel_path, colour FROM items WHERE colour IS NOT NULL AND rel_path != ?",
+            (rel_path,),
+        ):
+            distance = colour_distance(base, row["colour"])
+            if distance <= threshold:
+                scored.append((row["rel_path"], distance))
+        scored.sort(key=lambda pair: pair[1])
+        return scored[:limit]
+
+    def fill_missing_colours(
+        self,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        limit: int | None = None,
+    ) -> int:
+        """يحسب البصمة اللونية لكل صورة لا بصمة لها، ويعيد كم صورة أُكملت.
+
+        يُنادى في الخلف: أول تشغيل على مكتبة قائمة يقرأ كل صورة فيها مرة
+        واحدة، وبعدها لا يُقرأ شيء. صورة تعذّرت قراءتها تبقى بلا بصمة
+        وتُحاول في المرة القادمة، ولا تُحسب خطأً بصورة لا تشبه شيئاً.
+        """
+        query = "SELECT rel_path FROM items WHERE colour IS NULL ORDER BY date DESC"
+        if limit:
+            query += f" LIMIT {int(limit)}"
+        rows = list(self.conn.execute(query))
+        total = len(rows)
+        filled = 0
+        for index, row in enumerate(rows):
+            if should_stop is not None and should_stop():
+                break
+            rel_path = row["rel_path"]
+            if progress is not None:
+                progress(index, total, Path(rel_path).name)
+            path = self.data_dir / rel_path
+            if not path.exists():
+                continue
+            signature = colour_signature(path)
+            if signature is None:
+                continue
+            self.conn.execute(
+                "UPDATE items SET colour = ? WHERE rel_path = ?", (signature, rel_path)
+            )
+            filled += 1
+        self.conn.commit()
+        return filled
 
     def close(self) -> None:
         """يغلق كل اتصالات الفهرس (الاختبارات، وعند إغلاق التطبيق)."""
@@ -1804,13 +1978,22 @@ class Library:
         mtime: float = 0.0,
         status: str = "ok",
         time_known: bool = True,
+        colour: bytes | None = None,
     ) -> None:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        if colour is None:
+            # INSERT OR REPLACE يكتب الصف كاملاً: إعادة مسح المكتبة كانت
+            # ستمحو البصمة اللونية لكل صورة وتعيد حسابها من جديد.
+            existing = self.conn.execute(
+                "SELECT colour FROM items WHERE rel_path = ?", (rel_path,)
+            ).fetchone()
+            if existing is not None:
+                colour = existing["colour"]
         self.conn.execute(
             "INSERT OR REPLACE INTO items("
             "rel_path, folder, name, date, thumb, crop, content_hash, size, mtime,"
-            " status, time_known, added_at, updated_at) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, time_known, added_at, updated_at, colour) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 rel_path,
                 folder_of(rel_path),
@@ -1825,6 +2008,7 @@ class Library:
                 1 if time_known else 0,
                 now,
                 now,
+                colour,
             ),
         )
 
