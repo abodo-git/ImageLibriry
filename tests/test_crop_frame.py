@@ -131,10 +131,10 @@ def test_zoom_keeps_the_frame_centre_where_it_was(tmp_path: Path) -> None:
         instance._draw(refresh=False)
         anchor = ((0.1 + 0.35) / 2, (0.1 + 0.45) / 2)
         before = instance._screen_point(*anchor)
-        instance._zoom_by(2.0)
+        instance._zoom_in()
         after = instance._screen_point(*anchor)
         assert abs(before[0] - after[0]) < 1e-6 and abs(before[1] - after[1]) < 1e-6
-        assert instance._zoom == 2.0
+        assert instance._zoom == 1.25
     finally:
         library.close()
 

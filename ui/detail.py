@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import flet as ft
+from PIL import Image
 
 import core
 from core import (
@@ -20,10 +21,22 @@ from ui.theme import (
     MUTED,
     TEXT,
 )
+from ui.zoom import ZoomPane
 
 
-class DetailScreen(ScreenBase):
+class DetailScreen(ZoomPane, ScreenBase):
     """شاشة التفاصيل وما يفتح منها: التسمية، الحذف، النقل، وربط التكرار."""
+
+    # ارتفاع محفوظ أسفل الصورة: سطر العنوان، سطر التحذير إن وُجد، صف التكبير،
+    # وبطاقة المعلومات بأزرارها. الصورة تأخذ ما بقي، فلا تدفع الأزرار خارج
+    # النافذة على شاشة قصيرة.
+    DETAIL_RESERVED_HEIGHT = 420
+
+    # آخر موضع للمؤشر على الصورة، ونقطة بداية السحب: تُعلن هنا لأن الشاشة
+    # تُعاد بناؤها عند وصول المعاينة، فالحالة لا تُفترض موجودة.
+    _detail_pointer: tuple[float, float] | None = None
+    _detail_drag_from: tuple[float, float] | None = None
+    _detail_drag_offset: tuple[float, float] = (0.0, 0.0)
 
     def show_detail(self, entry: Entry) -> None:
         self.current = entry
@@ -258,25 +271,188 @@ class DetailScreen(ScreenBase):
 
         self.root.content = self._page_shell(
             self._back_row("تفاصيل الصورة", back),
-            ft.Container(
-                expand=True,
-                bgcolor="#0B1220",
-                border_radius=18,
-                padding=8,
-                alignment=ft.Alignment.CENTER,
-                content=ft.Image(
-                    src=preview_src,
-                    fit=ft.BoxFit.CONTAIN,
-                    expand=True,
-                    error_content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=48, color="#475569"),
-                ),
-            ),
+            self._detail_viewport(entry, preview_src),
             *note,
+            self._detail_zoom_row(),
             info,
         )
+        self._draw_detail(refresh=False)
         self.page.update()
         if building:
             self._build_preview_in_background(entry)
+
+    # -- التكبير والتحريك ---------------------------------------------------
+
+    def _detail_fit_size(self, preview_src: str) -> tuple[int, int]:
+        """أكبر حجم للصورة داخل النافذة: عنده 1x، وما فوقه تكبير.
+
+        يُقرأ من رأس الملف لا من وحدات البكسل الكاملة: عرض 48 ميغابكسل كاملاً
+        على خيط الواجهة هو ما جُمّدت الشاشة بسببه من قبل.
+        """
+        page_width = getattr(self.page, "width", None) or 1200
+        page_height = getattr(self.page, "height", None) or 850
+        max_width = max(320, page_width - 100)
+        max_height = max(240, page_height - self.DETAIL_RESERVED_HEIGHT)
+        try:
+            with Image.open(preview_src) as image:
+                width, height = image.size
+        except Exception:
+            # صورة تالفة أو غير موجودة: المساحة تبقى، والرسالة تأتي من المعاينة
+            return (max_width, max_height)
+        if width <= 0 or height <= 0:
+            return (max_width, max_height)
+        scale = min(max_width / width, max_height / height, 1.0)
+        return (max(1, round(width * scale)), max(1, round(height * scale)))
+
+    def _detail_viewport(self, entry: Entry, preview_src: str) -> ft.Control:
+        """نافذة الصورة: صورة بحجمها على الشاشة داخل مساحة تقصّ ما يخرج منها.
+
+        التكبير عرض لا تعديل: الإحداثيات هنا بكسل شاشة، والملف والتصدير
+        والقصّ ما زالت على إحداثيات الصورة.
+        """
+        fit = self._detail_fit_size(preview_src)
+        same_photo = getattr(self, "_detail_view_entry", None) == entry.rel_path
+        zoom, offset = self._zoom, list(self._offset)
+        self._reset_zoom(fit, fit)
+        if same_photo:
+            # المعاينة الكاملة تصل في الخلف وتعيد رسم الشاشة: من كبّر أثناء
+            # الانتظار لا يعود إلى 1x حين تصل.
+            self._zoom = zoom
+            self._offset = offset
+            self._clamp_offset()
+        self._detail_view_entry = entry.rel_path
+        self._zoom_redraw = self._draw_detail
+        self._detail_pointer = None
+        self._detail_drag_from = None
+        self._detail_drag_offset = (0.0, 0.0)
+
+        self.detail_image = ft.Image(
+            src=preview_src,
+            fit=ft.BoxFit.FILL,
+            error_content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=48, color="#475569"),
+        )
+        self.detail_stack = ft.Stack(
+            [self.detail_image],
+            width=fit[0],
+            height=fit[1],
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        )
+        gesture = ft.GestureDetector(
+            content=self.detail_stack,
+            drag_interval=16,
+            on_pan_start=self._detail_pan_start,
+            on_pan_update=self._detail_pan_update,
+            on_pan_end=self._detail_pan_end,
+            on_scroll=self._detail_scroll,
+        )
+        return ft.Container(
+            expand=True,
+            bgcolor="#0B1220",
+            border_radius=18,
+            padding=8,
+            alignment=ft.Alignment.CENTER,
+            content=gesture,
+        )
+
+    def _detail_zoom_row(self) -> ft.Control:
+        """أزرار التكبير ومستواه مكتوباً: من كبّر يرى كم كبّر."""
+        self.detail_zoom_label = ft.Text("", size=12, color=MUTED)
+        self.detail_zoom_hint = ft.Text("", size=11, color=MUTED)
+        return ft.Row(
+            [
+                self.detail_zoom_label,
+                self.detail_zoom_hint,
+                ft.Container(expand=True),
+                ft.TextButton(
+                    "تصغير",
+                    icon=ft.Icons.ZOOM_OUT,
+                    tooltip="تصغير الصورة",
+                    on_click=self._detail_zoom_out,
+                ),
+                ft.TextButton(
+                    "تكبير",
+                    icon=ft.Icons.ZOOM_IN,
+                    tooltip="تكبير الصورة حول المؤشر، أو حول مركزها",
+                    on_click=self._detail_zoom_in,
+                ),
+                ft.TextButton(
+                    "ملء",
+                    icon=ft.Icons.FIT_SCREEN,
+                    tooltip="إرجاع الصورة إلى حجم النافذة",
+                    on_click=self._detail_zoom_fit,
+                ),
+            ],
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    def _detail_pan_start(self, event: ft.DragStartEvent) -> None:
+        position = event.local_position
+        self._detail_pointer = (position.x, position.y)
+        self._detail_drag_from = (position.x, position.y)
+        self._detail_drag_offset = (self._offset[0], self._offset[1])
+
+    def _detail_pan_update(self, event: ft.DragUpdateEvent) -> None:
+        start = getattr(self, "_detail_drag_from", None)
+        if start is None or self._zoom <= 1.0:
+            # عند 1x الصورة تساوي النافذة: لا شيء لتحريكه، والسحب لا يفعل شيئاً
+            return
+        position = event.local_position
+        self._detail_pointer = (position.x, position.y)
+        self._pan_to(
+            self._detail_drag_offset[0] + (position.x - start[0]),
+            self._detail_drag_offset[1] + (position.y - start[1]),
+        )
+
+    def _detail_pan_end(self, _event) -> None:
+        self._detail_drag_from = None
+
+    def _detail_scroll(self, event) -> None:
+        """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الصورة."""
+        delta = getattr(event, "scroll_delta_y", None)
+        if not delta:
+            return
+        x = getattr(event, "local_x", None)
+        y = getattr(event, "local_y", None)
+        if x is not None and y is not None:
+            self._detail_pointer = (x, y)
+        self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._detail_anchor())
+
+    def _detail_anchor(self) -> tuple[float, float]:
+        """ما تحت المؤشر يبقى تحت المؤشر: من كبّر على وجه يريد أن يبقى الوجه مكانه."""
+        point = getattr(self, "_detail_pointer", None)
+        if point is None:
+            return (0.5, 0.5)
+        return self._image_point(point[0], point[1])
+
+    def _detail_zoom_in(self, _event=None) -> None:
+        self._zoom_by(1.25, self._detail_anchor())
+
+    def _detail_zoom_out(self, _event=None) -> None:
+        self._zoom_by(1 / 1.25, self._detail_anchor())
+
+    def _detail_zoom_fit(self, _event=None) -> None:
+        self._reset_zoom_view()
+
+    def _draw_detail(self, refresh: bool = True) -> None:
+        image = getattr(self, "detail_image", None)
+        if image is None:
+            return
+        width, height = self._image_screen_size()
+        image.width = width
+        image.height = height
+        image.left = self._offset[0]
+        image.top = self._offset[1]
+        label = getattr(self, "detail_zoom_label", None)
+        if label is not None:
+            label.value = "×" + f"{self._zoom:.2f}".rstrip("0").rstrip(".")
+        hint = getattr(self, "detail_zoom_hint", None)
+        if hint is not None:
+            hint.value = "اسحب الصورة لتحريكها" if self._zoom > 1.0 else ""
+        if refresh:
+            for control in (image, label, hint):
+                if control is not None:
+                    control.update()
 
     def _build_preview_in_background(self, entry: Entry) -> None:
         """يبني المعاينة على خيط عمل، ويعيد الشاشة على الصورة الحقيقية.

@@ -5,11 +5,13 @@
 فراغ يظهر عند السحب، والتصغير إلى 1x يعيد الإزاحة إلى الصفر.
 
 ما يعرفه هذا الملف: الهندسة والتقييد والتكبير حول نقطة. وما لا يعرفه: الإطار
-والمقابض (في شاشة القص) وأزرار الشاشة (في كل شاشة). من يستعمله ينفّذ
-``_redraw`` و``_zoom_anchor``.
+والمقابض (في شاشة القص) وأزرار الشاشة (في كل شاشة). من يستعمله يضع
+``_zoom_redraw`` ويسمّي نقطة ارتكازه عند كل تكبير.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 
 class ZoomPane:
@@ -21,6 +23,9 @@ class ZoomPane:
     _offset: list[float] = [0.0, 0.0]
     _fit_size: tuple[int, int] = (1, 1)
     _viewport: tuple[int, int] = (1, 1)
+    # كل شاشة تضع دالة رسمها هنا. اسم الطريقة لا يكفي: الشاشتان تعيشان في
+    # الصنف نفسه، فطريقة واحدة باسم واحد كانت ستُحلّ لشاشة واحدة منهما.
+    _zoom_redraw: Callable[[], None] | None = None
 
     # -- حالة --------------------------------------------------------------
 
@@ -57,21 +62,22 @@ class ZoomPane:
         y = 0.0 if height <= view_height else max(view_height - height, min(0.0, y))
         self._offset = [x, y]
 
-    def _pan_by(self, dx: float, dy: float) -> None:
-        self._offset = [self._offset[0] + dx, self._offset[1] + dy]
+    def _pan_to(self, offset_x: float, offset_y: float) -> None:
+        """إزاحة مطلقة: كل سحب يحسبها من نقطة بدايته، فلا يتراكم خطأ التقييد."""
+        self._offset = [offset_x, offset_y]
         self._clamp_offset()
         self._redraw()
 
     # -- التكبير -----------------------------------------------------------
 
-    def _zoom_anchor(self) -> tuple[float, float]:
-        """النقطة التي يثبتها التكبير. من له إطار يثبت مركزه، ومن له مؤشر يثبته."""
-        return (0.5, 0.5)
+    def _zoom_to(self, zoom: float, anchor: tuple[float, float] | None = None) -> None:
+        """يكبّر مثبتاً نقطة الارتكاز في مكانها على الشاشة، لا مركز النافذة.
 
-    def _zoom_to(self, zoom: float) -> None:
-        """يكبّر مثبتاً نقطة الارتكاز في مكانها على الشاشة، لا مركز النافذة."""
+        ``anchor`` نقطة بإحداثيات الصورة (0..1): شاشة القص تعطي مركز إطارها،
+        وشاشة التفاصيل تعطي ما تحت المؤشر.
+        """
         zoom = max(1.0, min(self.ZOOM_MAX, zoom))
-        anchor_x_ratio, anchor_y_ratio = self._zoom_anchor()
+        anchor_x_ratio, anchor_y_ratio = anchor if anchor is not None else (0.5, 0.5)
         anchor_x, anchor_y = self._screen_point(anchor_x_ratio, anchor_y_ratio)
         self._zoom = zoom
         width, height = self._image_screen_size()
@@ -82,8 +88,8 @@ class ZoomPane:
         self._clamp_offset()
         self._redraw()
 
-    def _zoom_by(self, factor: float) -> None:
-        self._zoom_to(self._zoom * factor)
+    def _zoom_by(self, factor: float, anchor: tuple[float, float] | None = None) -> None:
+        self._zoom_to(self._zoom * factor, anchor)
 
     def _reset_zoom_view(self) -> None:
         """«ملء»: 1x بلا إزاحة."""
@@ -93,5 +99,9 @@ class ZoomPane:
 
     # -- ما ينفّذه المستعمل ------------------------------------------------
 
-    def _redraw(self) -> None:  # pragma: no cover - ينفّذه من يستعمل الصنف
-        raise NotImplementedError
+    def _redraw(self) -> None:
+        """يرسم ما تغيّر. شاشة تستعمل الصنف ولم تضع ``_zoom_redraw`` خطأ برمجي."""
+        redraw = self._zoom_redraw
+        if redraw is None:
+            raise NotImplementedError("الشاشة التي تستعمل ZoomPane تضع _zoom_redraw")
+        redraw()

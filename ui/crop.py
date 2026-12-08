@@ -78,6 +78,7 @@ class CropScreen(ZoomPane, ScreenBase):
         # الإطار يُحفظ بإحداثيات الصورة (0..1)، لا بإحداثيات الشاشة: التكبير
         # يغيّر حجم الصورة على الشاشة ولا يجوز أن يغيّر ما سيُقص.
         self._reset_zoom((display_width, display_height), (display_width, display_height))
+        self._zoom_redraw = self._draw
         self._box = (0.0, 0.0, 1.0, 1.0)
         self._mode = "none"
         self._edge = ""
@@ -199,13 +200,13 @@ class CropScreen(ZoomPane, ScreenBase):
                         "تصغير",
                         icon=ft.Icons.ZOOM_OUT,
                         tooltip="تصغير الصورة داخل الإطار",
-                        on_click=lambda _event: self._zoom_by(1 / 1.25),
+                        on_click=self._zoom_out,
                     ),
                     ft.TextButton(
                         "تكبير",
                         icon=ft.Icons.ZOOM_IN,
                         tooltip="تكبير الصورة داخل الإطار",
-                        on_click=lambda _event: self._zoom_by(1.25),
+                        on_click=self._zoom_in,
                     ),
                     ft.TextButton(
                         "ملء",
@@ -291,12 +292,15 @@ class CropScreen(ZoomPane, ScreenBase):
 
     # -- الهندسة: إحداثيات الصورة والشاشة ---------------------------------
 
-    def _zoom_anchor(self) -> tuple[float, float]:
+    def _box_centre(self) -> tuple[float, float]:
         """التكبير يثبت مركز الإطار، لا مركز النافذة."""
         return ((self._box[0] + self._box[2]) / 2, (self._box[1] + self._box[3]) / 2)
 
-    def _redraw(self) -> None:
-        self._draw()
+    def _zoom_in(self, _event=None) -> None:
+        self._zoom_by(1.25, self._box_centre())
+
+    def _zoom_out(self, _event=None) -> None:
+        self._zoom_by(1 / 1.25, self._box_centre())
 
     # -- الرسم -------------------------------------------------------------
 
@@ -400,10 +404,10 @@ class CropScreen(ZoomPane, ScreenBase):
     def _crop_pan_update(self, event: ft.DragUpdateEvent) -> None:
         position = event.local_position
         if self._mode == "pan":
-            self._offset[0] = self._start_offset[0] + (position.x - self._start_pointer[0])
-            self._offset[1] = self._start_offset[1] + (position.y - self._start_pointer[1])
-            self._clamp_offset()
-            self._draw()
+            self._pan_to(
+                self._start_offset[0] + (position.x - self._start_pointer[0]),
+                self._start_offset[1] + (position.y - self._start_pointer[1]),
+            )
             return
         if self._mode == "move":
             anchor = self._image_point(*self._start_pointer)
