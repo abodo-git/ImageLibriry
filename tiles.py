@@ -1,0 +1,352 @@
+"""فهرس البلاطات: أي صورة في المكتبة تحتوي هذه المنطقة من الشاشة؟
+
+المنطقة المقتطعة قد تكون الصورة كاملة أو نصفها أو ربعها، ولا نعرف أيها.
+لذلك تُوصَف كل صورة على أربعة مستويات: بلاطة تساوي الصورة كلها (موضع واحد)،
+نصفها (3x3 مواضع)، ثلثها (5x5)، ربعها (7x7) - 84 بلاطة، 8 بايت لكل بلاطة
+(dHash 64 بت). البلاطة تتحرك نصف عرضها في كل خطوة، فتُصيب المنطقة أينما وقعت.
+
+dHash وحده يقبل ما لا يشبه: لونان متقاربان يعطيان البصمة نفسها. لذلك كل
+مرشّح يُتحقق منه بارتباط بيرسون على مستطيل البلاطة في المصغرة، ولا يُعرض إلا
+بما فوق 0.85. والنتيجة تحمل نسبة الصورة التي طابقت، لأن أصغر ما يمكن البحث
+به ربع الصورة.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+from collections.abc import Iterable
+from datetime import datetime
+from pathlib import Path
+from typing import NamedTuple
+
+from PIL import Image, ImageOps
+
+# نسبة ضلع البلاطة إلى ضلع الصورة. الأربعة معاً تعطي 84 موضعاً.
+LEVELS = (1.0, 0.5, 1.0 / 3.0, 0.25)
+TILES_PER_PHOTO = 84
+HASH_BYTES = 8
+MASK64 = (1 << 64) - 1
+SIGN64 = 1 << 63
+MATCH_BITS = 12
+VERIFY_R = 0.85
+VERIFY_SIZE = 32
+# أصغر نسبة من الصورة يمكن أن تُطابق: مستوى الربع، ناقص هامش التحقق.
+SMALLEST_SHARE = LEVELS[-1]
+# أقصى ضلع للصورة التي تُحسب منها البلاطات: أكبر من المصغرة الكاملة، وأصغر
+# من أن يكلّف فكّ ترميز صورة كاملة لكل صورة في المكتبة.
+FIT_SOURCE = 640
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tiles (
+    rel_path TEXT NOT NULL,
+    level    INTEGER NOT NULL,
+    pos      INTEGER NOT NULL,
+    hash     INTEGER NOT NULL,
+    PRIMARY KEY (rel_path, level, pos)
+);
+CREATE INDEX IF NOT EXISTS tiles_level ON tiles(level, hash);
+CREATE TABLE IF NOT EXISTS tile_index_state (
+    rel_path TEXT PRIMARY KEY,
+    mtime    REAL NOT NULL,
+    at       TEXT NOT NULL
+);
+"""
+
+
+def _open_rgb(path: Path) -> Image.Image | None:
+    try:
+        with Image.open(path) as opened:
+            return opened.convert("RGB")
+    except OSError:
+        return None
+
+
+class RegionMatch(NamedTuple):
+    """صورة طابقت المنطقة، وكم من الصورة طابق، ومدى التطابق."""
+
+    rel_path: str
+    level: int
+    distance: int
+    correlation: float
+    share: float
+
+    @property
+    def percent(self) -> int:
+        """نسبة الصورة التي غطّتها المنطقة، مقرّبة للأعلى."""
+        return max(1, min(100, math.ceil(self.share * 100)))
+
+
+def level_positions(fraction: float) -> int:
+    """عدد المواضع في كل اتجاه لمستوى: البلاطة تخطو نصف عرضها."""
+    return max(1, round(2 / fraction) - 1)
+
+
+def level_boxes(fraction: float) -> list[tuple[float, float, float, float]]:
+    """مستطيلات المستوى بإحداثيات نسبية (0..1): يسار، أعلى، يمين، أسفل."""
+    count = level_positions(fraction)
+    step = 0.0 if count == 1 else (1.0 - fraction) / (count - 1)
+    boxes: list[tuple[float, float, float, float]] = []
+    for row in range(count):
+        for col in range(count):
+            left = col * step
+            top = row * step
+            boxes.append((left, top, left + fraction, top + fraction))
+    return boxes
+
+
+def all_levels() -> list[tuple[float, list[tuple[float, float, float, float]]]]:
+    return [(fraction, level_boxes(fraction)) for fraction in LEVELS]
+
+
+def tile_count() -> int:
+    return sum(len(boxes) for _fraction, boxes in all_levels())
+
+
+def pixel_box(
+    box: tuple[float, float, float, float], width: int, height: int
+) -> tuple[int, int, int, int]:
+    left, top, right, bottom = box
+    return (
+        max(0, min(width - 1, round(left * width))),
+        max(0, min(height - 1, round(top * height))),
+        max(1, min(width, round(right * width))),
+        max(1, min(height, round(bottom * height))),
+    )
+
+
+def dhash(image: Image.Image) -> int:
+    """بصمة 64 بت: كل بت يقارن بكسلين متجاورين في صورة 9x8 رمادية."""
+    grey = ImageOps.grayscale(image).resize((9, 8), Image.Resampling.BILINEAR)
+    pixels = list(grey.tobytes())
+    value = 0
+    for row in range(8):
+        offset = row * 9
+        for col in range(8):
+            value = (value << 1) | (1 if pixels[offset + col] < pixels[offset + col + 1] else 0)
+    return value
+
+
+def to_db(value: int) -> int:
+    """SQLite تخزّن أعداداً موقّعة 64 بت؛ البصمة غير موقّعة، فتُزاح عند الحفظ."""
+    return value - (1 << 64) if value >= SIGN64 else value
+
+
+def from_db(value: int) -> int:
+    return int(value) & MASK64
+
+
+def distance(left: int, right: int) -> int:
+    return (left ^ right).bit_count()
+
+
+def tile_hashes(image: Image.Image) -> list[tuple[int, int, int]]:
+    """(مستوى، موضع، بصمة) لكل بلاطة في الصورة: 84 صفاً."""
+    width, height = image.size
+    found: list[tuple[int, int, int]] = []
+    for index, (_fraction, boxes) in enumerate(all_levels()):
+        for position, box in enumerate(boxes):
+            piece = image.crop(pixel_box(box, width, height))
+            found.append((index, position, dhash(piece)))
+    return found
+
+
+def pearson(left: Image.Image, right: Image.Image) -> float:
+    """ارتباط بيرسون على صورتين رماديتين بنفس المقاس. -1..1."""
+    a = list(ImageOps.grayscale(left).resize((VERIFY_SIZE, VERIFY_SIZE)).tobytes())
+    b = list(ImageOps.grayscale(right).resize((VERIFY_SIZE, VERIFY_SIZE)).tobytes())
+    count = len(a)
+    mean_a = sum(a) / count
+    mean_b = sum(b) / count
+    covariance = 0.0
+    variance_a = 0.0
+    variance_b = 0.0
+    for x, y in zip(a, b, strict=True):
+        dx = x - mean_a
+        dy = y - mean_b
+        covariance += dx * dy
+        variance_a += dx * dx
+        variance_b += dy * dy
+    if variance_a <= 0.0 or variance_b <= 0.0:
+        return 0.0
+    return covariance / math.sqrt(variance_a * variance_b)
+
+
+def region_is_flat(image: Image.Image) -> bool:
+    """منطقة لون واحد: لا شيء يُقارن، والمقارنة ستعطي كل الصور متساوية."""
+    grey = ImageOps.grayscale(image).resize((VERIFY_SIZE, VERIFY_SIZE))
+    values = list(grey.tobytes())
+    mean = sum(values) / len(values)
+    variance = sum((value - mean) ** 2 for value in values) / len(values)
+    return variance < 4.0
+
+
+class TileIndex:
+    """فهرس البلاطات داخل قاعدة المكتبة نفسها، بلا خدمة ولا ملف آخر."""
+
+    def __init__(self, library) -> None:
+        self.library = library
+        self.conn: sqlite3.Connection = library.conn
+        self.conn.executescript(_SCHEMA)
+        self.conn.commit()
+
+    # ---- البناء -------------------------------------------------------
+    def _source_image(self, rel_path: str) -> Image.Image | None:
+        """صورة تُقاس عليها البلاطات، بنسبة الصورة نفسها لا مقصوصة.
+
+        الأصل أولاً مصغّراً: هو النسبة الحقيقية دائماً. ثم المصغرة الكاملة،
+        وأخيراً المربعة: المربعة تقصّ الجوانب فتزحزح كل بلاطة عن موضعها
+        الحقيقي، فلا تُستعمل إلا إذا لم يبق غيرها.
+        """
+        original = self.library.data_dir / rel_path
+        if original.exists():
+            loaded = _open_rgb(original)
+            if loaded is not None:
+                loaded.thumbnail((FIT_SOURCE, FIT_SOURCE))
+                return loaded
+        fit = self.library.fit_thumbnail_path_for(rel_path)
+        if fit.exists():
+            loaded = _open_rgb(fit)
+            if loaded is not None:
+                return loaded
+        square = self.library.thumbnail_path_for(rel_path)
+        if square.exists():
+            return _open_rgb(square)
+        return None
+
+    def _mtime_of(self, rel_path: str) -> float:
+        row = self.conn.execute(
+            "SELECT mtime FROM items WHERE rel_path = ?", (rel_path,)
+        ).fetchone()
+        return float(row[0]) if row and row[0] is not None else 0.0
+
+    def indexed(self, rel_path: str) -> bool:
+        row = self.conn.execute(
+            "SELECT mtime FROM tile_index_state WHERE rel_path = ?", (rel_path,)
+        ).fetchone()
+        return bool(row) and abs(float(row[0]) - self._mtime_of(rel_path)) < 1e-6
+
+    def pending(self, limit: int | None = None) -> list[str]:
+        sql = (
+            "SELECT i.rel_path FROM items i"
+            " LEFT JOIN tile_index_state s ON s.rel_path = i.rel_path"
+            " WHERE i.status = 'ok' AND (s.rel_path IS NULL OR s.mtime <> i.mtime)"
+            " ORDER BY i.rel_path"
+        )
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        return [row[0] for row in self.conn.execute(sql)]
+
+    def index_one(self, rel_path: str) -> bool:
+        image = self._source_image(rel_path)
+        if image is None:
+            return False
+        hashes = tile_hashes(image)
+        stamp = datetime.now().isoformat(timespec="seconds")
+        with self.conn:
+            self.conn.execute("DELETE FROM tiles WHERE rel_path = ?", (rel_path,))
+            self.conn.executemany(
+                "INSERT INTO tiles(rel_path, level, pos, hash) VALUES(?, ?, ?, ?)",
+                [(rel_path, level, pos, to_db(value)) for level, pos, value in hashes],
+            )
+            self.conn.execute(
+                "INSERT INTO tile_index_state(rel_path, mtime, at) VALUES(?, ?, ?)"
+                " ON CONFLICT(rel_path) DO UPDATE SET mtime = excluded.mtime, at = excluded.at",
+                (rel_path, self._mtime_of(rel_path), stamp),
+            )
+        return True
+
+    def index_all(self, limit: int | None = None, progress=None) -> tuple[int, int]:
+        """يفهرس المعلّق كله. يعيد (عدد المفهرس، عدد المتبقي)."""
+        done = 0
+        for rel_path in self.pending(limit):
+            if self.index_one(rel_path):
+                done += 1
+            if progress is not None:
+                progress(done)
+        return done, len(self.pending())
+
+    def count(self) -> int:
+        return int(self.conn.execute("SELECT count(*) FROM tiles").fetchone()[0])
+
+    def photos(self) -> int:
+        return int(self.conn.execute("SELECT count(DISTINCT rel_path) FROM tiles").fetchone()[0])
+
+    # ---- البحث --------------------------------------------------------
+    def search(
+        self,
+        region: Image.Image,
+        *,
+        bits: int = MATCH_BITS,
+        verify_r: float = VERIFY_R,
+        limit: int = 24,
+    ) -> list[RegionMatch]:
+        """الصور التي تحتوي المنطقة، الأقرب أولاً.
+
+        المسح يقرأ البلاطات كلها لأن Hamming لا يُفهرَس في SQLite؛ لذلك
+        يعمل في الخلفية لا داخل الرسم. التحقق هو ما يمنع قبول ما لا يشبه.
+        """
+        query = dhash(region)
+        # لكل صورة أفضل ثلاثة مواضع: السحب اليدوي لا يطابق حدّ البلاطة تماماً،
+        # فالتحقق يجرب أكثر من مستطيل ويأخذ أفضل ارتباط.
+        best: dict[str, list[tuple[int, int, int]]] = {}
+        cursor = self.conn.execute("SELECT level, pos, hash, rel_path FROM tiles")
+        for level, pos, value, rel_path in cursor:
+            gap = distance(query, from_db(int(value)))
+            if gap > bits:
+                continue
+            found = best.setdefault(rel_path, [])
+            found.append((gap, level, pos))
+            if len(found) > 3:
+                found.sort()
+                del found[3:]
+        if not best:
+            return []
+        ordered = sorted(
+            ((rel_path, min(hits)[0]) for rel_path, hits in best.items()),
+            key=lambda item: item[1],
+        )
+        matches: list[RegionMatch] = []
+        for rel_path, _gap in ordered[: max(limit * 4, limit)]:
+            checked = self._verify(region, rel_path, sorted(best[rel_path]))
+            if checked is not None:
+                matches.append(checked)
+            if len(matches) >= limit:
+                break
+        matches.sort(key=lambda match: (-match.share, match.distance))
+        return matches
+
+    def _verify(
+        self, region: Image.Image, rel_path: str, hits: list[tuple[int, int, int]]
+    ) -> RegionMatch | None:
+        """أفضل ارتباط بين المنطقة وأي مستطيل بلاطة في هذه الصورة."""
+        image = self._source_image(rel_path)
+        if image is None:
+            return None
+        width, height = image.size
+        levels = all_levels()
+        best: RegionMatch | None = None
+        for gap, level, pos in hits:
+            boxes = levels[level][1]
+            if pos >= len(boxes):
+                continue
+            piece = image.crop(pixel_box(boxes[pos], width, height))
+            correlation = pearson(region, piece)
+            if correlation < VERIFY_R:
+                continue
+            candidate = RegionMatch(
+                rel_path=rel_path,
+                level=level,
+                distance=gap,
+                correlation=correlation,
+                share=LEVELS[level],
+            )
+            if best is None or candidate.correlation > best.correlation:
+                best = candidate
+        return best
+
+    def forget(self, rel_paths: Iterable[str]) -> None:
+        with self.conn:
+            for rel_path in rel_paths:
+                self.conn.execute("DELETE FROM tiles WHERE rel_path = ?", (rel_path,))
+                self.conn.execute("DELETE FROM tile_index_state WHERE rel_path = ?", (rel_path,))
