@@ -239,3 +239,30 @@ def test_the_corrupt_report_does_not_look_like_a_housekeeping_note(
     finally:
         instance.thumbs.stop()
         library.close()
+
+
+def test_a_transient_line_never_pushes_the_corruption_report_down(
+    tmp_path: Path,
+) -> None:
+    """الترتيب في الشريط يعني شيئاً: ما يطلب عملاً يعلو ما يصف عملاً جارياً.
+
+    قيس في إطار من الشاشة الحقيقية: سطر حساب البصمة كان فوق تقرير الفهرس
+    التالف، فالسطر الذي يزول وحده يزحزح التقرير الذي يحتاج قراراً. الحد الذي
+    يحميه هذا الاختبار هو هذا وحده: الجاري لا يسبق تقرير التلف. الأحداث
+    الأخرى تبقى بترتيب وقوعها.
+    """
+    root = library_with_one_photo(tmp_path)
+    break_index(root)
+    library = Library(root=root, scan_now=True)
+    instance = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+    # بعد إنشاء التطبيق: حساب الخلفية على صورة واحدة ينتهي فيمحو الحالة
+    instance.thumbs.stop()
+    library.colour_backfill = (0, 2)
+    try:
+        rows = [texts(alert) for alert in instance._build_alerts()]
+        corrupt = next(index for index, row in enumerate(rows) if "تالف" in row)
+        running = next(index for index, row in enumerate(rows) if "بصمة" in row)
+        assert corrupt < running, "سطر الجاري سبق تقرير التلف"
+    finally:
+        instance.thumbs.stop()
+        library.close()
