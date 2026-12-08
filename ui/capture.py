@@ -34,12 +34,7 @@ HIDE_CONFIRM_SECONDS = 2.0
 WATCHDOG_SECONDS = 15.0
 # أشفّ لون لا يمرّ منه الفأر إلى ما تحته: ألفا 1 من 255 لا يُرى، لكنه ليس صفراً.
 CAPTURE_CLEAR = "#01000000"
-UNIFORM_SPREAD = 1.0
 PREPARING = "أجهّز الشاشة…"
-UNIFORM_FAILURE = (
-    "الصورة المأخوذة لون واحد، فلم أبحث بها. "
-    "قد تكون الطبقة لم تغب عن الشاشة. جرّب مرة أخرى."
-)
 WATCHDOG_NOTE = "لم يكتمل البحث في وقته، فأُغلق الالتقاط. جرّب مرة أخرى."
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
 # علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
@@ -558,17 +553,6 @@ class CaptureOverlay:
         )
         self._grab_thread.start()
 
-    @staticmethod
-    def _is_uniform(shot: Any) -> bool:
-        """صورة بلون واحد: ما ظهر فيها سطح المكتب، أو لم يبقَ فيها شيء."""
-        try:
-            from PIL import ImageStat
-
-            stat = ImageStat.Stat(shot.convert("RGB"))
-            return bool(sum(stat.stddev) / 3 < UNIFORM_SPREAD)
-        except Exception:  # noqa: BLE001 - لا نحكم بما لم نستطع قياسه
-            return False
-
     def _grab_region(
         self, window, rect: capture.Rect, hidden: threading.Event | None = None
     ) -> None:
@@ -579,22 +563,13 @@ class CaptureOverlay:
         started = time.monotonic()
         shot = None
         failure = ""
-        for attempt in (1, 2):
-            try:
-                shot = self.region_grabber(rect)
-                failure = ""
-            except capture.CaptureError as error:
-                shot, failure = None, error.message
-            except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
-                shot, failure = None, str(error)
-            if shot is None or not self._is_uniform(shot):
-                break
-            if attempt == 1:
-                # لون واحد: غالباً لم تغب الطبقة بعد. مهلة أطول ومحاولة أخيرة.
-                self._log("event", "grab_uniform_retry", attempt=attempt)
-                time.sleep(HIDE_SETTLE_SECONDS)
-        if shot is not None and self._is_uniform(shot):
-            shot, failure = None, UNIFORM_FAILURE
+        try:
+            shot = self.region_grabber(rect)
+        except capture.CaptureError as error:
+            failure = error.message
+        except Exception as error:  # noqa: BLE001 - كل فشل نظام سبب واحد
+            failure = str(error)
+        # لون واحد معلومة تُسجَّل لا حكم: منطقة بيضاء فارغة التقاط صحيح.
         self._log(
             "step",
             "grab",
@@ -659,12 +634,14 @@ class CaptureOverlay:
         layout = self.layout
         if layout is None:
             return
+        search_started = time.monotonic()
         outcome = capture.capture_and_search(
             layout, rect, self.index, grabber=grabber, indexing=self.indexing()
         )
         self._log(
             "step",
             "search",
+            seconds=time.monotonic() - search_started,
             count=len(outcome.matches),
             ok=outcome.state == "found",
             detail=f"state={outcome.state}",

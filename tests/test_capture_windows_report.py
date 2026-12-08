@@ -38,33 +38,38 @@ def drag(instance: CaptureOverlay, rect: capture.Rect) -> None:
     settle(instance)
 
 
-def test_a_uniform_grab_is_a_failure_that_closes_the_overlay(index) -> None:
-    """الصورة البيضاء لا يُبحث بها، والطبقة تُغلق بجملة تصل."""
+def test_a_blank_region_is_a_flat_result_that_still_closes(index) -> None:
+    """منطقة بيضاء التقاط صحيح: لا يُعاد ولا يُرفض فشلاً، تُعرض جملة «لون واحد»."""
     desktop, rect = desktop_with(patterned(1))
     white = Image.new("RGB", (rect.width, rect.height), (255, 255, 255))
-    instance = overlay_for(index, desktop, lambda: None, region_grabber=lambda _r: white)
+    calls: list[int] = []
+
+    def grabber(_r):
+        calls.append(1)
+        return white
+
+    instance = overlay_for(index, desktop, lambda: None, region_grabber=grabber)
+    closed: list[bool] = []
+    instance.on_close = lambda: closed.append(True)
+    drag(instance, rect)
+    assert calls == [1], "أُعيد التصوير لمجرد أن المنطقة بيضاء"
+    assert closed == [True]
+    assert instance.close_note == capture.CaptureError.MESSAGES["flat"]
+
+
+def test_no_match_closes_the_overlay_with_its_sentence(index) -> None:
+    """الحالة نفسها في سجله الثاني: بحث بلا تطابق، ثم لا شيء يُغلق."""
+    desktop, rect = desktop_with(patterned(1))
+    busy = Image.effect_noise((rect.width, rect.height), 60).convert("RGB")
+    instance = overlay_for(index, desktop, lambda: None, region_grabber=lambda _r: busy)
     closed: list[bool] = []
     instance.on_close = lambda: closed.append(True)
     drag(instance, rect)
     assert closed == [True]
-    assert "لون واحد" in instance.close_note
-
-
-def test_a_grab_that_is_uniform_once_is_retried_after_the_layer_goes(index) -> None:
-    desktop, rect = desktop_with(patterned(1))
-    calls: list[int] = []
-    white = Image.new("RGB", (rect.width, rect.height), (255, 255, 255))
-
-    def grabber(r):
-        calls.append(1)
-        if len(calls) == 1:
-            return white
-        return desktop.crop((r.left, r.top, r.right, r.bottom))
-
-    instance = overlay_for(index, desktop, lambda: None, region_grabber=grabber)
-    drag(instance, rect)
-    assert len(calls) == 2
-    assert instance.close_note == "" or "لون واحد" not in instance.close_note
+    assert instance.close_note in {
+        capture.CaptureError.MESSAGES["no_match"],
+        capture.CaptureError.MESSAGES["flat"],
+    }
 
 
 def test_the_window_is_hidden_on_the_ui_thread_before_the_grab(index) -> None:

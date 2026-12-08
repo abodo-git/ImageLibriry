@@ -19,7 +19,7 @@ from test_tiles import patterned
 import capture
 import tiles
 from core import Library
-from ui.capture import UNIFORM_FAILURE, CaptureOverlay, share_text
+from ui.capture import CaptureOverlay, share_text
 
 
 @pytest.fixture()
@@ -135,10 +135,7 @@ def test_a_region_of_one_colour_says_so(index: tiles.TileIndex) -> None:
     instance.tick()
     settle(instance)
     assert not instance.results_box.visible
-    assert instance.close_note in {
-        capture.CaptureError.MESSAGES["flat"],
-        UNIFORM_FAILURE,
-    }
+    assert instance.close_note == capture.CaptureError.MESSAGES["flat"]
     assert instance._stop.is_set(), "الطبقة بقيت بعد فشل بلا مخرج"
     instance.stop()
 
