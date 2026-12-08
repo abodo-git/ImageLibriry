@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pytest
 
-from core import Library, photo_count
+from core import Library
 
 COLUMNS = (
     "rel_path, folder, name, date, thumb, card, crop, rotate, angle,"
@@ -76,7 +76,9 @@ def test_index_returns_exactly_what_the_scan_returns(library: Library) -> None:
 def test_building_twice_does_nothing_the_second_time(library: Library) -> None:
     """البناء يقع مرة واحدة: العلم يمنع إعادة البناء في كل إقلاع."""
     assert library.ensure_search_index() == len(ROWS)
-    assert library.notices == [f"فهرس البحث جاهز: {photo_count(len(ROWS))}."]
+    # العدد يعود من القيمة المرجعة، والإشعار العابر يُطلقه من نادى البناء.
+    # شريط التحذيرات لا يحمل رسالة تُقرأ مرة وتُمحى بإعادة رسم.
+    assert library.notices == []
     assert library.ensure_search_index() is None
     assert not library.needs_search_index
 

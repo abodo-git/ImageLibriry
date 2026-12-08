@@ -1291,6 +1291,9 @@ class Library:
         self.data_available = self.data_dir.is_dir()
         self.network_share = is_network_path(self.root)
         self.notices: list[str] = []
+        # تقرير الفهرس التالف: حالة تُقرأ عند كل رسم، لا رسالة في طابور
+        # يمحوها أول بناء لشريط التحذيرات.
+        self.corrupt_index_notice: str | None = None
         # ذاكرة مسارات نتيجة البحث الأخيرة: المسح الكامل يُدفع مرة واحدة،
         # والصفحات التالية والرسم المتكرر يقرآن منها. تُبطَل بأي تغيير في
         # الفهرس لأن total_changes يزيد مع كل كتابة.
@@ -1601,7 +1604,7 @@ class Library:
         except OSError:
             # لا نُكمل بفهرس جديد فوق ملف لم نستطع نقله: قد يكون سليماً لغيرنا.
             raise error from None
-        self.notices.append(
+        self.corrupt_index_notice = (
             f"{describe_io_error(error)}، فنُقل كما هو إلى {isolate_ltr(target.name)} "
             "ولم يُحذف، وبُني فهرس جديد من ملفات الصور. ما كان في الفهرس وحده "
             "لم يعد معروضاً: التواريخ المعدّلة، والقص، والتصنيفات، وربط "
@@ -1645,10 +1648,8 @@ class Library:
             # التشغيل التالي لأن العلم لم يُكتب.
             return None
         self._search_ready = True
-        # رسالة باقية في شريط التحذيرات، لا رسالة عابرة: بناء الفهرس يقع مرة
-        # واحدة في عمر المكتبة، ومن فتح التطبيق على مكتبة كبيرة قد لا يرى
-        # الرسالة العابرة إن ظهرت قبل أن تُرسم النافذة.
-        self.notices.append(f"فهرس البحث جاهز: {photo_count(int(count))}.")
+        # بناء الفهرس ليس حالة قائمة ولا تحذيراً: الإشعار العابر يُطلقه من
+        # ناداه (main.py)، وشريط التحذيرات لا يحمل رسالة تُمحى بإعادة رسم.
         return int(count)
 
     def _ensure_columns(self) -> None:

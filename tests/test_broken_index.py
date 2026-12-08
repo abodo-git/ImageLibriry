@@ -65,7 +65,10 @@ def test_a_broken_index_is_set_aside_and_the_photos_come_back(tmp_path: Path) ->
     try:
         # الصور تُقرأ من القرص كما هي، والفهرس الجديد يعمل
         assert library.count() == 1
-        assert any("تالف" in notice for notice in library.notices)
+        # التقرير حالة على المكتبة تُقرأ عند كل رسم، لا رسالة في طابور
+        # يمحوها أول بناء لشريط التحذيرات.
+        assert library.corrupt_index_notice
+        assert "تالف" in library.corrupt_index_notice
         moved = broken_files(root)
         assert len(moved) == 1
         # الملف التالف محفوظ ببايتاته لا محذوف ولا مكتوب فوقه
@@ -81,7 +84,7 @@ def test_the_notice_says_where_the_old_index_is_and_what_it_held(
     break_index(root)
     library = Library(root=root, scan_now=True)
     try:
-        notice = " ".join(library.notices)
+        notice = library.corrupt_index_notice or ""
         assert "تالف" in notice
         assert broken_files(root)[0].name in notice
         assert "Trash" in notice

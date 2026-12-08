@@ -158,6 +158,10 @@ class LibraryScreen(ScreenBase):
         # قبل بناء التحذيرات: تحذير الفشل يقرأ هذه الخريطة، وإلا ظهر متأخراً
         # برسمة واحدة عند فتح مكتبة فيها صور تعذّرت.
         self._thumb_failures = self.library.thumb_failure_map()
+        # أحداث الجلسة (ترقية، سجل حذف، خطأ إقلاع): تُنسخ مرة إلى الشاشة،
+        # ولا تُمحى بإعادة بناء. أما ما يصف حالة فيُقرأ من المكتبة كل بناء.
+        self._event_notices: list[str] = []
+        self._absorb_notices()
         self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
         self._alerts_area.visible = bool(self._alerts_area.controls)
         self.root.content = self._page_shell(
@@ -280,17 +284,66 @@ class LibraryScreen(ScreenBase):
                     ),
                 )
             )
-        for notice in self.library.notices:
+        if self.library.corrupt_index_notice:
+            alerts.append(
+                self._alert(
+                    self.library.corrupt_index_notice,
+                    bgcolor="#FEF2F2",
+                    color="#991B1B",
+                    icon=ft.Icons.STORAGE_OUTLINED,
+                )
+            )
+        trouble = getattr(self.library.last_scan, "trouble", None)
+        if trouble:
+            alerts.append(
+                self._alert(
+                    trouble,
+                    bgcolor="#FFFBEB",
+                    color="#92400E",
+                    icon=ft.Icons.WARNING_AMBER_OUTLINED,
+                    action=ft.TextButton(
+                        "إعادة الفحص",
+                        icon=ft.Icons.REFRESH,
+                        on_click=lambda _event: self._on_refresh(None),
+                        style=ft.ButtonStyle(color="#92400E"),
+                    ),
+                )
+            )
+        self._absorb_notices()
+        for notice in list(self._event_notices):
             alerts.append(
                 self._alert(
                     notice,
                     bgcolor="#EFF6FF",
                     color="#1E3A8A",
                     icon=ft.Icons.INFO_OUTLINE,
+                    action=ft.TextButton(
+                        "إخفاء",
+                        icon=ft.Icons.CLOSE,
+                        on_click=lambda _event, text=notice: self._dismiss_notice(text),
+                        style=ft.ButtonStyle(color="#1E3A8A"),
+                    ),
                 )
             )
-        self.library.notices.clear()
         return alerts
+
+    def _absorb_notices(self) -> None:
+        """ينقل أحداث المكتبة إلى قائمة الشاشة مرة واحدة.
+
+        ما يصف حالة - نقص ملفات، مصغرات معلّقة أو فاشلة، فهرس تالف، مشكلة
+        فحص - لا يمر من هنا: يُقرأ من المكتبة عند كل بناء، فلا تمحوه إعادة
+        رسم ولا يضيع إن سبق البناء الأول.
+        """
+        while self.library.notices:
+            notice = self.library.notices.pop(0)
+            if notice not in self._event_notices:
+                self._event_notices.append(notice)
+
+    def _dismiss_notice(self, notice: str) -> None:
+        """الإخفاء قرار المستخدم: لا تُزال الرسالة إلا بضغطه."""
+        if notice in self._event_notices:
+            self._event_notices.remove(notice)
+        self._refresh_alerts()
 
     @staticmethod
     def _alert(
