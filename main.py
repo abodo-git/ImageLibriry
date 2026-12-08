@@ -263,4 +263,11 @@ def main(page: ft.Page) -> None:
 
 
 if __name__ == "__main__":
+    import sys
+
+    # فحص تحميل قارئ HEIC داخل النسخة المجمّعة، قبل أن تُفتح أي نافذة.
+    if "--check-heic" in sys.argv:
+        import heic_check
+
+        raise SystemExit(heic_check.run(sys.argv))
     ft.run(main)

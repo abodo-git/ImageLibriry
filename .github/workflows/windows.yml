@@ -49,10 +49,24 @@ jobs:
           --name ImageLibrary
           --collect-all flet
           --collect-all flet_desktop
+          --collect-all pillow_heif
           --hidden-import send2trash
           main.py
       - name: Check the exe exists
         run: dir dist
+      # pyinstaller لا يجد ملفات pillow_heif من نفسه، فالناجح هنا هو أن يحمّلها
+      # الملف التنفيذي نفسه. النافذة بلا console، فالناتج يُقرأ من ملف.
+      - name: Prove the packaged app can load its HEIC reader
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "heic-check.txt"
+          if (Test-Path $report) { Remove-Item $report }
+          # النافذة بلا console، فـ& لا ينتظرها ولا يضبط $LASTEXITCODE؛
+          # Start-Process -Wait هو ما ينتظر العملية ويعطي رمز خروجها.
+          $process = Start-Process -FilePath .\dist\ImageLibrary.exe -ArgumentList @("--check-heic", $report) -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report } else { throw "the packaged app wrote no report" }
+          if ($process.ExitCode -ne 0) { throw "the packaged app could not load its HEIC reader (exit $($process.ExitCode))" }
+          if (-not (Select-String -Path $report -Pattern "result: loaded" -Quiet)) { throw "the report does not say the HEIC reader loaded" }
       - name: Upload the artifact
         uses: actions/upload-artifact@v4
         with:
