@@ -354,6 +354,7 @@ class CaptureFlow:
             detail=(
                 f"photos={self._stats.get('photos', self._photos)}"
                 f" candidates={int(self._stats.get('candidates', 0))}"
+                f" skipped={int(self._stats.get('skipped', 0))}"
                 f" thumbs={int(self._stats.get('thumb_opens', 0))}"
                 f" originals={int(self._stats.get('original_opens', 0))}"
             ),

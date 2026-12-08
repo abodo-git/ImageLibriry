@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import tiles
 from core import Library
@@ -203,46 +205,238 @@ def test_a_library_past_the_old_cap_is_searched_to_the_end(library: Library) -> 
     assert [match.rel_path for match in found] == [target]
 
 
-def test_verification_prefers_the_stored_thumbnail_over_the_original(library: Library) -> None:
-    """المصغرة الكاملة تُقرأ للتحقق، فلا يُفتح الأصل إلا إذا لم تكف."""
+def _square_thumbnail(library: Library, rel_path: str, picture: Image.Image, crop) -> None:
+    """تصنع المصغرتين كما يصنعهما التطبيق: قصّة ثم تصغير إلى 400 مربع."""
+    for path in (
+        library.fit_thumbnail_path_for(rel_path),
+        library.thumbnail_path_for(rel_path),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        picture.crop(crop).resize((400, 400)).save(path, "JPEG", quality=92)
+
+
+def _record_opens(monkeypatch) -> list[str]:
+    opened: list[str] = []
+    original = tiles._open_rgb
+
+    def recording(path, *args, **kwargs):
+        opened.append(Path(path).name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(tiles, "_open_rgb", recording)
+    return opened
+
+
+def _centre_box(picture: Image.Image, crop) -> tuple[int, tuple[int, int, int, int]]:
+    """أول بلاطة ربع تقع كاملة داخل القصّة، وموضعها في مستوى الربع."""
+    width, height = picture.size
+    for position, box in enumerate(tiles.level_boxes(tiles.LEVELS[3])):
+        left, top, right, bottom = tiles.pixel_box(box, width, height)
+        if left >= crop[0] and top >= crop[1] and right <= crop[2] and bottom <= crop[3]:
+            return (position, (left, top, right, bottom))
+    raise AssertionError("لا بلاطة ربع داخل القصّة")
+
+
+def test_verification_prefers_the_stored_thumbnail_over_the_original(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """المصغرة الكاملة تُقرأ للتحقق، وتحويلها إلى الأصل معروف."""
     index = tiles.TileIndex(library)
     index.index_all()
     fit = library.fit_thumbnail_path_for("photo-2.jpg")
+    fit.parent.mkdir(parents=True, exist_ok=True)
     patterned(2).resize((480, 320)).save(fit, "JPEG", quality=90)
-    opened: list[str] = []
-    original = tiles._open_rgb
-
-    def recording(path, *args, **kwargs):
-        opened.append(Path(path).name)
-        return original(path, *args, **kwargs)
-
-    tiles._open_rgb = recording
-    try:
-        image = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
-    finally:
-        tiles._open_rgb = original
+    opened = _record_opens(monkeypatch)
+    source = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
     assert opened and opened[0].endswith(".fit.jpg"), opened
-    assert image is not None and image.size == (480, 320)
+    assert source is not None
+    image, offset, scale, original = source
+    assert image.size == (480, 320)
+    assert offset == (0.0, 0.0, 1.0)
+    assert scale == pytest.approx(0.8)
+    assert original == (600, 400)
 
 
-def test_a_cropped_thumbnail_is_not_used_for_verification(library: Library) -> None:
-    """مصغرة مقصوصة تزحزح كل بلاطة: تُرفض ويُقرأ الأصل بدلها."""
+def test_a_square_thumbnail_is_mapped_through_its_centre_crop(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """المصغرة المربعة، وهي الافتراضية، تُستعمل لا تُرفض: قصّها من المنتصف معلوم."""
     index = tiles.TileIndex(library)
     index.index_all()
-    fit = library.fit_thumbnail_path_for("photo-2.jpg")
-    square = Image.new("RGB", (400, 400), (10, 10, 10))
-    square.save(fit, "JPEG", quality=90)
-    opened: list[str] = []
-    original = tiles._open_rgb
+    picture = patterned(2)
+    width, height = picture.size
+    side = min(width, height)
+    crop = ((width - side) // 2, (height - side) // 2, (width + side) // 2, (height + side) // 2)
+    _square_thumbnail(library, "photo-2.jpg", picture, crop)
+    opened = _record_opens(monkeypatch)
+    position, box = _centre_box(picture, crop)
+    hits = [(0, 3, position, 0)]
+    source = index._verify_source("photo-2.jpg", hits)
+    assert source is not None
+    image, offset, scale, original = source
+    assert original == (600, 400)
+    assert offset == (float(crop[0]), float(crop[1]), 1.0)
+    assert scale == pytest.approx(400 / side)
+    assert "photo-2.jpg" not in opened, opened
+    match = index._verify([picture.crop(box)], "photo-2.jpg", hits)
+    assert match is not None and match.correlation > 0.9
 
-    def recording(path, *args, **kwargs):
-        opened.append(Path(path).name)
-        return original(path, *args, **kwargs)
 
-    tiles._open_rgb = recording
-    try:
-        image = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
-    finally:
-        tiles._open_rgb = original
+def test_a_saved_crop_thumbnail_is_mapped_through_its_crop(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """حين يُحفظ قصّ المستخدم تُقرأ المصغرة بإزاحته لا بإزاحة المنتصف."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    picture = patterned(2)
+    crop = (120, 20, 480, 380)
+    _square_thumbnail(library, "photo-2.jpg", picture, crop)
+    changed = (
+        index._db()
+        .execute(
+            "UPDATE items SET crop = ? WHERE rel_path = ?",
+            (json.dumps(list(crop)), "photo-2.jpg"),
+        )
+        .rowcount
+    )
+    index._db().commit()
+    assert changed == 1
+    opened = _record_opens(monkeypatch)
+    position, box = _centre_box(picture, crop)
+    hits = [(0, 3, position, 0)]
+    source = index._verify_source("photo-2.jpg", hits)
+    assert source is not None
+    _image, offset, scale, original = source
+    assert original == (600, 400)
+    assert offset == (120.0, 20.0, 1.0)
+    assert scale == pytest.approx(400 / 360)
+    assert "photo-2.jpg" not in opened, opened
+    match = index._verify([picture.crop(box)], "photo-2.jpg", hits)
+    assert match is not None and match.correlation > 0.9
+
+
+def test_a_thumbnail_of_an_unknown_shape_is_not_used(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """شكل لا يوافق أياً من الثلاثة: يُقرأ الأصل بدله، فالتخمين يزحزح البلاطة."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    for path in (
+        library.fit_thumbnail_path_for("photo-2.jpg"),
+        library.thumbnail_path_for("photo-2.jpg"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (400, 200), (10, 10, 10)).save(path, "JPEG", quality=90)
+    opened = _record_opens(monkeypatch)
+    source = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
     assert opened and opened[0] == "photo-2.jpg", opened
-    assert image is not None and image.size == (600, 400)
+    assert source is not None and source[0].size == (600, 400)
+
+
+def test_a_whole_photo_drag_is_verified_on_the_square_thumbnail(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """سحب الصورة كاملة يُتحقق منه على المصغرة المربعة لا على الأصل.
+
+    المصغرة الافتراضية مربع من منتصف الصورة، فبلاطة الصورة كاملة تغطي ثلثيها
+    ويُقارن ما ظهر منها بالنسب نفسها. قبل ذلك كان الشكل المربع يُرفض كله،
+    فكل سحب كامل كان يفتح الأصل.
+    """
+    index = tiles.TileIndex(library)
+    index.index_all()
+    picture = patterned(2)
+    width, height = picture.size
+    side = min(width, height)
+    crop = ((width - side) // 2, (height - side) // 2, (width + side) // 2, (height + side) // 2)
+    _square_thumbnail(library, "photo-2.jpg", picture, crop)
+    opened = _record_opens(monkeypatch)
+    match = index._verify([picture], "photo-2.jpg", [(0, 0, 0, 0)])
+    assert match is not None and match.correlation > 0.9
+    assert "photo-2.jpg" not in opened, opened
+
+
+def test_a_hit_the_thumbnail_cannot_show_opens_the_original(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """بلاطة في طرف الصورة خارج قصّ المصغرة: يُقرأ الأصل بدلها."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    picture = patterned(2)
+    width, height = picture.size
+    side = min(width, height)
+    crop = ((width - side) // 2, (height - side) // 2, (width + side) // 2, (height + side) // 2)
+    _square_thumbnail(library, "photo-2.jpg", picture, crop)
+    position, box = None, None
+    for step, tile in enumerate(tiles.level_boxes(tiles.LEVELS[3])):
+        left, top, right, bottom = tiles.pixel_box(tile, width, height)
+        overlap_w = min(right, crop[2]) - max(left, crop[0])
+        overlap_h = min(bottom, crop[3]) - max(top, crop[1])
+        covered = max(0, overlap_w) * max(0, overlap_h)
+        if covered < tiles.VERIFY_MIN_COVER * (right - left) * (bottom - top):
+            position, box = step, (left, top, right, bottom)
+            break
+    assert box is not None, "كل بلاطات الربع داخل القصّة"
+    opened = _record_opens(monkeypatch)
+    match = index._verify([picture.crop(box)], "photo-2.jpg", [(0, 3, position, 0)])
+    assert match is not None and match.correlation > 0.9
+    assert "photo-2.jpg" in opened, opened
+
+
+def test_the_bound_opens_only_candidates_it_could_still_match(library: Library) -> None:
+    """الحد يُسقط ما لا يُرجى منه تطابق: بحدّ صفر لا يُفتح إلا مطابق تماماً."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    query = patterned(2)
+    seen: list[tuple[str, int]] = []
+    original = tiles.TileIndex._verify
+
+    def recording(self, regions, rel_path, hits, **kwargs):
+        seen.append((rel_path, min(hit[0] for hit in hits)))
+        return original(self, regions, rel_path, hits, **kwargs)
+
+    tiles.TileIndex._verify = recording
+    try:
+        index.search_many([query], verify_gap=0)
+    finally:
+        tiles.TileIndex._verify = original
+    assert seen, "لا مرشح في مكتبة الاختبار"
+    assert all(gap == 0 for _rel, gap in seen), seen
+    found = index.search_many([query])
+    assert found and found[0].rel_path == "photo-2.jpg"
+
+
+def _dragged(name: str, picture: Image.Image) -> Image.Image:
+    width, height = picture.size
+    if name == "whole":
+        return picture.resize((400, 260))
+    if name == "half":
+        return picture.crop((0, 0, width // 2, height // 2)).resize((400, 260))
+    if name == "quarter":
+        left = width // 4
+        top = height // 4
+        return picture.crop((left, top, left + width // 4, top + height // 4)).resize((400, 260))
+    if name == "scaled":
+        return picture.resize((width // 4, height // 4)).resize((400, 260))
+    if name == "blurred":
+        return picture.filter(ImageFilter.GaussianBlur(2)).resize((400, 260))
+    if name == "turned":
+        return picture.rotate(1.5).resize((400, 260))
+    if name == "recompressed":
+        buffer = io.BytesIO()
+        picture.save(buffer, "JPEG", quality=25)
+        buffer.seek(0)
+        return Image.open(buffer).convert("RGB").resize((400, 260))
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["whole", "half", "quarter", "scaled", "blurred", "turned", "recompressed"]
+)
+def test_the_bound_never_drops_a_true_match(library: Library, name: str) -> None:
+    """الحد لا يُسقط تطابقاً حقيقياً: مصغّرة، مقصوصة، معاد ضغطها، مدوّرة، مغبّشة."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    query = _dragged(name, patterned(2))
+    found = index.search_many([query])
+    assert found, f"لم يجد البحث تطابقاً ({name})"
+    assert found[0].rel_path == "photo-2.jpg", (name, [match.rel_path for match in found])

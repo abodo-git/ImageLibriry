@@ -13,6 +13,7 @@ dHash وحده يقبل ما لا يشبه: لونان متقاربان يعطي
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 import threading
@@ -31,6 +32,16 @@ HASH_BYTES = 8
 MASK64 = (1 << 64) - 1
 SIGN64 = 1 << 63
 MATCH_BITS = 12
+# أبعد مسافة بصمة يُحتمل أن تكون تطابقاً حقيقياً. قِيست على هذا الفهرس: صورة
+# سُحبت كاملة أو مقصوصة نصفاً أو ربعاً أو مصغّرة إلى 0.25 أو معاد ضغطها أو
+# مدوّرة 1.5 درجة أو مغبّشة بقيت مسافتها 4 بتات أو أقل. والحد هنا 12، أي
+# عتبة الترشيح نفسها: ضيّقه أكثر كان سيُسقط تطابقاً حقيقياً بمسافة 12 في
+# اختبارنا، وهو ما لا يجوز. التوفير يأتي من قراءة المصغرة لا من إسقاط مرشح.
+VERIFY_GAP = MATCH_BITS
+# أقل نسبة من مستطيل البلاطة يجب أن تقع داخل الصورة المقروءة ليُقبل التحقق
+# عليها. المصغرة الافتراضية مربع من منتصف الصورة، فبلاطة الصورة كاملة تغطي
+# ثلثيها ويُقبل التحقق عليها؛ وبلاطة في طرفها تغطي أقل من ذلك فيُقرأ الأصل.
+VERIFY_MIN_COVER = 0.35
 VERIFY_R = 0.85
 # فرقٌ في الارتباط لا يستحقّ تفضيل الجزء على الكلّ
 TIE_MARGIN = 0.03
@@ -83,11 +94,62 @@ def _header_size(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def _same_frame(size: tuple[int, int], other: tuple[int, int]) -> bool:
-    """نفس النسبة بفرق 1%: المصغرة المقصوصة تُرفض."""
-    if not other[0] or not other[1] or not size[0] or not size[1]:
+def _part_of(
+    region: Image.Image,
+    left: float,
+    top: float,
+    span_x: float,
+    span_y: float,
+    inside: tuple[float, float, float, float],
+) -> Image.Image:
+    """الجزء المقابل من الاستعلام لما ظهر من البلاطة في الصورة المقروءة.
+
+    الاستعلام هو البلاطة نفسها، فما ظهر منها يُقصّ بالنسب نفسها لا بالتخمين.
+    """
+    width, height = region.size
+    fx0 = (inside[0] - left) / span_x
+    fy0 = (inside[1] - top) / span_y
+    fx1 = (inside[2] - left) / span_x
+    fy1 = (inside[3] - top) / span_y
+    return region.crop(
+        (
+            round(fx0 * width),
+            round(fy0 * height),
+            round(fx1 * width),
+            round(fy1 * height),
+        )
+    )
+
+
+def _turned_by_exif(path: Path) -> bool:
+    """هل تحتاج الصورة إدارة من EXIF؟ المصغرات تُدار، والفهرس لا يدير."""
+    try:
+        with Image.open(path) as opened:
+            orientation = opened.getexif().get(274, 1)
+    except OSError:
         return False
-    return abs((size[0] / size[1]) - (other[0] / other[1])) <= 0.01 * (other[0] / other[1])
+    return orientation not in (None, 1)
+
+
+def _box_in_frame(
+    box: tuple[float, float, float, float],
+    original: tuple[int, int],
+    offset: tuple[float, float, float],
+    scale: float,
+) -> tuple[float, float, float, float]:
+    """مستطيل بنسب الأصل ← بكسل في الصورة المصغّرة (أو المفكوكة).
+
+    ``offset`` هو حدّ القصّة في الأصل و``scale`` نسبة التصغير، فالمسار من
+    بلاطة فُهرست على الأصل إلى موضعها في المصغرة معروف بالضبط، مربعةً كانت
+    المصغرة أو كاملة النسبة.
+    """
+    left_offset, top_offset, _unused = offset
+    return (
+        (box[0] * original[0] - left_offset) * scale,
+        (box[1] * original[1] - top_offset) * scale,
+        (box[2] * original[0] - left_offset) * scale,
+        (box[3] * original[1] - top_offset) * scale,
+    )
 
 
 def _open_rgb(path: Path, max_side: int = FIT_SOURCE) -> Image.Image | None:
@@ -238,6 +300,7 @@ class TileIndex:
         self.conn: sqlite3.Connection = library.conn
         self._local = threading.local()
         self.source_counts = {"thumb": 0, "original": 0}
+        self._source_kind = "original"
         # executescript يبدأ بـ COMMIT، فيقطع أي معاملة مفتوحة على اتصال
         # المكتبة. لا يُنفَّذ إلا إذا كان الجدول غائباً فعلاً.
         exists = self.conn.execute(
@@ -306,55 +369,99 @@ class TileIndex:
             return _open_rgb(square)
         return None
 
-    def _verify_source(
-        self, rel_path: str, hits: list[tuple[int, int, int, int]]
-    ) -> Image.Image | None:
-        """أصغر صورة تكفي للتحقق: المصغرة الكاملة قبل الأصل.
+    def _crop_of(self, rel_path: str) -> tuple[float, float, float, float] | None:
+        """حدود القصّ المحفوظة للصورة بالبكسل في الأصل، أو None إن لم تُقصّ."""
+        row = (
+            self._db()
+            .execute("SELECT crop FROM items WHERE rel_path = ?", (rel_path,))
+            .fetchone()
+        )
+        if not row or not row[0]:
+            return None
+        try:
+            values = json.loads(row[0])
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(values, list) or len(values) != 4:
+            return None
+        left, top, right, bottom = (float(value) for value in values)
+        if right - left < 1 or bottom - top < 1:
+            return None
+        return (left, top, right, bottom)
 
-        المصغرة تُستعمل فقط إذا كانت بنسبة الصورة نفسها (١٪ فرقاً): المصغرة
-        المقصوصة تزحزح كل بلاطة عن موضعها، فيُقارن مستطيل غير الذي فُهرست
-        بصمته. وحين تكون البلاطة فيها أصغر من 64 بكسل (ربع صورة في مصغرة
-        ضئيلة) يُفتح الأصل، فالتحقق على 32 بكسل من 20 بكسل تفصيل ضائع.
+    def _verify_frame(
+        self, rel_path: str, size: tuple[int, int]
+    ) -> tuple[tuple[float, float, float], float, tuple[int, int]] | None:
+        """حدّ القصّة ونسبة التصغير والمقاس الأصلي لهذه المصغرة.
 
-        لماذا هذا مهم: قراءة الأصل من القرص وفكّه هي الكلفة (163ms للصورة في
-        سجلّه)، والمصغرة المخزّنة تقرأ 40 كيلوبايت لا 4 ميغابايت.
+        المصغرة تُصنع من قصّة الصورة المحفوظة (``crop``)، وإن لم تكن محفوظة
+        فالمصنع يقصّ مربعاً من منتصفها (``ensure_thumbnail``) أو يأخذ الصورة
+        كاملة (``ensure_fit_thumbnail``). الأشكال الثلاثة معروفة هنا، فالمسار
+        من بكسل الأصل إلى المصغرة محسوب لا مخمَّن.
         """
-        levels = all_levels()
-        original = self.library.data_dir / rel_path
-        original_size = _header_size(original)
-        if original_size is None:
-            return self._source_image(rel_path)
+        original = _header_size(self.library.data_dir / rel_path)
+        if original is None or not original[0] or not original[1]:
+            return None
+        width, height = size
+        if width <= 0 or height <= 0:
+            return None
+        if _turned_by_exif(self.library.data_dir / rel_path):
+            # المصغرة تُدار بـEXIF والفهرس يقرأ الأصل كما هو: التحقق عليها
+            # يقارن صورة مقلوبة، فلا تُستعمل.
+            return None
+        crop = self._crop_of(rel_path)
+        if crop is not None:
+            left, top, right, bottom = crop
+            if right - left < 1 or bottom - top < 1:
+                return None
+            scale = width / (right - left)
+            if abs(scale - height / (bottom - top)) > 0.02 * scale:
+                return None
+            return ((left, top, 1.0), scale, original)
+        aspect = original[0] / original[1]
+        if abs(width / height - aspect) <= 0.02 * aspect:
+            return ((0.0, 0.0, 1.0), width / original[0], original)
+        if abs(width - height) <= 2:
+            side = min(original[0], original[1])
+            left = (original[0] - side) // 2
+            top = (original[1] - side) // 2
+            return ((float(left), float(top), 1.0), width / side, original)
+        return None
+
+    def _verify_source(self, rel_path: str, hits: list[tuple[int, int, int, int]]) -> Any:
+        """أصغر صورة تكفي للتحقق، ومعها تحويل بكسلاتها إلى بكسل الأصل.
+
+        المصغرة المخزّنة تُقرأ قبل الأصل (40 كيلوبايت لا 4 ميغابايت)، مربعةً
+        كانت أو كاملة، ما دام مستطيل البلاطة فيها 64 بكسل أو أكثر. وإلا يُفتح
+        الأصل بفكّ 640 بدل 1280.
+        """
         fit = self.library.fit_thumbnail_path_for(rel_path)
-        size = _header_size(fit)
-        if (
-            size is not None
-            and _same_frame(size, original_size)
-            and self._boxes_are_big_enough(hits, levels, *size)
-        ):
-            loaded = _open_rgb(fit)
+        square = self.library.thumbnail_path_for(rel_path)
+        for path in (fit, square):
+            size = _header_size(path)
+            if size is None:
+                continue
+            frame = self._verify_frame(rel_path, size)
+            if frame is None:
+                continue
+            offset, scale, original = frame
+            loaded = _open_rgb(path)
             if loaded is not None:
                 self.source_counts["thumb"] += 1
-                return loaded
-        loaded = _open_rgb(original, max_side=VERIFY_SOURCE)
-        if loaded is not None:
+                self._source_kind = "thumb"
+                return (loaded, offset, scale, original)
+        original_path = self.library.data_dir / rel_path
+        size = _header_size(original_path)
+        loaded = _open_rgb(original_path, max_side=VERIFY_SOURCE)
+        if loaded is not None and size is not None:
             self.source_counts["original"] += 1
-            return loaded
-        return self._source_image(rel_path)
-
-    @staticmethod
-    def _boxes_are_big_enough(
-        hits: list[tuple[int, int, int, int]],
-        levels: list[tuple[float, list[tuple[float, float, float, float]]]],
-        width: int,
-        height: int,
-    ) -> bool:
-        for _gap, level, pos, _which in hits:
-            if level >= len(levels) or pos >= len(levels[level][1]):
-                continue
-            left, top, right, bottom = pixel_box(levels[level][1][pos], width, height)
-            if min(right - left, bottom - top) < VERIFY_MIN_PIXELS:
-                return False
-        return True
+            self._source_kind = "original"
+            return (loaded, (0.0, 0.0, 1.0), 1.0, size)
+        source = self._source_image(rel_path)
+        if source is None:
+            return None
+        self._source_kind = "original"
+        return (source, (0.0, 0.0, 1.0), 1.0, source.size)
 
     def _mtime_of(self, rel_path: str) -> float:
         row = (
@@ -437,6 +544,7 @@ class TileIndex:
         bits: int = MATCH_BITS,
         verify_r: float = VERIFY_R,
         limit: int = 24,
+        verify_gap: int = VERIFY_GAP,
         progress: Callable[[str, int, int], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         stats: dict[str, Any] | None = None,
@@ -452,6 +560,7 @@ class TileIndex:
         """
         queries = [dhash(region) for region in regions]
         self.source_counts = {"thumb": 0, "original": 0}
+        self._source_kind = "original"
         rows_total = self.count()
         best: dict[str, dict[int, tuple[int, int, int, int]]] = {}
         scan_started = time.monotonic()
@@ -478,6 +587,7 @@ class TileIndex:
         verify_started = time.monotonic()
         matches: list[RegionMatch] = []
         verified = 0
+        skipped = 0
         total = 0
         candidates = 0
         # كل صورة في المكتبة تُقارن، لا سقف يُسقط صورة من البحث: صورة حقيقية
@@ -492,9 +602,14 @@ class TileIndex:
             ordered = sorted(photos, key=lambda rel_path: (gaps.get(rel_path, 1 << 30), rel_path))
             total = len(ordered)
             candidates = len(gaps)
+            skipped = 0
             for position, rel_path in enumerate(ordered, 1):
                 if should_stop is not None and should_stop():
                     raise SearchCancelled
+                if gaps.get(rel_path, 1 << 30) > verify_gap:
+                    # مرتبة بالمسافة: كل ما بعده أبعد، فلا يُفتح منه شيء
+                    skipped = total - position + 1
+                    break
                 hits = sorted(best.get(rel_path, {}).values())
                 checked = self._verify(regions, rel_path, hits) if hits else None
                 if hits:
@@ -518,6 +633,7 @@ class TileIndex:
                 candidates=candidates,
                 photos=total,
                 verified=verified,
+                skipped=skipped,
                 thumb_opens=self.source_counts["thumb"],
                 original_opens=self.source_counts["original"],
                 scan_seconds=scan_seconds,
@@ -543,39 +659,92 @@ class TileIndex:
         regions: list[Image.Image],
         rel_path: str,
         hits: list[tuple[int, int, int, int]],
+        *,
+        verify_r: float = VERIFY_R,
     ) -> RegionMatch | None:
-        """أفضل ارتباط بين أي استعلام وأي مستطيل بلاطة في هذه الصورة."""
-        image = self._verify_source(rel_path, hits)
-        if image is None:
+        """أفضل ارتباط بين أي استعلام وأي مستطيل بلاطة في هذه الصورة.
+
+        المصغرة تُقرأ أولاً لأنها أرخص بمرات. فإن لم تُظهر ما يكفي لأن البلاطة
+        تقع خارج قصّها، يُقرأ الأصل مرة واحدة بدلها بدل أن تُعلن الصورة خالية.
+        """
+        source = self._verify_source(rel_path, hits)
+        if source is None:
             return None
+        checked, short = self._best_against(regions, rel_path, hits, source, verify_r)
+        if checked is not None or not short or self._source_kind != "thumb":
+            return checked
+        original_path = self.library.data_dir / rel_path
+        size = _header_size(original_path)
+        loaded = _open_rgb(original_path, max_side=VERIFY_SOURCE)
+        if loaded is None or size is None:
+            return None
+        self.source_counts["original"] += 1
+        checked, _short = self._best_against(
+            regions, rel_path, hits, (loaded, (0.0, 0.0, 1.0), 1.0, size), verify_r
+        )
+        return checked
+
+    def _best_against(
+        self,
+        regions: list[Image.Image],
+        rel_path: str,
+        hits: list[tuple[int, int, int, int]],
+        source: Any,
+        verify_r: float,
+    ) -> tuple[RegionMatch | None, bool]:
+        """أفضل تطابق في صورة واحدة، وهل بقي جزء من البلاطات خارج ما قُرئ."""
+        image, offset, scale, original = source
+        short = False
         width, height = image.size
         levels = all_levels()
         candidates: list[RegionMatch] = []
         for gap, level, pos, which in hits:
-            boxes = levels[level][1]
-            if pos >= len(boxes) or which >= len(regions):
+            if level >= len(levels) or pos >= len(levels[level][1]) or which >= len(regions):
                 continue
-            piece = image.crop(pixel_box(boxes[pos], width, height))
-            correlation = pearson(regions[which], piece)
-            if correlation < VERIFY_R:
-                continue
-            candidate = RegionMatch(
-                rel_path=rel_path,
-                level=level,
-                distance=gap,
-                correlation=correlation,
-                share=LEVELS[level],
-                query=which,
+            left, top, right, bottom = _box_in_frame(
+                levels[level][1][pos], original, offset, scale
             )
-            candidates.append(candidate)
+            span_x = right - left
+            span_y = bottom - top
+            if span_x < 2 or span_y < 2:
+                continue
+            inside = (
+                max(0.0, left),
+                max(0.0, top),
+                min(float(width), right),
+                min(float(height), bottom),
+            )
+            covered = (inside[2] - inside[0]) * (inside[3] - inside[1])
+            if covered < VERIFY_MIN_COVER * span_x * span_y:
+                short = True
+                continue
+            box = (
+                round(inside[0]),
+                round(inside[1]),
+                round(inside[2]),
+                round(inside[3]),
+            )
+            if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                continue
+            part = _part_of(regions[which], left, top, span_x, span_y, inside)
+            correlation = pearson(part, image.crop(box))
+            if correlation < verify_r:
+                continue
+            candidates.append(
+                RegionMatch(
+                    rel_path=rel_path,
+                    level=level,
+                    distance=gap,
+                    correlation=correlation,
+                    share=LEVELS[level],
+                    query=which,
+                )
+            )
         if not candidates:
-            return None
-        # بين المتقاربين في الارتباط، الأكبر حصةً يفوز. بلاطة النصف تطابق نصف
-        # الصورة بارتباط أعلى بقليل من مطابقة الصورة كلها، فيُقال «50%» لمن
-        # سحب الصورة كاملة.
+            return (None, short)
         best_r = max(candidate.correlation for candidate in candidates)
         near = [c for c in candidates if c.correlation >= best_r - TIE_MARGIN]
-        return max(near, key=lambda c: (c.share, c.correlation))
+        return (max(near, key=lambda c: (c.share, c.correlation)), short)
 
     def forget(self, rel_paths: Iterable[str]) -> None:
         with self.conn:
