@@ -350,8 +350,13 @@ class CaptureFlow:
             "step",
             "search_verify",
             seconds=self._stats.get("verify_seconds", 0.0),
-            count=int(self._stats.get("candidates", 0)),
-            detail=f"photos={self._photos}",
+            count=int(self._stats.get("verified", 0)),
+            detail=(
+                f"photos={self._stats.get('photos', self._photos)}"
+                f" candidates={int(self._stats.get('candidates', 0))}"
+                f" thumbs={int(self._stats.get('thumb_opens', 0))}"
+                f" originals={int(self._stats.get('original_opens', 0))}"
+            ),
         )
 
     # ---- العودة (خيط الواجهة) ------------------------------------------

@@ -159,3 +159,90 @@ def test_an_exact_drag_reports_the_whole_photo_not_half(library: Library) -> Non
     assert best.level == 0, f"المستوى الفائز {best.level} بدل الصورة كاملة"
     assert best.percent == 100
     assert best.correlation >= 0.99
+
+
+def test_a_library_past_the_old_cap_is_searched_to_the_end(library: Library) -> None:
+    """لا سقف: مطابقة ترتيبها بعد 96 تُقارن وتُوجد، والمكتبة تُبحث كلها.
+
+    كان التحقق يقف عند 96 مرشحاً (limit×4)، فمكتبة أكبر من ذلك لا تُبحث كلها:
+    صورة حقيقية ترتيبها 101 في الفهرسة لا تُفتح أبداً. هنا 120 صورة شبيهة
+    البصمة تُقارن قبل الهدف، والهدف الأخير.
+    """
+    index = tiles.TileIndex(library)
+    index.index_all()
+    query = patterned(2)
+    target = "photo-2.jpg"
+    value = tiles.to_db(tiles.dhash(query))
+    db = index._db()
+    with db:
+        db.execute("DELETE FROM tiles")
+        for step in range(120):
+            # بصمة أقرب إلى الاستعلام من بصمة الهدف: الترتيب يضعها كلها قبله.
+            close = tiles.to_db(tiles.dhash(query) ^ (1 << (step % 60)))
+            db.execute(
+                "INSERT INTO tiles(rel_path, level, pos, hash) VALUES(?, ?, ?, ?)",
+                (f"decoy-{step}.jpg", 0, 0, close),
+            )
+        db.execute(
+            "INSERT INTO tiles(rel_path, level, pos, hash) VALUES(?, ?, ?, ?)",
+            (target, 0, 0, value ^ 0b111111111111),
+        )
+    seen: list[str] = []
+    original = tiles.TileIndex._verify
+
+    def recording(self, regions, rel_path, hits, **kwargs):
+        seen.append(rel_path)
+        return original(self, regions, rel_path, hits, **kwargs)
+
+    tiles.TileIndex._verify = recording
+    try:
+        found = index.search_many([query], limit=4)
+    finally:
+        tiles.TileIndex._verify = original
+    assert target in seen, f"الهدف لم يُقارن: {len(seen)} صورة فقط"
+    assert [match.rel_path for match in found] == [target]
+
+
+def test_verification_prefers_the_stored_thumbnail_over_the_original(library: Library) -> None:
+    """المصغرة الكاملة تُقرأ للتحقق، فلا يُفتح الأصل إلا إذا لم تكف."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    fit = library.fit_thumbnail_path_for("photo-2.jpg")
+    patterned(2).resize((480, 320)).save(fit, "JPEG", quality=90)
+    opened: list[str] = []
+    original = tiles._open_rgb
+
+    def recording(path, *args, **kwargs):
+        opened.append(Path(path).name)
+        return original(path, *args, **kwargs)
+
+    tiles._open_rgb = recording
+    try:
+        image = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
+    finally:
+        tiles._open_rgb = original
+    assert opened and opened[0].endswith(".fit.jpg"), opened
+    assert image is not None and image.size == (480, 320)
+
+
+def test_a_cropped_thumbnail_is_not_used_for_verification(library: Library) -> None:
+    """مصغرة مقصوصة تزحزح كل بلاطة: تُرفض ويُقرأ الأصل بدلها."""
+    index = tiles.TileIndex(library)
+    index.index_all()
+    fit = library.fit_thumbnail_path_for("photo-2.jpg")
+    square = Image.new("RGB", (400, 400), (10, 10, 10))
+    square.save(fit, "JPEG", quality=90)
+    opened: list[str] = []
+    original = tiles._open_rgb
+
+    def recording(path, *args, **kwargs):
+        opened.append(Path(path).name)
+        return original(path, *args, **kwargs)
+
+    tiles._open_rgb = recording
+    try:
+        image = index._verify_source("photo-2.jpg", [(0, 0, 0, 0)])
+    finally:
+        tiles._open_rgb = original
+    assert opened and opened[0] == "photo-2.jpg", opened
+    assert image is not None and image.size == (600, 400)

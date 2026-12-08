@@ -35,6 +35,13 @@ VERIFY_R = 0.85
 # فرقٌ في الارتباط لا يستحقّ تفضيل الجزء على الكلّ
 TIE_MARGIN = 0.03
 VERIFY_SIZE = 32
+# أصغر ضلع لمستطيل البلاطة يُقبل التحقق عنده من مصغّرة: ضعف مقاس المقارنة.
+VERIFY_MIN_PIXELS = 64
+# المقاس الذي يُفكّ إليه الأصل للتحقق: ربع الصورة فيه 160 بكسل، وهو أكثر
+# مما تحتاجه مقارنة 32×32، وفكّ 640 أسرع من فكّ 1280 بأكثر من النصف.
+VERIFY_SOURCE = 640
+# تطابق واثق على الصورة كاملة: لا شيء بعده يزيد الحصة، فيكفي لوقف المسح.
+CONFIDENT_R = 0.97
 # أصغر نسبة من الصورة يمكن أن تُطابق: مستوى الربع، ناقص هامش التحقق.
 SMALLEST_SHARE = LEVELS[-1]
 # نسخة الوصف: تتغيّر إذا تغيّر من أين تُحسب البلاطات أو كيف. بلاطات محسوبة
@@ -65,7 +72,25 @@ CREATE TABLE IF NOT EXISTS tile_index_state (
 """
 
 
-def _open_rgb(path: Path) -> Image.Image | None:
+def _header_size(path: Path) -> tuple[int, int] | None:
+    """مقاس الصورة من رأس الملف وحده، بلا فكّ: سؤال رخيص قبل الدفع."""
+    if not path.exists():
+        return None
+    try:
+        with Image.open(path) as opened:
+            return opened.size
+    except OSError:
+        return None
+
+
+def _same_frame(size: tuple[int, int], other: tuple[int, int]) -> bool:
+    """نفس النسبة بفرق 1%: المصغرة المقصوصة تُرفض."""
+    if not other[0] or not other[1] or not size[0] or not size[1]:
+        return False
+    return abs((size[0] / size[1]) - (other[0] / other[1])) <= 0.01 * (other[0] / other[1])
+
+
+def _open_rgb(path: Path, max_side: int = FIT_SOURCE) -> Image.Image | None:
     """الصورة كاملة اللون، ولفكّ JPEG يُطلب نصف المقاس قبل القراءة.
 
     فكّ صورة 12 ميغابكسل يستغرق 86ms، وهي أكثر ما يُنفق في التحقق: يُفكّ ملف
@@ -75,7 +100,7 @@ def _open_rgb(path: Path) -> Image.Image | None:
     try:
         with Image.open(path) as opened:
             if opened.format == "JPEG":
-                opened.draft("RGB", (FIT_SOURCE * 2, FIT_SOURCE * 2))
+                opened.draft("RGB", (max_side * 2, max_side * 2))
             return opened.convert("RGB")
     except OSError:
         return None
@@ -212,6 +237,7 @@ class TileIndex:
         self.library = library
         self.conn: sqlite3.Connection = library.conn
         self._local = threading.local()
+        self.source_counts = {"thumb": 0, "original": 0}
         # executescript يبدأ بـ COMMIT، فيقطع أي معاملة مفتوحة على اتصال
         # المكتبة. لا يُنفَّذ إلا إذا كان الجدول غائباً فعلاً.
         exists = self.conn.execute(
@@ -273,11 +299,62 @@ class TileIndex:
         if fit.exists():
             loaded = _open_rgb(fit)
             if loaded is not None:
+                self.source_counts["thumb"] += 1
                 return loaded
         square = self.library.thumbnail_path_for(rel_path)
         if square.exists():
             return _open_rgb(square)
         return None
+
+    def _verify_source(
+        self, rel_path: str, hits: list[tuple[int, int, int, int]]
+    ) -> Image.Image | None:
+        """أصغر صورة تكفي للتحقق: المصغرة الكاملة قبل الأصل.
+
+        المصغرة تُستعمل فقط إذا كانت بنسبة الصورة نفسها (١٪ فرقاً): المصغرة
+        المقصوصة تزحزح كل بلاطة عن موضعها، فيُقارن مستطيل غير الذي فُهرست
+        بصمته. وحين تكون البلاطة فيها أصغر من 64 بكسل (ربع صورة في مصغرة
+        ضئيلة) يُفتح الأصل، فالتحقق على 32 بكسل من 20 بكسل تفصيل ضائع.
+
+        لماذا هذا مهم: قراءة الأصل من القرص وفكّه هي الكلفة (163ms للصورة في
+        سجلّه)، والمصغرة المخزّنة تقرأ 40 كيلوبايت لا 4 ميغابايت.
+        """
+        levels = all_levels()
+        original = self.library.data_dir / rel_path
+        original_size = _header_size(original)
+        if original_size is None:
+            return self._source_image(rel_path)
+        fit = self.library.fit_thumbnail_path_for(rel_path)
+        size = _header_size(fit)
+        if (
+            size is not None
+            and _same_frame(size, original_size)
+            and self._boxes_are_big_enough(hits, levels, *size)
+        ):
+            loaded = _open_rgb(fit)
+            if loaded is not None:
+                self.source_counts["thumb"] += 1
+                return loaded
+        loaded = _open_rgb(original, max_side=VERIFY_SOURCE)
+        if loaded is not None:
+            self.source_counts["original"] += 1
+            return loaded
+        return self._source_image(rel_path)
+
+    @staticmethod
+    def _boxes_are_big_enough(
+        hits: list[tuple[int, int, int, int]],
+        levels: list[tuple[float, list[tuple[float, float, float, float]]]],
+        width: int,
+        height: int,
+    ) -> bool:
+        for _gap, level, pos, _which in hits:
+            if level >= len(levels) or pos >= len(levels[level][1]):
+                continue
+            left, top, right, bottom = pixel_box(levels[level][1][pos], width, height)
+            if min(right - left, bottom - top) < VERIFY_MIN_PIXELS:
+                return False
+        return True
 
     def _mtime_of(self, rel_path: str) -> float:
         row = (
@@ -338,7 +415,8 @@ class TileIndex:
         return int(self._db().execute("SELECT count(*) FROM tiles").fetchone()[0])
 
     def photos(self) -> int:
-        return int(self.conn.execute("SELECT count(DISTINCT rel_path) FROM tiles").fetchone()[0])
+        """عدد الصور المفهرسة، من أي خيط: الاتصال يُفتح للخيط الذي يسأل."""
+        return int(self._db().execute("SELECT count(DISTINCT rel_path) FROM tiles").fetchone()[0])
 
     # ---- البحث --------------------------------------------------------
     def search(
@@ -373,6 +451,7 @@ class TileIndex:
         صفاً قُرئ، وكم مرشحاً قُورن، وثواني كل مرحلة.
         """
         queries = [dhash(region) for region in regions]
+        self.source_counts = {"thumb": 0, "original": 0}
         rows_total = self.count()
         best: dict[str, dict[int, tuple[int, int, int, int]]] = {}
         scan_started = time.monotonic()
@@ -396,31 +475,51 @@ class TileIndex:
         scan_seconds = time.monotonic() - scan_started
         if progress is not None:
             progress("scan", rows_total, rows_total)
-        candidates = 0
         verify_started = time.monotonic()
         matches: list[RegionMatch] = []
-        if best:
-            ordered = sorted(
-                ((rel_path, min(hits.values())[0]) for rel_path, hits in best.items()),
-                key=lambda item: item[1],
-            )
-            shortlist = ordered[: max(limit * 4, limit)]
-            for position, (rel_path, _gap) in enumerate(shortlist, 1):
+        verified = 0
+        total = 0
+        candidates = 0
+        # كل صورة في المكتبة تُقارن، لا سقف يُسقط صورة من البحث: صورة حقيقية
+        # ترتيبها بعد المئة في الفهرسة كانت لا تُفتح أبداً. الترتيب بالأقرب
+        # بصمةً أولاً، وما ليس له بصمة قريبة يُقارن بعدها، والتوقف عند تطابق
+        # واثق على الصورة كاملة أو عند بلوغ عدد النتائج المطلوب.
+        photos = [
+            str(row[0]) for row in self._db().execute("SELECT DISTINCT rel_path FROM tiles")
+        ]
+        if photos:
+            gaps = {rel_path: min(hits.values())[0] for rel_path, hits in best.items()}
+            ordered = sorted(photos, key=lambda rel_path: (gaps.get(rel_path, 1 << 30), rel_path))
+            total = len(ordered)
+            candidates = len(gaps)
+            for position, rel_path in enumerate(ordered, 1):
                 if should_stop is not None and should_stop():
                     raise SearchCancelled
-                checked = self._verify(regions, rel_path, sorted(best[rel_path].values()))
-                candidates = position
+                hits = sorted(best.get(rel_path, {}).values())
+                checked = self._verify(regions, rel_path, hits) if hits else None
+                if hits:
+                    verified += 1
                 if checked is not None:
                     matches.append(checked)
                 if progress is not None:
-                    progress("verify", position, len(shortlist))
+                    progress("verify", position, total)
                 if len(matches) >= limit:
+                    break
+                if (
+                    checked is not None
+                    and checked.share >= 0.999
+                    and checked.correlation >= CONFIDENT_R
+                ):
                     break
         if stats is not None:
             stats.update(
                 rows=seen,
                 queries=len(queries),
                 candidates=candidates,
+                photos=total,
+                verified=verified,
+                thumb_opens=self.source_counts["thumb"],
+                original_opens=self.source_counts["original"],
                 scan_seconds=scan_seconds,
                 verify_seconds=time.monotonic() - verify_started,
             )
@@ -446,7 +545,7 @@ class TileIndex:
         hits: list[tuple[int, int, int, int]],
     ) -> RegionMatch | None:
         """أفضل ارتباط بين أي استعلام وأي مستطيل بلاطة في هذه الصورة."""
-        image = self._source_image(rel_path)
+        image = self._verify_source(rel_path, hits)
         if image is None:
             return None
         width, height = image.size
