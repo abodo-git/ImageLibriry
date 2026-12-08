@@ -123,6 +123,26 @@ def test_pearson_rejects_what_dhash_accepts() -> None:
     assert tiles.pearson(left, left) == pytest.approx(1.0, abs=1e-6)
 
 
+def test_a_drag_of_the_whole_photo_beats_the_half_that_matches_better(library: Library) -> None:
+    """نصف الصورة يطابق بارتباط أعلى قليلاً من كلها، والكلّ هو ما اختاره المستخدم.
+
+    مسار الطبقة يرسل عدّة مقاطع من السحب نفسه، فأفضل ارتباط كان يقع على النصف
+    ويُعلن «50%» لسحبٍ يطابق الصورة كلها. بين المتقاربين، الأكبر حصةً يفوز.
+    """
+    index = tiles.TileIndex(library)
+    index.index_all()
+    source = patterned(2)
+    half = source.crop(
+        (source.width // 4, source.height // 4, source.width * 3 // 4, source.height * 3 // 4)
+    )
+    matches = index.search_many([source, half], limit=4)
+    assert matches
+    best = matches[0]
+    assert best.rel_path.endswith("photo-2.jpg")
+    assert best.level == 0, f"المستوى الفائز {best.level} بدل الصورة كاملة"
+    assert best.percent == 100
+
+
 def test_an_exact_drag_reports_the_whole_photo_not_half(library: Library) -> None:
     """سحب يطابق الصورة تماماً يقول «الصورة كاملة»، لا النصف.
 

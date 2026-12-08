@@ -31,6 +31,8 @@ MASK64 = (1 << 64) - 1
 SIGN64 = 1 << 63
 MATCH_BITS = 12
 VERIFY_R = 0.85
+# فرقٌ في الارتباط لا يستحقّ تفضيل الجزء على الكلّ
+TIE_MARGIN = 0.03
 VERIFY_SIZE = 32
 # أصغر نسبة من الصورة يمكن أن تُطابق: مستوى الربع، ناقص هامش التحقق.
 SMALLEST_SHARE = LEVELS[-1]
@@ -379,7 +381,19 @@ class TileIndex:
                 matches.append(checked)
             if len(matches) >= limit:
                 break
-        matches.sort(key=lambda match: (-match.correlation, -match.share))
+        # ارتباطٌ أعلى لجزء لا يعني اختياراً أدقّ: بلاطة النصف تطابق نصف الصورة
+        # بارتباط أعلى قليلاً من مطابقة الصورة كلها، فيُعلن النصف فائزاً لسحبٍ
+        # يطابق الصورة كلها، ويقول «50%» لمن سحب الصورة كاملة. بين المتقاربين
+        # في الارتباط، الأكبر حصةً يفوز: هو ما يصف ما اختاره المستخدم.
+        if matches:
+            best_r = max(match.correlation for match in matches)
+            matches.sort(
+                key=lambda match: (
+                    match.correlation < best_r - TIE_MARGIN,
+                    -match.share,
+                    -match.correlation,
+                )
+            )
         return matches
 
     def _verify(
@@ -394,7 +408,7 @@ class TileIndex:
             return None
         width, height = image.size
         levels = all_levels()
-        best: RegionMatch | None = None
+        candidates: list[RegionMatch] = []
         for gap, level, pos, which in hits:
             boxes = levels[level][1]
             if pos >= len(boxes) or which >= len(regions):
@@ -411,9 +425,15 @@ class TileIndex:
                 share=LEVELS[level],
                 query=which,
             )
-            if best is None or candidate.correlation > best.correlation:
-                best = candidate
-        return best
+            candidates.append(candidate)
+        if not candidates:
+            return None
+        # بين المتقاربين في الارتباط، الأكبر حصةً يفوز. بلاطة النصف تطابق نصف
+        # الصورة بارتباط أعلى بقليل من مطابقة الصورة كلها، فيُقال «50%» لمن
+        # سحب الصورة كاملة.
+        best_r = max(candidate.correlation for candidate in candidates)
+        near = [c for c in candidates if c.correlation >= best_r - TIE_MARGIN]
+        return max(near, key=lambda c: (c.share, c.correlation))
 
     def forget(self, rel_paths: Iterable[str]) -> None:
         with self.conn:

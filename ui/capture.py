@@ -24,6 +24,8 @@ from ui.theme import ACCENT, BORDER, CARD, MUTED, TEXT
 
 POLL_SECONDS = 0.03
 HINT = "اسحب مستطيلاً حول الصورة. أصغر ما يُبحث به ربع الصورة، والبرنامج يقصّ إلى أقرب مقاس."
+# علامة المنطقة المطابقة، بلون مختلف عن مستطيل السحب
+MATCH_MARK = "#2563EB"
 
 
 def share_text(share: float) -> str:
@@ -75,6 +77,18 @@ class CaptureOverlay:
             bgcolor="#33FFFFFF",
             border_radius=4,
         )
+        # علامتان لا علامة واحدة: المستطيل الذي سحبه المستخدم يبقى كما رسمه،
+        # والمنطقة التي طابقت تُرسم بجانبه بلون آخر. مستطيل واحد يتبدّل بين
+        # المعنيين يجعل الجملة والرسم يتحدثان عن شيئين في صورة واحدة.
+        self.match = ft.Container(
+            left=0,
+            top=0,
+            width=0,
+            height=0,
+            visible=False,
+            border=ft.Border.all(3, MATCH_MARK),
+            border_radius=4,
+        )
         self.status = ft.Text(HINT, size=12, color=TEXT)
         self.results = ft.Row([], spacing=10, wrap=True)
         # الطبقة تُموضَع بأطراف صريحة: حاوية بلا ارتفاع تُرسم بارتفاع صفر،
@@ -104,6 +118,7 @@ class CaptureOverlay:
                 ),
                 ft.Container(left=0, top=0, right=0, bottom=0, bgcolor="#99000000"),
                 self.selection,
+                self.match,
                 ft.Container(
                     content=ft.Row(
                         [
@@ -215,6 +230,8 @@ class CaptureOverlay:
             self.search(rect)
 
     def paint(self, rect: capture.Rect) -> None:
+        # سحب جديد يمحو علامة المطابقة السابقة: هي تخصّ سحباً انتهى.
+        self.match.visible = False
         self.selection.left = rect.left
         self.selection.top = rect.top
         self.selection.width = rect.width
@@ -249,6 +266,7 @@ class CaptureOverlay:
 
     # ---- العرض ---------------------------------------------------------
     def show(self, outcome: capture.Outcome) -> None:
+        self._last_outcome = outcome
         if outcome.state != "found":
             self.status.value = outcome.message
             self.status.color = "#B91C1C"
@@ -257,10 +275,17 @@ class CaptureOverlay:
             return
         share = outcome.level or 1.0
         count = len(outcome.matches)
-        self.status.value = f"طابق {share_text(share)} من الصورة، و{result_count(count)}."
+        # «الصورة كاملة من الصورة» ليست جملة: الكمال لا يحتاج نسبةً إلى نفسه.
+        of_photo = "" if share >= 0.999 else " من الصورة"
+        self.status.value = f"طابق {share_text(share)}{of_photo}، و{result_count(count)}."
         self.status.color = TEXT
         if outcome.rect is not None and self.mapper is not None:
-            self.paint(self.mapper.window_rect(outcome.rect))
+            marked = self.mapper.window_rect(outcome.rect)
+            self.match.left = marked.left
+            self.match.top = marked.top
+            self.match.width = marked.width
+            self.match.height = marked.height
+            self.match.visible = marked.width > 0 and marked.height > 0
         self.results.controls = [self._result_tile(match) for match in outcome.matches[:12]]
         self.results_box.visible = True
         self._update()
@@ -306,10 +331,10 @@ class CaptureOverlay:
         self.on_ui(self._paint)
 
     def _paint(self) -> None:
+        # تحديث الصفحة كلها لا كل عنصر على حدة: تحديث عنصر تابع كان يمرّ مرة
+        # ثم لا يصل بعدها شيء إلى الشاشة، فبقي المستطيل على أول مقاس رُسم.
         with contextlib.suppress(Exception):
-            self.status.update()
-        with contextlib.suppress(Exception):
-            self.selection.update()
+            self.page.update()
         with contextlib.suppress(Exception):
             self.results_box.update()
         with contextlib.suppress(Exception):
