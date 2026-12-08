@@ -513,9 +513,20 @@ def isolate_rtl(text: str) -> str:
     return "\u202b" + text + "\u202c"
 
 
+_PATH_SEPARATORS = re.compile(r"([/\\])")
+
+
 def isolate_ltr(text: str) -> str:
-    """يعزل اسماً لاتينياً داخل جملة عربية (LRI…PDI) فلا يزحزح كلماتها."""
-    return "\u2066" + text + "\u2069"
+    """يعزل اسماً لاتينياً داخل جملة عربية (LRI…PDI) فلا يزحزح كلماتها.
+
+    وعلامة LRM بعد كل فاصل: مجلد عربي يليه اسم يبدأ بتاريخ يقرأ المحرّك
+    رقمه رقماً عربياً، فينزلق الاسم أمام المجلد. قيس في نافذة حقيقية:
+    ``/tmp/Data/عربي/2026-09-04_101010.jpg`` رُسم
+    ``/tmp/Data/101010_04-09-2026/عربي.jpg``. العلامة تجعل كل مقطع يبدأ
+    من اليسار، فيبقى المسار كما هو على القرص.
+    """
+    marked = _PATH_SEPARATORS.sub("\\1\u200e", text)
+    return "\u2066" + marked + "\u2069"
 
 
 def progress_count(done: int, total: int) -> str:
