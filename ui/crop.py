@@ -377,9 +377,14 @@ class CropScreen(ZoomPane, ScreenBase):
                 y = {"sw": bottom, "s": bottom, "se": bottom}.get(edge)
             if y is None:
                 y = (top + bottom) / 2
+            # المقبض المثبّت على حدّ النافذة يُزحزح إلى داخلها بمقدار نصفه،
+            # وإلا قُطع نصفه وبقي نصفه الآخر وحده قابلاً للإمساك.
+            half = self.HANDLE / 2
+            x = min(max(x, half), max(half, self._viewport[0] - half))
+            y = min(max(y, half), max(half, self._viewport[1] - half))
             self._handle_points[edge] = (x, y)
-            handle.left = x - self.HANDLE / 2
-            handle.top = y - self.HANDLE / 2
+            handle.left = x - half
+            handle.top = y - half
             # حدّ خارج ما تراه: المقبض يبقى على حدّ النافذة بلون أخف ويقول
             # إن الحدّ يمتد وراءه، فلا يظنّ المستخدم أن الإطار ينتهي هنا.
             continues = any(beyond[side] for side in edge)

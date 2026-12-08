@@ -69,6 +69,12 @@ def test_every_handle_is_grabbable_and_resizes_at_four_times(
         f"المقبض {edge} خارج النافذة: {point}"
     )
 
+    # والمقبض كله داخل النافذة: نصف مقبض مقطوع نصفه نصفُ هدف
+    handle = app.handles[edge]
+    assert handle.left >= 0 and handle.top >= 0
+    assert handle.left + app.HANDLE <= width + 0.5
+    assert handle.top + app.HANDLE <= height + 0.5
+
     box_before = app._box
     press(app, point)
     assert app._mode == "resize", f"المقبض {edge} لا يُمسك: {app._mode}"
