@@ -17,9 +17,10 @@ from ui.theme import (
     CROP_MAX_WIDTH,
     MUTED,
 )
+from ui.zoom import ZoomPane
 
 
-class CropScreen(ScreenBase):
+class CropScreen(ZoomPane, ScreenBase):
     """شاشة القص: السحب، التحديد، والحفظ."""
 
     # نسبة العرض إلى الارتفاع المختارة، أو None للقص الحر
@@ -37,15 +38,10 @@ class CropScreen(ScreenBase):
     HANDLE = 14
     GRAB = 10
     MIN_BOX_PX = 24
-    ZOOM_MAX = 6.0
 
     # قيم ابتدائية قبل فتح الشاشة: من ينادي الحفظ بلا شاشة يحصل على رسالة
-    # "المنطقة صغيرة جداً"، لا على انهيار بلا اسم.
-    _zoom: float = 1.0
+    # "المنطقة صغيرة جداً"، لا على انهيار بلا اسم. التكبير والإزاحة من ZoomPane.
     _box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
-    _offset: list[float] = [0.0, 0.0]
-    _fit_size: tuple[int, int] = (1, 1)
-    _viewport: tuple[int, int] = (1, 1)
     _crop_source: tuple[int, int] = (0, 0)
     _crop_dims: tuple[int, int] = (1, 1)
     _mode: str = "none"
@@ -81,10 +77,7 @@ class CropScreen(ScreenBase):
 
         # الإطار يُحفظ بإحداثيات الصورة (0..1)، لا بإحداثيات الشاشة: التكبير
         # يغيّر حجم الصورة على الشاشة ولا يجوز أن يغيّر ما سيُقص.
-        self._fit_size = (display_width, display_height)
-        self._viewport = (display_width, display_height)
-        self._zoom = 1.0
-        self._offset = [0.0, 0.0]
+        self._reset_zoom((display_width, display_height), (display_width, display_height))
         self._box = (0.0, 0.0, 1.0, 1.0)
         self._mode = "none"
         self._edge = ""
@@ -298,31 +291,12 @@ class CropScreen(ScreenBase):
 
     # -- الهندسة: إحداثيات الصورة والشاشة ---------------------------------
 
-    def _image_screen_size(self) -> tuple[float, float]:
-        """حجم الصورة على الشاشة عند التكبير الحالي."""
-        width, height = self._fit_size
-        return (width * self._zoom, height * self._zoom)
+    def _zoom_anchor(self) -> tuple[float, float]:
+        """التكبير يثبت مركز الإطار، لا مركز النافذة."""
+        return ((self._box[0] + self._box[2]) / 2, (self._box[1] + self._box[3]) / 2)
 
-    def _screen_point(self, nx: float, ny: float) -> tuple[float, float]:
-        """نقطة بإحداثيات الصورة (0..1) إلى بكسل على الشاشة."""
-        width, height = self._image_screen_size()
-        return (self._offset[0] + nx * width, self._offset[1] + ny * height)
-
-    def _image_point(self, px: float, py: float) -> tuple[float, float]:
-        """بكسل على الشاشة إلى إحداثيات الصورة (0..1)، مقصوصة على الصورة."""
-        width, height = self._image_screen_size()
-        nx = (px - self._offset[0]) / width if width else 0.0
-        ny = (py - self._offset[1]) / height if height else 0.0
-        return (max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny)))
-
-    def _clamp_offset(self) -> None:
-        """الصورة تغطي النافذة عند التكبير، ولا تُسحب خارجها."""
-        view_width, view_height = self._viewport
-        width, height = self._image_screen_size()
-        x, y = self._offset[0], self._offset[1]
-        x = 0.0 if width <= view_width else max(view_width - width, min(0.0, x))
-        y = 0.0 if height <= view_height else max(view_height - height, min(0.0, y))
-        self._offset = [x, y]
+    def _redraw(self) -> None:
+        self._draw()
 
     # -- الرسم -------------------------------------------------------------
 
@@ -506,24 +480,6 @@ class CropScreen(ScreenBase):
             new_bottom = 1.0
             new_right = left + (new_bottom - top) * source_height * self._aspect / source_width
         return (left, top, max(new_right, left), max(new_bottom, top))
-
-    # -- التكبير -----------------------------------------------------------
-
-    def _zoom_to(self, zoom: float) -> None:
-        """يكبّر مثبتاً مركز الإطار في مكانه على الشاشة، لا مركز النافذة."""
-        zoom = max(1.0, min(self.ZOOM_MAX, zoom))
-        centre_x = (self._box[0] + self._box[2]) / 2
-        centre_y = (self._box[1] + self._box[3]) / 2
-        anchor_x, anchor_y = self._screen_point(centre_x, centre_y)
-        self._zoom = zoom
-        width, height = self._image_screen_size()
-        self._offset[0] = anchor_x - centre_x * width
-        self._offset[1] = anchor_y - centre_y * height
-        self._clamp_offset()
-        self._draw()
-
-    def _zoom_by(self, factor: float) -> None:
-        self._zoom_to(self._zoom * factor)
 
     # -- الحفظ -------------------------------------------------------------
 
