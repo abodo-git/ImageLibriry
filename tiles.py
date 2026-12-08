@@ -190,8 +190,14 @@ class TileIndex:
         self.library = library
         self.conn: sqlite3.Connection = library.conn
         self._local = threading.local()
-        self.conn.executescript(_SCHEMA)
-        self.conn.commit()
+        # executescript يبدأ بـ COMMIT، فيقطع أي معاملة مفتوحة على اتصال
+        # المكتبة. لا يُنفَّذ إلا إذا كان الجدول غائباً فعلاً.
+        exists = self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='tiles'"
+        ).fetchone()
+        if exists is None:
+            self.conn.executescript(_SCHEMA)
+            self.conn.commit()
         # المسار يُقرأ مرة واحدة على خيط البناء: قراءته من خيط آخر تلمس
         # الاتصال نفسه، وهو ما يرفضه sqlite.
         self.db_path = self._detect_path()
