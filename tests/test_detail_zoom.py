@@ -41,6 +41,22 @@ def finish(instance, library: Library) -> None:
     library.close()
 
 
+def wheel(x: float, y: float, delta: float) -> ft.ScrollEvent:
+    """حدث عجلة بالشكل الذي يسلّمه flet فعلاً: scroll_delta وlocal_position.
+
+    الاختبار القديم كان يخترع ``scroll_delta_y`` و``local_x``، وليست على الحدث
+    إطلاقاً: مرّ الاختبار والعجلة لا تفعل شيئاً في البرنامج.
+    """
+    return ft.ScrollEvent(
+        name="scroll",
+        control=None,
+        data="",
+        local_position=ft.Offset(x=x, y=y),
+        global_position=ft.Offset(x=x, y=y),
+        scroll_delta=ft.Offset(x=0.0, y=delta),
+    )
+
+
 def test_the_photo_starts_filling_its_window(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
     library = library_with(1, tmp_path)
@@ -49,8 +65,14 @@ def test_the_photo_starts_filling_its_window(tmp_path: Path, monkeypatch) -> Non
         width, height = instance._fit_size
         assert instance.detail_image.width == width
         assert instance.detail_image.height == height
-        assert instance._offset == [0.0, 0.0]
+        # الصورة عند 1x في وسط الإطار، والإطار هو مساحة المعاينة كلها لا حجم
+        # الصورة: إطار بحجم الصورة هو ما كان يجعل التكبير ينمو في صندوق ثابت.
+        assert instance._offset == instance._centred_offset()
         assert instance.detail_zoom_label.value == "×1"
+        assert instance.detail_stack.width == instance._viewport[0] > width, (
+            "الإطار بحجم الصورة، فالتكبير ينمو داخل صندوق ثابت"
+        )
+        assert instance.detail_stack.height == instance._viewport[1]
     finally:
         finish(instance, library)
 
@@ -121,32 +143,57 @@ def test_panning_at_one_x_does_nothing(tmp_path: Path, monkeypatch) -> None:
     library = library_with(1, tmp_path)
     instance, _entry = open_detail(library)
     try:
+        before = list(instance._offset)
         instance._detail_pan_start(
             SimpleNamespace(local_position=SimpleNamespace(x=300, y=200))
         )
         instance._detail_pan_update(
             SimpleNamespace(local_position=SimpleNamespace(x=10, y=10))
         )
-        assert instance._offset == [0.0, 0.0]
+        assert instance._offset == before, "عند 1x السحب لا يحرّك الصورة"
     finally:
         finish(instance, library)
 
 
 def test_the_wheel_zooms_around_the_pointer(tmp_path: Path, monkeypatch) -> None:
+    """العجلة الحقيقية: حدث flet فيه scroll_delta وlocal_position."""
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
     library = library_with(1, tmp_path)
     instance, _entry = open_detail(library)
     try:
-        width, height = instance._fit_size
-        instance._detail_scroll(
-            SimpleNamespace(scroll_delta_y=-1, local_x=width * 0.3, local_y=height * 0.3)
-        )
+        point = instance._screen_point(0.3, 0.35)
+        under = instance._image_point(*point)
+        instance._detail_scroll(wheel(point[0], point[1], -1.0))
         assert instance._zoom > 1.0
+        after = instance._screen_point(*under)
+        assert abs(after[0] - point[0]) < 1e-6, (point, after)
+        assert abs(after[1] - point[1]) < 1e-6, (point, after)
         zoomed_in = instance._zoom
-        instance._detail_scroll(
-            SimpleNamespace(scroll_delta_y=1, local_x=width * 0.3, local_y=height * 0.3)
-        )
+        instance._detail_scroll(wheel(point[0], point[1], 1.0))
         assert instance._zoom < zoomed_in
+    finally:
+        finish(instance, library)
+
+
+def test_a_measured_area_resizes_the_frame_and_keeps_the_zoom(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """المساحة الحقيقية تصل بعد الرسم: الإطار يكبر معها والتكبير لا يُصفّر."""
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    library = library_with(1, tmp_path)
+    instance, _entry = open_detail(library)
+    try:
+        instance._detail_zoom_in()
+        kept = instance._zoom
+        instance._detail_area_changed(SimpleNamespace(width=1200, height=700))
+        inset = 2 * instance.DETAIL_PADDING
+        assert instance._viewport == (1200 - inset, 700 - inset)
+        assert instance.detail_stack.width == 1200 - inset
+        assert instance.detail_stack.height == 700 - inset
+        assert instance._zoom == kept, "تغيير حجم النافذة صفّر التكبير"
+        assert instance._fit_size[0] <= instance._viewport[0]
+        assert instance._fit_size[1] <= instance._viewport[1]
+        assert instance.detail_image.width == instance._image_screen_size()[0]
     finally:
         finish(instance, library)
 
@@ -160,7 +207,7 @@ def test_the_whole_photo_comes_back_with_one_press(tmp_path: Path, monkeypatch) 
         instance._detail_zoom_in()
         instance._detail_zoom_fit()
         assert instance._zoom == 1.0
-        assert instance._offset == [0.0, 0.0]
+        assert instance._offset == instance._centred_offset()
         assert instance.detail_image.width == instance._fit_size[0]
         assert instance.detail_zoom_hint.value == ""
     finally:
@@ -183,6 +230,6 @@ def test_another_photo_starts_at_one_x_but_the_same_photo_keeps_its_zoom(
         second = library.all_entries()[1]
         instance.show_detail(second)
         assert instance._zoom == 1.0
-        assert instance._offset == [0.0, 0.0]
+        assert instance._offset == instance._centred_offset()
     finally:
         finish(instance, library)

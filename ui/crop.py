@@ -17,7 +17,7 @@ from ui.theme import (
     CROP_MAX_WIDTH,
     MUTED,
 )
-from ui.zoom import ZoomPane
+from ui.zoom import ZoomPane, scroll_delta_y, scroll_position
 
 
 class CropScreen(ZoomPane, ScreenBase):
@@ -347,13 +347,12 @@ class CropScreen(ZoomPane, ScreenBase):
 
     def _crop_scroll(self, event) -> None:
         """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الإطار."""
-        delta = getattr(event, "scroll_delta_y", None)
+        delta = scroll_delta_y(event)
         if not delta:
             return
-        x = getattr(event, "local_x", None)
-        y = getattr(event, "local_y", None)
-        if x is not None and y is not None:
-            self._crop_pointer = (x, y)
+        point = scroll_position(event)
+        if point is not None:
+            self._crop_pointer = point
         self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._crop_anchor())
 
     # -- الرسم -------------------------------------------------------------

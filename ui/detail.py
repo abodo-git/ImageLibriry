@@ -24,7 +24,7 @@ from ui.theme import (
     MUTED,
     TEXT,
 )
-from ui.zoom import ZoomPane
+from ui.zoom import ZoomPane, scroll_delta_y, scroll_position
 
 # ما يقيسه الرقم وما لا يقيسه: جملة واحدة، بلا اعتذار وبلا شرح طويل.
 COLOUR_MEANING = (
@@ -40,6 +40,10 @@ class DetailScreen(ZoomPane, ScreenBase):
     # تدفع الأزرار خارج النافذة على شاشة قصيرة، ولا تُقصّ عند 1x.
     # قيس على إطار 1240x913: البطاقة مع الشريط تستهلك نحو 500 بكسل.
     DETAIL_RESERVED_HEIGHT = 520
+
+    # حشوة إطار المعاينة. المساحة المقيسة هي مساحة الإطار كاملاً، والصورة
+    # تُوضع داخل الحشوة، فتُطرح مرتين من القياس.
+    DETAIL_PADDING = 8
 
     # آخر موضع للمؤشر على الصورة، ونقطة بداية السحب: تُعلن هنا لأن الشاشة
     # تُعاد بناؤها عند وصول المعاينة، فالحالة لا تُفترض موجودة.
@@ -293,37 +297,62 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     # -- التكبير والتحريك ---------------------------------------------------
 
-    def _detail_fit_size(self, preview_src: str) -> tuple[int, int]:
-        """أكبر حجم للصورة داخل النافذة: عنده 1x، وما فوقه تكبير.
-
-        يُقرأ من رأس الملف لا من وحدات البكسل الكاملة: عرض 48 ميغابكسل كاملاً
-        على خيط الواجهة هو ما جُمّدت الشاشة بسببه من قبل.
-        """
+    def _detail_area(self) -> tuple[int, int]:
+        """المساحة المتاحة للمعاينة قبل أن تُقاس: تخمين يُصحّحه on_size_change."""
         page_width = getattr(self.page, "width", None) or 1200
         page_height = getattr(self.page, "height", None) or 850
-        max_width = max(320, page_width - 100)
-        max_height = max(240, page_height - self.DETAIL_RESERVED_HEIGHT)
-        try:
-            with Image.open(preview_src) as image:
-                width, height = image.size
-        except Exception:
-            # صورة تالفة أو غير موجودة: المساحة تبقى، والرسالة تأتي من المعاينة
-            return (max_width, max_height)
+        return (
+            max(320, page_width - 100),
+            max(240, page_height - self.DETAIL_RESERVED_HEIGHT),
+        )
+
+    @staticmethod
+    def _fit_inside(
+        natural: tuple[int, int], area: tuple[int, int]
+    ) -> tuple[int, int]:
+        """أكبر حجم للصورة داخل مساحة، بلا تكبير فوق بكسل الصورة."""
+        width, height = natural
         if width <= 0 or height <= 0:
-            return (max_width, max_height)
-        scale = min(max_width / width, max_height / height, 1.0)
+            # صورة تالفة أو غير موجودة: المساحة تبقى، والرسالة من المعاينة
+            return (area[0], area[1])
+        scale = min(area[0] / width, area[1] / height, 1.0)
         return (max(1, round(width * scale)), max(1, round(height * scale)))
 
+    def _detail_natural_size(self, preview_src: str) -> tuple[int, int]:
+        """مقاس المعاينة بالبكسل، يُقرأ من رأس الملف لا من وحدات البكسل كاملة.
+
+        عرض 48 ميغابكسل كاملاً على خيط الواجهة هو ما جُمّدت الشاشة بسببه من
+        قبل.
+        """
+        try:
+            with Image.open(preview_src) as image:
+                return (int(image.width), int(image.height))
+        except Exception:
+            return (0, 0)
+
+    def _detail_fit_size(self, preview_src: str) -> tuple[int, int]:
+        """حجم الصورة عند 1x: أكبر ما يدخل في المساحة المتاحة."""
+        return self._fit_inside(
+            self._detail_natural_size(preview_src), self._detail_area()
+        )
+
     def _detail_viewport(self, entry: Entry, preview_src: str) -> ft.Control:
-        """نافذة الصورة: صورة بحجمها على الشاشة داخل مساحة تقصّ ما يخرج منها.
+        """نافذة الصورة: مساحة المعاينة كلها، والصورة بحجمها داخلها.
+
+        الإطار كان يُبنى بحجم الصورة نفسها، فكان التكبير ينمو داخل صندوق
+        صغير ثابت ولا يستعمل المساحة. الآن الإطار هو المساحة المتاحة، والصورة
+        تتوسّطها عند 1x وتُقصّ عليها عند التكبير. والمساحة الحقيقية تصل بعد
+        الرسم (``on_size_change``)، فالتخمين أولاً ثم القياس.
 
         التكبير عرض لا تعديل: الإحداثيات هنا بكسل شاشة، والملف والتصدير
         والقصّ ما زالت على إحداثيات الصورة.
         """
-        fit = self._detail_fit_size(preview_src)
+        natural = self._detail_natural_size(preview_src)
+        area = self._detail_area()
+        self._detail_natural = natural
         same_photo = getattr(self, "_detail_view_entry", None) == entry.rel_path
         zoom, offset = self._zoom, list(self._offset)
-        self._reset_zoom(fit, fit)
+        self._reset_zoom(self._fit_inside(natural, area), area)
         if same_photo:
             # المعاينة الكاملة تصل في الخلف وتعيد رسم الشاشة: من كبّر أثناء
             # الانتظار لا يعود إلى 1x حين تصل.
@@ -343,12 +372,13 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
         self.detail_stack = ft.Stack(
             [self.detail_image],
-            width=fit[0],
-            height=fit[1],
+            width=area[0],
+            height=area[1],
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
         gesture = ft.GestureDetector(
             content=self.detail_stack,
+            expand=True,
             drag_interval=16,
             on_pan_start=self._detail_pan_start,
             on_pan_update=self._detail_pan_update,
@@ -359,10 +389,35 @@ class DetailScreen(ZoomPane, ScreenBase):
             expand=True,
             bgcolor="#0B1220",
             border_radius=18,
-            padding=8,
+            padding=self.DETAIL_PADDING,
             alignment=ft.Alignment.CENTER,
+            on_size_change=self._detail_area_changed,
             content=gesture,
         )
+
+    def _detail_area_changed(self, event) -> None:
+        """المساحة الحقيقية للمعاينة تصل بعد الرسم: عندها يُقاس الحجم لا يُخمَّن.
+
+        تغيير حجم النافذة يمرّ من هنا أيضاً، فيكبر الإطار وتكبر الصورة معه.
+        """
+        inset = 2 * self.DETAIL_PADDING
+        width = int(round(getattr(event, "width", 0) or 0)) - inset
+        height = int(round(getattr(event, "height", 0) or 0)) - inset
+        if width < 40 or height < 40:
+            return
+        if (width, height) == tuple(self._viewport):
+            return
+        stack = getattr(self, "detail_stack", None)
+        natural = getattr(self, "_detail_natural", None)
+        if stack is None or natural is None:
+            return
+        self._viewport = (width, height)
+        self._fit_size = self._fit_inside(natural, (width, height))
+        stack.width = width
+        stack.height = height
+        self._clamp_offset()
+        self._draw_detail()
+        stack.update()
 
     def _detail_zoom_row(self) -> ft.Control:
         """أزرار التكبير ومستواه مكتوباً: من كبّر يرى كم كبّر."""
@@ -419,13 +474,12 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     def _detail_scroll(self, event) -> None:
         """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الصورة."""
-        delta = getattr(event, "scroll_delta_y", None)
+        delta = scroll_delta_y(event)
         if not delta:
             return
-        x = getattr(event, "local_x", None)
-        y = getattr(event, "local_y", None)
-        if x is not None and y is not None:
-            self._detail_pointer = (x, y)
+        point = scroll_position(event)
+        if point is not None:
+            self._detail_pointer = point
         self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._detail_anchor())
 
     def _detail_anchor(self) -> tuple[float, float]:

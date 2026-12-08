@@ -14,6 +14,28 @@ from __future__ import annotations
 from collections.abc import Callable
 
 
+def scroll_delta_y(event) -> float:
+    """حركة العجلة رأسياً من حدث تمرير حقيقي: سالبة للأعلى، موجبة للأسفل.
+
+    flet يسلّم ``ScrollEvent`` فيه ``scroll_delta`` من نوع Offset. الأسماء
+    ``scroll_delta_y`` و``local_x`` ليست على الحدث إطلاقاً، فمن قرأها رجع من
+    أول سطر في كل عجلة: التكبير لا يحدث، واختبار على شكل مخترع يمرّ.
+    """
+    delta = getattr(event, "scroll_delta", None)
+    value = getattr(delta, "y", 0.0)
+    return float(value or 0.0)
+
+
+def scroll_position(event) -> tuple[float, float] | None:
+    """موضع المؤشر داخل نافذة الصورة عند التمرير، أو None إن لم يصل موضع."""
+    point = getattr(event, "local_position", None)
+    x = getattr(point, "x", None)
+    y = getattr(point, "y", None)
+    if x is None or y is None:
+        return None
+    return (float(x), float(y))
+
+
 class ZoomPane:
     """حالة التكبير والإزاحة، مشتركة بين شاشة القص وشاشة التفاصيل."""
 
@@ -30,11 +52,11 @@ class ZoomPane:
     # -- حالة --------------------------------------------------------------
 
     def _reset_zoom(self, fit_size: tuple[int, int], viewport: tuple[int, int]) -> None:
-        """يبدأ كل شيء عند 1x وبلا إزاحة: صورة جديدة تبدأ من الحجم الكامل."""
+        """يبدأ كل شيء عند 1x وفي وسط النافذة: صورة جديدة تبدأ من الحجم الكامل."""
         self._fit_size = (int(fit_size[0]), int(fit_size[1]))
         self._viewport = (int(viewport[0]), int(viewport[1]))
         self._zoom = 1.0
-        self._offset = [0.0, 0.0]
+        self._offset = self._centred_offset()
 
     def _image_screen_size(self) -> tuple[float, float]:
         """حجم الصورة على الشاشة عند التكبير الحالي."""
@@ -54,13 +76,27 @@ class ZoomPane:
         return (max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny)))
 
     def _clamp_offset(self) -> None:
-        """الصورة تغطي النافذة عند التكبير، ولا تُسحب خارجها."""
+        """الصورة لا تُسحب خارج النافذة: تغطيها إن كانت أكبر، وتبقى داخلها إن كانت أصغر."""
         view_width, view_height = self._viewport
         width, height = self._image_screen_size()
         x, y = self._offset[0], self._offset[1]
-        x = 0.0 if width <= view_width else max(view_width - width, min(0.0, x))
-        y = 0.0 if height <= view_height else max(view_height - height, min(0.0, y))
+        if width <= view_width:
+            # أصغر من النافذة: مداها كله بلا فراغ. الوسط نقطة البداية، لا المكان
+            # الوحيد: التكبير حول المؤشر يبقى صادقاً والصورة أصغر من الإطار.
+            x = min(max(0.0, x), view_width - width)
+        else:
+            x = max(view_width - width, min(0.0, x))
+        if height <= view_height:
+            y = min(max(0.0, y), view_height - height)
+        else:
+            y = max(view_height - height, min(0.0, y))
         self._offset = [x, y]
+
+    def _centred_offset(self) -> list[float]:
+        """موضع الصورة في وسط النافذة، وهو ما يبدأ منه 1x."""
+        view_width, view_height = self._viewport
+        width, height = self._image_screen_size()
+        return [(view_width - width) / 2, (view_height - height) / 2]
 
     def _pan_to(self, offset_x: float, offset_y: float) -> None:
         """إزاحة مطلقة: كل سحب يحسبها من نقطة بدايته، فلا يتراكم خطأ التقييد."""
@@ -92,9 +128,9 @@ class ZoomPane:
         self._zoom_to(self._zoom * factor, anchor)
 
     def _reset_zoom_view(self) -> None:
-        """«ملء»: 1x بلا إزاحة."""
+        """«ملء»: 1x في وسط النافذة."""
         self._zoom = 1.0
-        self._offset = [0.0, 0.0]
+        self._offset = self._centred_offset()
         self._redraw()
 
     # -- ما ينفّذه المستعمل ------------------------------------------------
