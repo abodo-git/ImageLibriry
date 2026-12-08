@@ -132,7 +132,6 @@ class ImageLibraryApp(
         self._crop_dims: tuple[int, int] = (1, 1)
         self._crop_source: tuple[int, int] = (1, 1)
         self._crop_start: tuple[float, float] = (0.0, 0.0)
-        self._selection: list[float] = [0, 0, 1, 1]
         self.crop_rect: ft.Container | None = None
         self.selection_label: ft.Text | None = None
 

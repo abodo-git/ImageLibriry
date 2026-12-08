@@ -11,6 +11,7 @@ from pathlib import Path
 import flet as ft
 import pytest
 from PIL import Image
+from test_crop_frame import drag
 
 import core
 import main as app_module
@@ -570,22 +571,28 @@ def test_a_crop_ratio_keeps_the_selection_in_that_shape(tmp_path: Path) -> None:
         entry = library.all_entries()[0]
         instance.show_crop(entry, return_to_detail=False)
 
+        source_w, source_h = instance._crop_source
+
+        def box_aspect() -> float:
+            left, top, right, bottom = instance._box
+            return ((right - left) * source_w) / ((bottom - top) * source_h)
+
         instance._set_aspect(1.0, "1:1")
-        left, top, right, bottom = instance._selection
-        assert abs((right - left) - (bottom - top)) < 0.5
+        assert abs(box_aspect() - 1.0) < 0.01
         assert "1:1" in instance.selection_label.value
 
         # السحب بعد اختيار النسبة يبقى عليها
         instance._set_aspect(16 / 9, "16:9")
-        instance._update_selection(10, 10, 210, 40)
-        left, top, right, bottom = instance._selection
-        assert abs((right - left) / (bottom - top) - 16 / 9) < 0.01
+        drag(instance, (2, 2), (210, 40))
+        assert abs(box_aspect() - 16 / 9) < 0.02
 
+        # نسبة حرة: السحب خارج الإطار يرسم إطاراً جديداً بمقاس ما سُحب
         instance._set_aspect(None, "حر")
-        instance._update_selection(10, 10, 210, 40)
-        left, top, right, bottom = instance._selection
-        assert abs((right - left) - 200) < 0.5
-        assert abs((bottom - top) - 30) < 0.5
+        drag(instance, (300, 300), (500, 330))
+        left, top, right, bottom = instance._box
+        display_w, display_h = instance._fit_size
+        assert abs((right - left) - 200 / display_w) < 0.001
+        assert abs((bottom - top) - 30 / display_h) < 0.001
     finally:
         instance.thumbs.stop()
         library.close()

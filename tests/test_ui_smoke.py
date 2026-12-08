@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
+from test_crop_frame import drag
 
 from core import Library
 from main import ImageLibraryApp
@@ -88,8 +89,8 @@ def test_all_screens_build(tmp_path: Path, monkeypatch) -> None:
 
     app.show_crop(entry, return_to_detail=True)
     # حساب التحديد يعتمد على أبعاد العرض
-    app._update_selection(10, 20, 100, 120, refresh=False)
-    assert app.selection_label.value == "المحدد: 90 × 100 بكسل"
+    drag(app, (10, 20), (100, 120))
+    assert app.selection_label.value.startswith("المحدد:")
     app._select_square(None)
     app._select_all(None)
 

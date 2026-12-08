@@ -68,8 +68,9 @@ def test_the_failure_names_the_photo(tmp_path: Path) -> None:
     entry = library.entries["d/2026-05-01_101010.jpg"]
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
-    instance._selection = [0.0, 0.0, 100.0, 100.0]
-    instance._crop_dims = (200.0, 200.0)
+    instance._box = (0.0, 0.0, 0.5, 0.5)
+    instance._crop_source = (200, 200)
+    instance._crop_dims = (200, 200)
 
     def full_disk(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")

@@ -102,7 +102,6 @@ class ScreenBase:
     open_library_dialog: Any
     _refresh_after_background: Any
     _search_timer: Any
-    _selection: Any
     _start_background_scan: Any
     _total: Any
     active_category: Any
@@ -482,11 +481,6 @@ class ScreenBase:
         raise NotImplementedError
 
     def _crop_pan_update(self, event: ft.DragUpdateEvent) -> None:
-        raise NotImplementedError
-
-    def _update_selection(
-        self, left: float, top: float, right: float, bottom: float, refresh: bool = True
-    ) -> None:
         raise NotImplementedError
 
     def _select_all(self, _event) -> None:

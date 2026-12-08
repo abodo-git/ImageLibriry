@@ -32,6 +32,25 @@ class CropScreen(ScreenBase):
     CROP_RESERVED_HEIGHT = 420
     CROP_MIN_PREVIEW = 120
 
+    # مقبض بحجم ثابت على الشاشة، ومنطقة التقاط أوسع منه قليلاً حتى يُمسك
+    # بالماوس بلا دقة، وأصغر إطار مسموح بالبكسل على الشاشة.
+    HANDLE = 14
+    GRAB = 10
+    MIN_BOX_PX = 24
+    ZOOM_MAX = 6.0
+
+    # قيم ابتدائية قبل فتح الشاشة: من ينادي الحفظ بلا شاشة يحصل على رسالة
+    # "المنطقة صغيرة جداً"، لا على انهيار بلا اسم.
+    _zoom: float = 1.0
+    _box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    _offset: list[float] = [0.0, 0.0]
+    _fit_size: tuple[int, int] = (1, 1)
+    _viewport: tuple[int, int] = (1, 1)
+    _crop_source: tuple[int, int] = (0, 0)
+    _crop_dims: tuple[int, int] = (1, 1)
+    _mode: str = "none"
+    _edge: str = ""
+
     def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
         self.current = entry
         self.return_to_detail = return_to_detail
@@ -60,36 +79,52 @@ class CropScreen(ScreenBase):
         display_height = max(1, round(preview_height * scale))
         self._crop_dims = (display_width, display_height)
 
+        # الإطار يُحفظ بإحداثيات الصورة (0..1)، لا بإحداثيات الشاشة: التكبير
+        # يغيّر حجم الصورة على الشاشة ولا يجوز أن يغيّر ما سيُقص.
+        self._fit_size = (display_width, display_height)
+        self._viewport = (display_width, display_height)
+        self._zoom = 1.0
+        self._offset = [0.0, 0.0]
+        self._box = (0.0, 0.0, 1.0, 1.0)
+        self._mode = "none"
+        self._edge = ""
+        self._start_pointer = (0.0, 0.0)
+        self._start_box = self._box
+        self._start_offset = (0.0, 0.0)
+
+        self.crop_image = ft.Image(src=str(preview), fit=ft.BoxFit.FILL)
         self.crop_rect = ft.Container(
-            left=0,
-            top=0,
-            width=display_width,
-            height=display_height,
             border=ft.Border.all(2, ACCENT),
             bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
             border_radius=2,
         )
+        # المقابض بحجم ثابت بالبكسل على الشاشة: داخل شجرة مكبَّرة كانت ستكبر
+        # مع التكبير، فتصير 56 بكسل عند 4x ولا تُمسك عند 1x.
+        self.handles = {
+            edge: ft.Container(
+                width=self.HANDLE,
+                height=self.HANDLE,
+                bgcolor=ACCENT,
+                border_radius=3,
+            )
+            for edge in ("nw", "n", "ne", "e", "se", "s", "sw", "w")
+        }
         self.selection_label = ft.Text("", size=12, color=MUTED)
+        self.crop_hint = ft.Text("", size=11, color=MUTED)
 
         stack = ft.Stack(
-            [
-                ft.Image(
-                    src=str(preview),
-                    width=display_width,
-                    height=display_height,
-                    fit=ft.BoxFit.FILL,
-                ),
-                self.crop_rect,
-            ],
+            [self.crop_image, self.crop_rect, *self.handles.values()],
             width=display_width,
             height=display_height,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
 
         gesture = ft.GestureDetector(
             content=stack,
-            drag_interval=25,
+            drag_interval=16,
             on_pan_start=self._crop_pan_start,
             on_pan_update=self._crop_pan_update,
+            on_pan_end=self._crop_pan_end,
         )
 
         def back(_event) -> None:
@@ -132,11 +167,7 @@ class CropScreen(ScreenBase):
                 "قص الصورة المصغرة",
                 back,
                 [
-                    ft.Text(
-                        "اسحب على الصورة لتحديد المنطقة",
-                        size=12,
-                        color=MUTED,
-                    ),
+                    ft.Text("اسحب داخل الإطار لتحريكه، ومن مقبض لتغيير حجمه", size=12, color=MUTED),
                     *position,
                 ],
             ),
@@ -171,10 +202,28 @@ class CropScreen(ScreenBase):
                 [
                     self.selection_label,
                     ft.Container(expand=True),
-                    ft.Text("النسبة:", size=12, color=MUTED),
+                    ft.TextButton(
+                        "تصغير",
+                        icon=ft.Icons.ZOOM_OUT,
+                        tooltip="تصغير الصورة داخل الإطار",
+                        on_click=lambda _event: self._zoom_by(1 / 1.25),
+                    ),
+                    ft.TextButton(
+                        "تكبير",
+                        icon=ft.Icons.ZOOM_IN,
+                        tooltip="تكبير الصورة داخل الإطار",
+                        on_click=lambda _event: self._zoom_by(1.25),
+                    ),
+                    ft.TextButton(
+                        "ملء",
+                        icon=ft.Icons.FIT_SCREEN,
+                        tooltip="إرجاع الصورة إلى حجم النافذة",
+                        on_click=lambda _event: self._zoom_to(1.0),
+                    ),
                 ],
-                spacing=8,
+                spacing=4,
             ),
+            ft.Row([self.crop_hint], spacing=4),
             # صف النسب بلا عنصر يتمدد: عنصر متمدد داخل صف يلتف كان يمدّ الصف
             # إلى ارتفاع الفراغ المتبقي ويظهر كتلة رمادية تحجب ما تحته.
             ft.Row(
@@ -241,72 +290,252 @@ class CropScreen(ScreenBase):
             ),
         )
 
-        self._update_selection(0, 0, display_width, display_height, refresh=False)
+        self._draw(refresh=False)
         self.page.update()
 
         if flash:
             self._toast(flash)
 
-    # -- أحداث السحب ------------------------------------------------------
+    # -- الهندسة: إحداثيات الصورة والشاشة ---------------------------------
 
-    def _clamp(self, value: float, upper: int) -> float:
-        return max(0.0, min(float(value), float(upper)))
+    def _image_screen_size(self) -> tuple[float, float]:
+        """حجم الصورة على الشاشة عند التكبير الحالي."""
+        width, height = self._fit_size
+        return (width * self._zoom, height * self._zoom)
 
-    def _crop_pan_start(self, event: ft.DragStartEvent) -> None:
-        width, height = self._crop_dims
-        position = event.local_position
-        self._crop_start = (
-            self._clamp(position.x, width),
-            self._clamp(position.y, height),
-        )
-        x, y = self._crop_start
-        self._update_selection(x, y, x, y)
+    def _screen_point(self, nx: float, ny: float) -> tuple[float, float]:
+        """نقطة بإحداثيات الصورة (0..1) إلى بكسل على الشاشة."""
+        width, height = self._image_screen_size()
+        return (self._offset[0] + nx * width, self._offset[1] + ny * height)
 
-    def _crop_pan_update(self, event: ft.DragUpdateEvent) -> None:
-        width, height = self._crop_dims
-        x = self._clamp(event.local_position.x, width)
-        y = self._clamp(event.local_position.y, height)
-        start_x, start_y = self._crop_start
-        self._update_selection(
-            min(start_x, x),
-            min(start_y, y),
-            max(start_x, x),
-            max(start_y, y),
-        )
+    def _image_point(self, px: float, py: float) -> tuple[float, float]:
+        """بكسل على الشاشة إلى إحداثيات الصورة (0..1)، مقصوصة على الصورة."""
+        width, height = self._image_screen_size()
+        nx = (px - self._offset[0]) / width if width else 0.0
+        ny = (py - self._offset[1]) / height if height else 0.0
+        return (max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny)))
 
-    def _update_selection(
-        self, left: float, top: float, right: float, bottom: float, refresh: bool = True
-    ) -> None:
-        if self.crop_rect is None or self.selection_label is None:
-            return
-        left, top, right, bottom = self._apply_aspect(left, top, right, bottom)
-        self._selection = [left, top, right, bottom]
+    def _clamp_offset(self) -> None:
+        """الصورة تغطي النافذة عند التكبير، ولا تُسحب خارجها."""
+        view_width, view_height = self._viewport
+        width, height = self._image_screen_size()
+        x, y = self._offset[0], self._offset[1]
+        x = 0.0 if width <= view_width else max(view_width - width, min(0.0, x))
+        y = 0.0 if height <= view_height else max(view_height - height, min(0.0, y))
+        self._offset = [x, y]
+
+    # -- الرسم -------------------------------------------------------------
+
+    def _draw(self, refresh: bool = True) -> None:
+        """يرسم الصورة والإطار والمقابض من الحالة: تكبير، إزاحة، وإطار."""
+        width, height = self._image_screen_size()
+        self.crop_image.width = width
+        self.crop_image.height = height
+        self.crop_image.left = self._offset[0]
+        self.crop_image.top = self._offset[1]
+
+        left, top = self._screen_point(self._box[0], self._box[1])
+        right, bottom = self._screen_point(self._box[2], self._box[3])
         self.crop_rect.left = left
         self.crop_rect.top = top
         self.crop_rect.width = max(1.0, right - left)
         self.crop_rect.height = max(1.0, bottom - top)
 
-        display_width, display_height = self._crop_dims
+        for edge, handle in self.handles.items():
+            x = {"nw": left, "w": left, "sw": left}.get(edge)
+            if x is None:
+                x = {"ne": right, "e": right, "se": right}.get(edge)
+            if x is None:
+                x = (left + right) / 2
+            y = {"nw": top, "n": top, "ne": top}.get(edge)
+            if y is None:
+                y = {"sw": bottom, "s": bottom, "se": bottom}.get(edge)
+            if y is None:
+                y = (top + bottom) / 2
+            handle.left = x - self.HANDLE / 2
+            handle.top = y - self.HANDLE / 2
+
         source_width, source_height = self._crop_source
-        source_w = round((right - left) * source_width / display_width)
-        source_h = round((bottom - top) * source_height / display_height)
+        crop_w = round((self._box[2] - self._box[0]) * source_width)
+        crop_h = round((self._box[3] - self._box[1]) * source_height)
         ratio = "" if self._aspect is None else f" · نسبة {self._aspect_name}"
-        self.selection_label.value = f"المحدد: {source_w} × {source_h} بكسل{ratio}"
+        self.selection_label.value = f"المحدد: {crop_w} × {crop_h} بكسل{ratio}"
+        self.crop_hint.value = self._hint_text()
 
         if refresh:
-            self.crop_rect.update()
-            self.selection_label.update()
+            for control in (
+                self.crop_image,
+                self.crop_rect,
+                self.selection_label,
+                self.crop_hint,
+                *self.handles.values(),
+            ):
+                control.update()
+
+    def _hint_text(self) -> str:
+        """يقول أي سحب يفعل ماذا الآن، لأن المعنى يتغيّر مع التكبير."""
+        if self._zoom > 1.0:
+            return (
+                "داخل الإطار: تحريكه · المقابض: تغيير حجمه ·"
+                " خارجه: تحريك الصورة المكبّرة"
+            )
+        return "داخل الإطار: تحريكه · المقابض: تغيير حجمه · خارجه: تحديد منطقة جديدة"
+
+    # -- السحب -------------------------------------------------------------
+
+    def _zone_at(self, px: float, py: float) -> tuple[str, str]:
+        """ماذا يعني السحب من هذه النقطة؟ يُقرَّر عند الضغط لا في أثنائه.
+
+        سحب واحد لا يخدم غرضين: لو تحرّك الإطار والصورة معاً لبدا البرنامج
+        مكسوراً عند أول سحب قرب الطرف.
+        """
+        left, top = self._screen_point(self._box[0], self._box[1])
+        right, bottom = self._screen_point(self._box[2], self._box[3])
+        near_left = abs(px - left) <= self.GRAB
+        near_right = abs(px - right) <= self.GRAB
+        near_top = abs(py - top) <= self.GRAB
+        near_bottom = abs(py - bottom) <= self.GRAB
+        across_x = left - self.GRAB <= px <= right + self.GRAB
+        across_y = top - self.GRAB <= py <= bottom + self.GRAB
+
+        vertical = "n" if near_top else ("s" if near_bottom else "")
+        horizontal = "w" if near_left else ("e" if near_right else "")
+        if vertical and horizontal and across_x and across_y:
+            return ("resize", vertical + horizontal)
+        if vertical and across_x:
+            return ("resize", vertical)
+        if horizontal and across_y:
+            return ("resize", horizontal)
+        if left <= px <= right and top <= py <= bottom:
+            return ("move", "")
+        if self._zoom > 1.0:
+            return ("pan", "")
+        return ("draw", "")
+
+    def _crop_pan_start(self, event: ft.DragStartEvent) -> None:
+        position = event.local_position
+        self._start_pointer = (position.x, position.y)
+        self._start_box = self._box
+        self._start_offset = (self._offset[0], self._offset[1])
+        self._mode, self._edge = self._zone_at(position.x, position.y)
+        if self._mode == "draw":
+            nx, ny = self._image_point(position.x, position.y)
+            self._box = (nx, ny, nx, ny)
+            self._draw()
+
+    def _crop_pan_update(self, event: ft.DragUpdateEvent) -> None:
+        position = event.local_position
+        if self._mode == "pan":
+            self._offset[0] = self._start_offset[0] + (position.x - self._start_pointer[0])
+            self._offset[1] = self._start_offset[1] + (position.y - self._start_pointer[1])
+            self._clamp_offset()
+            self._draw()
+            return
+        if self._mode == "move":
+            anchor = self._image_point(*self._start_pointer)
+            here = self._image_point(position.x, position.y)
+            dx, dy = here[0] - anchor[0], here[1] - anchor[1]
+            left, top, right, bottom = self._start_box
+            width, height = right - left, bottom - top
+            left = min(max(0.0, left + dx), 1.0 - width)
+            top = min(max(0.0, top + dy), 1.0 - height)
+            self._box = self._fit_aspect((left, top, left + width, top + height))
+            self._draw()
+            return
+        if self._mode == "resize":
+            nx, ny = self._image_point(position.x, position.y)
+            self._box = self._fit_aspect(self._resized(self._start_box, self._edge, nx, ny))
+            self._draw()
+            return
+        if self._mode == "draw":
+            anchor = self._image_point(*self._start_pointer)
+            here = self._image_point(position.x, position.y)
+            left, right = sorted((anchor[0], here[0]))
+            top, bottom = sorted((anchor[1], here[1]))
+            self._box = self._fit_aspect((left, top, right, bottom))
+            self._draw()
+
+    def _crop_pan_end(self, _event) -> None:
+        self._mode = "none"
+        self._edge = ""
+
+    def _resized(
+        self, box: tuple[float, float, float, float], edge: str, nx: float, ny: float
+    ) -> tuple[float, float, float, float]:
+        """يحرّك الطرف المسحوب ويترك الطرف المقابل مثبتاً في مكانه."""
+        left, top, right, bottom = box
+        min_x = self.MIN_BOX_PX / max(1.0, self._image_screen_size()[0])
+        min_y = self.MIN_BOX_PX / max(1.0, self._image_screen_size()[1])
+        if "w" in edge:
+            left = min(nx, right - min_x)
+        if "e" in edge:
+            right = max(nx, left + min_x)
+        if "n" in edge:
+            top = min(ny, bottom - min_y)
+        if "s" in edge:
+            bottom = max(ny, top + min_y)
+        left = max(0.0, min(1.0, left))
+        top = max(0.0, min(1.0, top))
+        right = max(0.0, min(1.0, right))
+        bottom = max(0.0, min(1.0, bottom))
+        return (left, top, right, bottom)
+
+    def _fit_aspect(
+        self, box: tuple[float, float, float, float]
+    ) -> tuple[float, float, float, float]:
+        """يضبط الإطار على النسبة المختارة، مثبتاً طرفه الأعلى الأيسر.
+
+        النسبة تُحسب ببكسل الصورة الأصلية، لا ببكسل الشاشة: التكبير يغيّر
+        الثانية ولا يغيّر ما سيُقص.
+        """
+        if self._aspect is None:
+            return box
+        left, top, right, bottom = box
+        source_width, source_height = self._crop_source
+        width = max(1.0, (right - left) * source_width)
+        height = width / self._aspect
+        if height > source_height:
+            height = float(source_height)
+            width = height * self._aspect
+        new_right = left + width / source_width
+        new_bottom = top + height / source_height
+        if new_right > 1.0:
+            new_right = 1.0
+            new_bottom = top + (new_right - left) * source_width / self._aspect / source_height
+        if new_bottom > 1.0:
+            new_bottom = 1.0
+            new_right = left + (new_bottom - top) * source_height * self._aspect / source_width
+        return (left, top, max(new_right, left), max(new_bottom, top))
+
+    # -- التكبير -----------------------------------------------------------
+
+    def _zoom_to(self, zoom: float) -> None:
+        """يكبّر مثبتاً مركز الإطار في مكانه على الشاشة، لا مركز النافذة."""
+        zoom = max(1.0, min(self.ZOOM_MAX, zoom))
+        centre_x = (self._box[0] + self._box[2]) / 2
+        centre_y = (self._box[1] + self._box[3]) / 2
+        anchor_x, anchor_y = self._screen_point(centre_x, centre_y)
+        self._zoom = zoom
+        width, height = self._image_screen_size()
+        self._offset[0] = anchor_x - centre_x * width
+        self._offset[1] = anchor_y - centre_y * height
+        self._clamp_offset()
+        self._draw()
+
+    def _zoom_by(self, factor: float) -> None:
+        self._zoom_to(self._zoom * factor)
+
+    # -- الحفظ -------------------------------------------------------------
 
     def _save_crop(self, entry: Entry) -> bool:
-        """يحفظ التحديد الحالي، ويعيد False إذا لم يصلح."""
-        left, top, right, bottom = self._selection
-        dw, dh = self._crop_dims
-        if right - left < 6 or bottom - top < 6:
+        """يحفظ التحديد الحالي بإحداثيات الصورة، ويعيد False إذا لم يصلح."""
+        left, top, right, bottom = self._box
+        source_width, source_height = self._crop_source
+        if (right - left) * source_width < 6 or (bottom - top) * source_height < 6:
             self._error("المنطقة المحددة صغيرة جداً، اسحب لتحديد منطقة أكبر.")
             return False
-        box = (left / dw, top / dh, right / dw, bottom / dh)
         try:
-            self.library.make_thumbnail(entry, box)
+            self.library.make_thumbnail(entry, (left, top, right, bottom))
         except Exception as exc:
             self._error(failure_text("إنشاء المصغرة", exc, entry.name))
             return False
@@ -337,64 +566,43 @@ class CropScreen(ScreenBase):
             return
         self.show_crop(entry, return_to_detail=self.return_to_detail)
 
-    def _apply_aspect(
-        self, left: float, top: float, right: float, bottom: float
-    ) -> tuple[float, float, float, float]:
-        """يضبط التحديد على النسبة المختارة، مثبتاً طرفه الأعلى الأيسر.
-
-        التثبيت عند السحب يجعل الاختيار متوقعاً: ما تسحبه هو ما تحصل عليه.
-        """
-        if self._aspect is None:
-            return left, top, right, bottom
-        width, height = self._crop_dims
-        box_width = max(1.0, right - left)
-        box_height = box_width / self._aspect
-        if box_height > height:
-            box_height = height
-            box_width = box_height * self._aspect
-        right = min(float(width), left + box_width)
-        bottom = min(float(height), top + box_height)
-        box_width = right - left
-        box_height = bottom - top
-        if box_height <= 0:
-            return left, top, right, bottom
-        if abs(box_width / box_height - self._aspect) > 1e-6:
-            box_width = box_height * self._aspect
-            right = min(float(width), left + box_width)
-        return left, top, right, bottom
-
     def _set_aspect(self, aspect: float | None, name: str) -> None:
-        """يختار نسبة، ويعيد توسيط التحديد الحالي عليها."""
+        """يختار نسبة، ويعيد توسيط الإطار الحالي عليها."""
         self._aspect = aspect
         self._aspect_name = name
-        left, top, right, bottom = self._selection
-        if aspect is None:
-            self._update_selection(left, top, right, bottom)
-            return
-        width, height = self._crop_dims
+        left, top, right, bottom = self._box
         centre_x = (left + right) / 2
         centre_y = (top + bottom) / 2
-        box_width = max(1.0, right - left)
-        box_height = box_width / aspect
-        if box_height > height:
-            box_height = height
-            box_width = box_height * aspect
-        box_width = min(box_width, float(width))
-        box_height = min(box_height, float(height))
-        new_left = min(max(0.0, centre_x - box_width / 2), width - box_width)
-        new_top = min(max(0.0, centre_y - box_height / 2), height - box_height)
-        self._update_selection(new_left, new_top, new_left + box_width, new_top + box_height)
+        if aspect is None:
+            self._draw()
+            return
+        source_width, source_height = self._crop_source
+        width = max(1.0, (right - left) * source_width)
+        height = width / aspect
+        if height > source_height:
+            height = float(source_height)
+            width = height * aspect
+        half_w = width / source_width / 2
+        half_h = height / source_height / 2
+        new_left = min(max(0.0, centre_x - half_w), 1.0 - 2 * half_w)
+        new_top = min(max(0.0, centre_y - half_h), 1.0 - 2 * half_h)
+        self._box = (new_left, new_top, new_left + 2 * half_w, new_top + 2 * half_h)
+        self._draw()
 
     def _select_all(self, _event) -> None:
-        width, height = self._crop_dims
-        self._update_selection(0, 0, width, height)
+        self._box = self._fit_aspect((0.0, 0.0, 1.0, 1.0))
+        self._draw()
 
     def _select_square(self, _event) -> None:
-        width, height = self._crop_dims
-        side = min(width, height)
-        left = (width - side) / 2
-        top = (height - side) / 2
-        self._update_selection(left, top, left + side, top + side)
+        """أكبر مربع داخل الصورة، بالبكسل الأصلي لا بالبكسل المعروض."""
+        source_width, source_height = self._crop_source
+        side = min(source_width, source_height)
+        width = side / source_width
+        height = side / source_height
+        left = (1.0 - width) / 2
+        top = (1.0 - height) / 2
+        self._box = self._fit_aspect((left, top, left + width, top + height))
+        self._draw()
 
 
 # ---------------------------------------------------------------------------
