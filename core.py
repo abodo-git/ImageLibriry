@@ -859,6 +859,19 @@ def colour_distance(left: bytes | None, right: bytes | None) -> float:
     return math.sqrt(total / (COLOUR_BYTES // 3))
 
 
+def picture_source(entry: Entry) -> str:
+    """مسار صورة موجود فعلاً للعرض: البطاقة، ثم المصغرة، ثم الأصل.
+
+    Flet يرفع استثناءً حين يُعطى مساراً غير موجود، ويسقط التطبيق كله لا
+    البطاقة وحدها. والمصغرة قد تُحذف من الكاش والفهرس ما زال يقول إنها
+    موجودة، فالسؤال عن الملف عند الرسم أرخص من إسقاط الشاشة.
+    """
+    for candidate in (entry.card_path, entry.thumb_path):
+        if candidate is not None and candidate.exists():
+            return str(candidate)
+    return str(entry.path)
+
+
 def card_path_of(thumb_path: Path | None) -> Path | None:
     """مسار مصغرة البطاقة المشتقة من مصغرة الصورة، أو None."""
     if thumb_path is None:
@@ -2492,6 +2505,17 @@ class Library:
         )
         return [self.entry_from_row(row) for row in rows]
 
+    def page_of_paths(
+        self, paths: list[str], offset: int = 0, limit: int = 120
+    ) -> tuple[list[Entry], int]:
+        """صفحة من قائمة مسارات محسوبة سابقاً، وإجماليها.
+
+        فلتر «بلا مصغرة» شرطه الملف على القرص، ولا يُسأل عنه SQL؛ فتُحسب
+        مساراته مرة ثم تُقطَّع صفحات هنا بدل مسح الجدول في كل تمرير.
+        """
+        window = paths[int(offset) : int(offset) + int(limit)]
+        return self._rows_for_paths(window), len(paths)
+
     def page_with_total(
         self,
         offset: int = 0,
@@ -3817,11 +3841,17 @@ class Library:
                 report.failed += 1
         return report
 
-    def next_missing_thumbs(self, limit: int = 50) -> list[str]:
+    def next_missing_thumbs(
+        self, limit: int = 50, *, include_vanished: bool = False
+    ) -> list[str]:
         """أولويات العمل الخلفي: صور بلا مصغرة ولم يفشل صنعها سابقاً.
 
         السجل نفسه هو مؤشر التقدّم: الصورة تخرج من هذه القائمة بمجرد أن تصير
         لها مصغرة، فإعادة التشغيل تكمل من حيث توقفت بلا مؤشر منفصل يفسد.
+
+        و``include_vanished`` يضم ما يقول الفهرس إن لها مصغرة وقد حُذف ملفها
+        من الكاش. لا يُفعل افتراضياً: مسح الشجرة لكل دفعة عمل خلفي ثمن بلا
+        مقابل في الحالة السليمة، ويُطلب صراحةً من زر «أعد صناعة المصغرات».
         """
         rows = self.conn.execute(
             "SELECT i.rel_path FROM items i"
@@ -3830,7 +3860,24 @@ class Library:
             " ORDER BY i.date DESC LIMIT ?",
             (int(limit),),
         )
-        return [row["rel_path"] for row in rows]
+        paths = [row["rel_path"] for row in rows]
+        if not include_vanished:
+            return paths
+        existing = self._existing_thumbnails()
+        for row in self.conn.execute(
+            "SELECT i.rel_path FROM items i"
+            " LEFT JOIN thumb_failures f ON f.rel_path = i.rel_path"
+            " WHERE i.status = 'ok' AND i.thumb IS NOT NULL AND f.rel_path IS NULL"
+            " ORDER BY i.date DESC"
+        ):
+            rel_path = row["rel_path"]
+            name = (Path(rel_path).parent / thumb_file_name(rel_path)).as_posix()
+            if name in existing or rel_path in paths:
+                continue
+            paths.append(rel_path)
+            if len(paths) >= int(limit):
+                break
+        return paths
 
     def record_thumb_failure(self, rel_path: str, error: str) -> None:
         """يتذكر صورة تعذّر صنع مصغرة لها حتى لا تتكرر المحاولة في كل دفعة."""
@@ -3851,6 +3898,56 @@ class Library:
             row["rel_path"]: row["error"]
             for row in self.conn.execute("SELECT rel_path, error FROM thumb_failures")
         }
+
+    def paths_without_thumbnail(self) -> list[str]:
+        """الصور التي لا مصغرة لها على القرص، ومنها ما سُجّل فشله.
+
+        الشرط الصادق هو الملف على القرص لا عمود ``thumb``: العمود قد يقول
+        مصغرة وقد حُذفت من الكاش. وصفّ في ``thumb_failures`` يعني صورة تعذّرت
+        مصغرتها، وهي بالضبط ما يُبحث عنه، فيُضمّ ولو بقي لها ملف قديم - وإلا
+        صار الفلتر يخفي عين ما وُجد ليكشفه.
+        """
+        failed = set(self.thumb_failure_map())
+        existing = self._existing_thumbnails()
+        paths: list[str] = []
+        for row in self.conn.execute(
+            "SELECT rel_path FROM items WHERE status = 'ok'"
+            " ORDER BY date DESC, rel_path ASC"
+        ):
+            rel_path = row["rel_path"]
+            if rel_path in failed:
+                paths.append(rel_path)
+                continue
+            name = (Path(rel_path).parent / thumb_file_name(rel_path)).as_posix()
+            if name not in existing:
+                paths.append(rel_path)
+        return paths
+
+    def _existing_thumbnails(self) -> set[str]:
+        """كل ملفات المصغرات الموجودة فعلاً، بمسح شجرة واحدة.
+
+        السؤال عن كل صف على حدة (``exists``) يعني مئة ألف سؤال عن ملف على
+        مكتبة كبيرة، ويُعاد مع كل رسم للشاشة. مسح الشجرة مرة واحدة أرخص
+        بكثير: قراءة مجلد واحد لكل مجلد لا استدعاء نظام لكل صورة.
+        """
+        found: set[str] = set()
+        if not self.thumbs_dir.exists():
+            return found
+        stack = [self.thumbs_dir]
+        while stack:
+            folder = stack.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            found.add(
+                                Path(entry.path).relative_to(self.thumbs_dir).as_posix()
+                            )
+            except OSError:  # pragma: no cover - مجلد اختفى أثناء المسح
+                continue
+        return found
 
     def count_thumb_failures(self) -> int:
         """عدد الصور التي تعذّرت مصغرتها، وهو ما يعرضه التحذير."""
@@ -3904,11 +4001,15 @@ class Library:
         ).fetchone()
         return int(row["total"]) if row else 0
 
-    def fill_missing_thumbs(self, limit: int = 200) -> int:
+    def fill_missing_thumbs(
+        self, limit: int = 200, *, include_vanished: bool = False
+    ) -> int:
         """يصنع مصغرات لدفعة من الصور التي لا مصغرة لها، ويعيد عدد ما صُنع."""
         rows = [
             {"rel_path": rel_path}
-            for rel_path in self.next_missing_thumbs(limit)
+            for rel_path in self.next_missing_thumbs(
+                limit, include_vanished=include_vanished
+            )
         ]
         made = 0
         for row in rows:

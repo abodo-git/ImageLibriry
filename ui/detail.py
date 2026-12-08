@@ -15,6 +15,7 @@ from core import (
     Entry,
     format_date_ltr,
     photo_count,
+    picture_source,
 )
 from ui.base import ScreenBase, failure_text
 from ui.theme import (
@@ -719,7 +720,7 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     def _similar_chip(self, other: Entry, distance: float) -> ft.Control:
         """صورة قريبة في اللون: تُفتح عند الضغط، ولا تُحدَّد بشيء."""
-        source = str(other.thumb_path) if other.has_thumbnail else str(other.path)
+        source = picture_source(other)
         return ft.Container(
             on_click=lambda _event, item=other: self.show_detail(item),
             tooltip=f"المسافة اللونية {distance:.1f}",
@@ -771,7 +772,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             self.show_detail(self.current)
 
     def _duplicate_chip(self, other: Entry) -> ft.Control:
-        source = str(other.thumb_path) if other.has_thumbnail else str(other.path)
+        source = picture_source(other)
         return ft.Container(
             on_click=lambda _event, item=other: self.show_detail(item),
             bgcolor="#F8FAFC",
@@ -907,7 +908,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                         checked.add(rel) if event.control.value else checked.discard(rel)
                     ),
                 )
-                source = str(other.thumb_path) if other.has_thumbnail else str(other.path)
+                source = picture_source(other)
                 rows.append(
                     ft.Row(
                         [

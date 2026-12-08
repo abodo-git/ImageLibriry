@@ -102,6 +102,7 @@ class ImageLibraryApp(
         self.current: Entry | None = None
         self.active_category: str | None = None
         self.hide_duplicates = False
+        self.no_thumb_only = False
         self.return_to_detail = False
         self.pending_source: Path | None = None
 

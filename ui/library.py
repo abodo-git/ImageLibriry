@@ -19,6 +19,7 @@ from core import (
     isolate_ltr,
     parse_timestamp,
     photo_count,
+    picture_source,
     progress_count,
     result_count,
 )
@@ -200,6 +201,12 @@ class LibraryScreen(ScreenBase):
                                 [
                                     self.count_text,
                                     ft.Container(expand=True),
+                                    ft.Switch(
+                                        label=self._no_thumb_label(),
+                                        value=self.no_thumb_only,
+                                        active_color=PRIMARY,
+                                        on_change=self._on_toggle_no_thumb,
+                                    ),
                                     ft.Switch(
                                         label="إخفاء المكرر",
                                         value=self.hide_duplicates,
@@ -775,6 +782,41 @@ class LibraryScreen(ScreenBase):
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.search_field.update()
 
+    def _no_thumb_paths(self) -> list[str]:
+        """الصور بلا مصغرة على القرص.
+
+        لا تُحفظ في ذاكرة: الملف قد يُحذف أو يُصنع خارج الفهرس، وذاكرة
+        مفتاحية بعدّاد تغييرات الفهرس لا ترى ذلك فتخفي صورة ناقصة أو تُبقي
+        صورة صُنعت. المسح نفسه شجرة واحدة (انظر _existing_thumbnails).
+        """
+        return self.library.paths_without_thumbnail()
+
+    def _retry_missing_thumbs(self, _event=None) -> None:
+        """الطريق إلى خارج الفلتر: مصغرة مفقودة أو مسجّلة فشلاً تُصنع الآن."""
+        self.library.clear_thumb_failures()
+        made = 0
+        while True:
+            step = self.library.fill_missing_thumbs(50, include_vanished=True)
+            if not step:
+                break
+            made += step
+        self._thumb_failures = self.library.thumb_failure_map()
+        self._toast(
+            f"أُعيد صنع مصغرات {photo_count(made)}." if made else "لم تُصنع مصغرة."
+        )
+        self._refresh_list(keep_position=False)
+        self._refresh_alerts()
+
+    def _no_thumb_label(self) -> str:
+        return f"بلا مصغرة ({photo_count(len(self._no_thumb_paths()))})"
+
+    def _on_toggle_no_thumb(self, event) -> None:
+        self.no_thumb_only = bool(event.control.value)
+        event.control.label = self._no_thumb_label()
+        self._refresh_list(keep_position=False)
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            event.control.update()
+
     def _on_toggle_duplicates(self, event) -> None:
         self.hide_duplicates = bool(event.control.value)
         self._refresh_list(update=True, keep_position=False)
@@ -798,9 +840,18 @@ class LibraryScreen(ScreenBase):
         # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
         self.grid.controls = []
-        page, total = self.library.page_with_total(
-            0, max(wanted, PAGE_SIZE), self.active_category, self.query, self._exclude
-        )
+        if self.no_thumb_only:
+            page, total = self.library.page_of_paths(
+                self._no_thumb_paths(), 0, max(wanted, PAGE_SIZE)
+            )
+        else:
+            page, total = self.library.page_with_total(
+                0,
+                max(wanted, PAGE_SIZE),
+                self.active_category,
+                self.query,
+                self._exclude,
+            )
         self._total = total
         if page:
             self.grid.controls.extend(self._card(entry) for entry in page)
@@ -808,6 +859,8 @@ class LibraryScreen(ScreenBase):
         self._sync_list_area()
         scope = self._scope_label()
         suffix = " · بدون المكرر" if self.hide_duplicates else ""
+        if self.no_thumb_only:
+            suffix += " · بلا مصغرة"
         if self.query.strip():
             self.count_text.value = f"{result_count(self._total)} في «{scope}»{suffix}"
         else:
@@ -846,13 +899,18 @@ class LibraryScreen(ScreenBase):
             return
         # نفس مسار الصفحة الأولى: نتيجة البحث محفوظة في المكتبة، فالصفحة
         # التالية لا تعيد مسح الجدول.
-        page, _total = self.library.page_with_total(
-            self._loaded,
-            PAGE_SIZE,
-            self.active_category,
-            self.query,
-            self._exclude,
-        )
+        if self.no_thumb_only:
+            page, _total = self.library.page_of_paths(
+                self._no_thumb_paths(), self._loaded, PAGE_SIZE
+            )
+        else:
+            page, _total = self.library.page_with_total(
+                self._loaded,
+                PAGE_SIZE,
+                self.active_category,
+                self.query,
+                self._exclude,
+            )
         if not page:
             self._loaded = self._total
             return
@@ -863,6 +921,29 @@ class LibraryScreen(ScreenBase):
             self.list_area.update()
 
     def _sync_list_area(self) -> None:
+        if self.no_thumb_only and self._total:
+            # الفلتر يقول كم صورة، وهذا يقول كيف تخرج منها.
+            self.list_area.controls = [
+                ft.Row(
+                    [
+                        ft.Text(
+                            f"{photo_count(self._total)} بلا مصغرة على القرص.",
+                            size=12,
+                            color=TEXT,
+                        ),
+                        ft.Container(expand=True),
+                        ft.TextButton(
+                            "أعد صناعة المصغرات",
+                            icon=ft.Icons.AUTO_FIX_HIGH,
+                            on_click=self._retry_missing_thumbs,
+                            style=ft.ButtonStyle(color=PRIMARY),
+                        ),
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self.grid,
+            ]
+            return
         if self._loaded == 0:
             self.list_area.controls = [self._empty_state()]
         elif self.select_mode:
@@ -920,6 +1001,7 @@ class LibraryScreen(ScreenBase):
         self.query = ""
         self.active_category = None
         self.hide_duplicates = False
+        self.no_thumb_only = False
         with contextlib.suppress(Exception):  # pragma: no cover - حقل غير مبني
             self.search_field.value = ""
             self.search_field.update()
@@ -1350,13 +1432,7 @@ class LibraryScreen(ScreenBase):
     def _card(self, entry: Entry) -> ft.Control:
         # البطاقة تعرض مصغرة صغيرة مخصّصة لها، لا الأصل الكامل: شبكة من 120
         # بطاقة كانت تفكّ ترميز 120 صورة كاملة.
-        card = entry.card_path
-        if card is not None:
-            source = str(card)
-        elif entry.has_thumbnail:
-            source = str(entry.thumb_path)
-        else:
-            source = str(entry.path)
+        source = picture_source(entry)
         failure = getattr(self, "_thumb_failures", {}).get(entry.rel_path)
         if failure is not None:
             # صورة تعذّرت مصغرتها تُظهر إطاراً محايداً بعلامة صورة تالفة،
@@ -1402,7 +1478,7 @@ class LibraryScreen(ScreenBase):
                 )
             )
         badge: ft.Control | None = None
-        if not entry.has_thumbnail:
+        if picture_source(entry) == str(entry.path):
             if failure is None:
                 badge = ft.Container(
                     right=8,
@@ -1458,7 +1534,9 @@ class LibraryScreen(ScreenBase):
 
         # البطاقة تُسجّل نفسها حتى يبدّل العامل صورتها حين تصبح المصغرة جاهزة
         self._card_slots[entry.rel_path] = (entry, base_media, badge)
-        if card is None:
+        card = entry.card_path
+        if card is None or not card.exists():
+            # بطاقة بلا ملف: العامل يعيد صنعها، وإلا بقيت صورة بلا صورة.
             self.thumbs.request(entry)
 
         return ft.Container(
