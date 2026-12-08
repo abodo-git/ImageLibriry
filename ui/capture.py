@@ -254,18 +254,6 @@ class CaptureOverlay:
             _left, _top, width, height = self.layout.union()
         else:
             width, height = self.desktop.size
-        self._was_full_screen = bool(getattr(window, "full_screen", False))
-        try:
-            if window is None:
-                raise RuntimeError("no window")
-            window.full_screen = True
-            self.page.update()
-        except Exception:  # noqa: BLE001 - نظام لا يسمح، والمقاس يبقى تقديرياً
-            width = getattr(window, "width", 1200) or 1200
-            height = getattr(window, "height", 850) or 850
-        # المقاس يُثبَّت على الطبقة صراحةً: Stack داخل Container يتمدّد بلا
-        # حدود إلى مقاس الطفل، فتظهر صورة الشاشة أصغر من النافذة ويصير
-        # تحويل المؤشر إلى الصورة خطأً.
         # التكبير: النافذة تُقاس بوحدات منطقية، وصورة الشاشة ببكسلات فعلية.
         # الطبقة تُثبَّت على المقاس المنطقي، والتحويل يقسم على المعامل، فيقع
         # المستطيل تحت المؤشر على أي تكبير لشاشة واحدة.
@@ -274,6 +262,35 @@ class CaptureOverlay:
             scale = float(getattr(self.layout.monitors[0], "scale", 1.0) or 1.0)
         logical_width = width / scale
         logical_height = height / scale
+        self._was_full_screen = bool(getattr(window, "full_screen", False))
+        with contextlib.suppress(Exception):
+            self._was_geometry = (
+                getattr(window, "left", None),
+                getattr(window, "top", None),
+                getattr(window, "width", None),
+                getattr(window, "height", None),
+            )
+        with contextlib.suppress(Exception):
+            if window is not None:
+                window.full_screen = True
+                self.page.update()
+        # المقاس يُفرض صراحةً بعد ملء الشاشة، ولا يُستبدل بمقاس النافذة أبداً:
+        # ويندوز لم يُطبّق full_screen عنده، فبقي الإطار بمقاس نافذة البرنامج
+        # (1200x824 عند تكبير 125%، أي 1500x1030 من شاشة 1920x1080). المقاس
+        # من الشاشة، والنافذة تُضبط عليه، لا العكس.
+        with contextlib.suppress(Exception):
+            if window is not None:
+                window.left = 0
+                window.top = 0
+                window.width = logical_width
+                window.height = logical_height
+                self.page.update()
+        self.window_bounds = (
+            getattr(window, "left", None),
+            getattr(window, "top", None),
+            getattr(window, "width", None),
+            getattr(window, "height", None),
+        )
         self.root.width = logical_width
         self.root.height = logical_height
         self.mapper = capture.WindowMapper(
@@ -316,6 +333,13 @@ class CaptureOverlay:
             if window is not None:
                 window.full_screen = bool(getattr(self, "_was_full_screen", False))
                 window.visible = bool(getattr(self, "_was_visible", True))
+                # الهندسة تُعاد كما كانت: الإطار غيّر مقاس النافذة وموضعها.
+                saved = getattr(self, "_was_geometry", None)
+                if saved is not None:
+                    names = ("left", "top", "width", "height")
+                    for name, value in zip(names, saved, strict=False):
+                        if value is not None:
+                            setattr(window, name, value)
             self.page.update()
         with contextlib.suppress(Exception):
             self.page.on_keyboard_event = self._was_on_key

@@ -194,6 +194,46 @@ def test_a_blank_grab_is_named_and_leaves_the_screen_draggable(index: tiles.Tile
     assert (instance.root.width, instance.root.height) == (1200.0, 850.0)
 
 
+class _StubbornWindow:
+    """نافذة ترفض ملء الشاشة، كما رفضها ويندوز عنده (بقيت 1200x824)."""
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "width", 1200)
+        object.__setattr__(self, "height", 824)
+        object.__setattr__(self, "left", 40)
+        object.__setattr__(self, "top", 40)
+        object.__setattr__(self, "visible", True)
+
+    def __setattr__(self, name, value):
+        if name == "full_screen":
+            raise RuntimeError("no fullscreen here")
+        object.__setattr__(self, name, value)
+
+
+def test_a_window_that_refuses_fullscreen_is_still_made_screen_sized(
+    index: tiles.TileIndex,
+) -> None:
+    """مقاس الإطار من الشاشة، والنافذة تُضبط عليه، لا العكس.
+
+    ويندوز لم يُطبّق ملء الشاشة عنده، وكان الفرع الاحتياطي يستبدل مقاس الشاشة
+    بمقاس النافذة (1200x824 عند تكبير 125% = 1500x1030 من شاشة 1920x1080).
+    """
+    desktop, _rect = desktop_with(patterned(1))
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    page = FakePage()
+    page.window = _StubbornWindow()
+    instance = CaptureOverlay(
+        page,
+        index,
+        desktop_provider=lambda: (desktop, layout),
+        pointer_reader=lambda: None,
+    )
+    root = instance.start(autostart=False)
+    assert (root.width, root.height) == (1200.0, 850.0)
+    assert (page.window.left, page.window.top) == (0, 0)
+    assert (page.window.width, page.window.height) == (1200.0, 850.0)
+
+
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     picked: list[str] = []
