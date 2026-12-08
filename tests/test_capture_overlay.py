@@ -67,7 +67,8 @@ def test_the_window_maps_between_desktop_pixels_and_window_points() -> None:
     mapper = capture.WindowMapper(600, 425, 1200, 850)
     assert mapper.to_window(1200, 850) == (600.0, 425.0)
     assert mapper.to_desktop(600, 425) == (1200, 850)
-    assert mapper.window_rect(capture.Rect(100, 100, 200, 100)) == capture.Rect(50, 50, 100, 50)
+    mapped = mapper.window_rect(capture.Rect(100, 100, 200, 100))
+    assert (mapped.left, mapped.top, mapped.width, mapped.height) == (50.0, 50.0, 100.0, 50.0)
 
 
 def test_a_drag_over_a_photo_finds_it(index: tiles.TileIndex) -> None:

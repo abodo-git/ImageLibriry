@@ -271,6 +271,15 @@ def snap_candidates(rect: Rect) -> list[tuple[float, Rect]]:
     return found
 
 
+class WindowRect(NamedTuple):
+    """مستطيل بوحدات النافذة: كسور، لأن القسمة على المعامل لا تعطي أعداداً صحيحة."""
+
+    left: float
+    top: float
+    width: float
+    height: float
+
+
 class WindowMapper:
     """نافذة تعرض صورة الشاشة كلها بمقاس آخر، والتحويل بينهما.
 
@@ -298,12 +307,12 @@ class WindowMapper:
             round(y * self.desktop_height / self.window_height),
         )
 
-    def window_rect(self, rect: Rect) -> Rect:
+    def window_rect(self, rect: Rect) -> WindowRect:
         # بلا تقريب إلى وحدات كاملة: تقريبٌ بوحدة منطقية يعني خطأً يساوي المعامل
         # بكسلاً على الشاشة، وهو ما يُقاس هنا.
         left, top = self.to_window(rect.left, rect.top)
         right, bottom = self.to_window(rect.right, rect.bottom)
-        return Rect(left, top, right - left, bottom - top)
+        return WindowRect(left, top, right - left, bottom - top)
 
 
 def _grab_pillow(rect: Rect) -> Image.Image:
