@@ -655,13 +655,27 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
         self.page.show_dialog(dialog)
 
+    def _colour_threshold_value(self) -> float:
+        """الحد المستعمل الآن: تعديل مؤقت هنا، إلا أن يُغيَّر الإعداد بعده.
+
+        شريط هذه النافذة تعديل على ما يُعرض الآن، لا على الإعداد المحفوظ: من
+        ينظر في صورة لا يغيّر رقم كل الصور بلا أن يقول. ويبقى ما اختاره ما دام
+        الإعداد كما تركه؛ فإذا غُيِّر في الإعدادات فهو الأحدث، وهو ما يُقرأ.
+        النسخة القديمة كانت تبقى بعد تغيير الإعداد فتحجبه إلى الأبد.
+        """
+        stored = self.library.colour_threshold()
+        override = getattr(self, "_threshold_override", None)
+        if override is not None and getattr(self, "_threshold_override_at", None) == stored:
+            return override
+        return stored
+
     def _similar_strip(self, entry: Entry) -> list[ft.Control]:
         """ما يشبه هذه الصورة في اللون، في قسمه وحده.
 
         ليست «مكررة»: صورتان متقاربتان في اللون قد تكونان صورتين مختلفتين
         تماماً. لا شيء هنا يُحدَّد تلقائياً، ولا زر جماعي يصل إليه.
         """
-        threshold = getattr(self, "colour_threshold", None) or self.library.colour_threshold()
+        threshold = self._colour_threshold_value()
         found = self.library.similar_by_colour(
             entry.rel_path, threshold=threshold, limit=12
         )
@@ -765,8 +779,13 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
 
     def _set_colour_threshold(self, event) -> None:
-        """الحد يراه المستخدم ويغيّره: الرقم ليس قراري أنا."""
-        self.colour_threshold = float(event.control.value)
+        """الحد يراه المستخدم ويغيّره: الرقم ليس قراري أنا.
+
+        التغيير هنا مؤقت ويُنسى حين يُغيَّر الإعداد، ولا يُكتب في الإعداد: رقم
+        كل الصور يُغيَّر من مكان واحد يقوله للمستخدم إنه رقم كل الصور.
+        """
+        self._threshold_override = float(event.control.value)
+        self._threshold_override_at = self.library.colour_threshold()
         if self.current is not None:
             self.show_detail(self.current)
 
@@ -818,7 +837,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         من هنا يربط المستخدم ما يراه نسخة. ما يشبه لونياً يُعرض ليقرر، لا
         ليُختار عنه: مربع اختيار واحد هنا يجعل «يشبه» و«نسخة» صفاً واحداً.
         """
-        threshold = getattr(self, "colour_threshold", None) or self.library.colour_threshold()
+        threshold = self._colour_threshold_value()
         found = self.library.similar_by_colour(
             entry.rel_path, threshold=threshold, limit=8
         )
