@@ -132,7 +132,11 @@ class ScreenBase:
         while self.crop_queue:
             following = self.crop_queue.pop(0)
             if following.rel_path in self.library.entries:
-                self.show_crop(following, return_to_detail=self.return_to_detail)
+                # keep_view: خطوة داخل مجموعة، فالتكبير يتبع الصورة التالية إن
+                # كانت بالحجم نفسه. فتح جديد من المكتبة لا يمرّ من هنا.
+                self.show_crop(
+                    following, return_to_detail=self.return_to_detail, keep_view=True
+                )
                 return
         self.show_library()
 
@@ -470,7 +474,13 @@ class ScreenBase:
     def _purge_from_trash_dialog(self, entry: Entry) -> None:
         raise NotImplementedError
 
-    def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
+    def show_crop(
+        self,
+        entry: Entry,
+        return_to_detail: bool,
+        flash: str | None = None,
+        keep_view: bool = False,
+    ) -> None:
         raise NotImplementedError
 
     def _clamp(self, value: float, upper: int) -> float:

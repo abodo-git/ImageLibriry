@@ -49,7 +49,17 @@ class CropScreen(ZoomPane, ScreenBase):
     _mode: str = "none"
     _edge: str = ""
 
-    def show_crop(self, entry: Entry, return_to_detail: bool, flash: str | None = None) -> None:
+    def show_crop(
+        self,
+        entry: Entry,
+        return_to_detail: bool,
+        flash: str | None = None,
+        keep_view: bool = False,
+    ) -> None:
+        # التكبير والإزاحة القائمين يُقرآن قبل التصفير: القرار أن التكبير يتبع
+        # الصورة التالية إن كانت بالحجم نفسه، فيُقرأ ما كان قائماً عند مغادرة
+        # السابقة، لا ما تصير إليه الجديدة بعد أن تُفتح.
+        previous_view = (self._crop_source, self._zoom, tuple(self._offset))
         self.current = entry
         self.return_to_detail = return_to_detail
         self._aspect = None
@@ -80,6 +90,14 @@ class CropScreen(ZoomPane, ScreenBase):
         # الإطار يُحفظ بإحداثيات الصورة (0..1)، لا بإحداثيات الشاشة: التكبير
         # يغيّر حجم الصورة على الشاشة ولا يجوز أن يغيّر ما سيُقص.
         self._reset_zoom((display_width, display_height), (display_width, display_height))
+        # المقارنة بمقاس الصورة الذي يُقاس عليه الإطار، لا بمقاس العرض: صورتان
+        # مختلفتان قد تصلان إلى عرض واحد بعد التصغير، وتكبير محفوظ بينهما يقع
+        # على موضع لا يعني شيئاً في الثانية. وعند اختلاف المقاس يبقى 1x كما
+        # ضبطه _reset_zoom، لأن موضعاً محفوظاً من صورة أخرى لا يُترجم.
+        if keep_view and previous_view[0] == self._crop_source and previous_view[1] > 1.0:
+            self._zoom = previous_view[1]
+            self._offset = list(previous_view[2])
+            self._clamp_offset()
         self._zoom_redraw = self._draw
         self._box = (0.0, 0.0, 1.0, 1.0)
         self._mode = "none"
