@@ -127,6 +127,17 @@ class ScreenBase:
     selection_label: Any
     thumbs: ThumbWorker
 
+    def open_single_crop(self, entry: Entry, return_to_detail: bool) -> None:
+        """قصّ صورة واحدة: لا طابور، ولا عدد من مجموعة سابقة.
+
+        حالة المجموعة تُمسح هنا لا في شاشة القص: `crop_total` يبقى كما تركه
+        الطابور بعد أن يفرغ، فمن يفتح صورة واحدة بعده كان يقرأ عدّاد مجموعة
+        قديمة. والمسح في المدخل يجعل كل من يفتح صورة واحدة يقول ذلك.
+        """
+        self.crop_queue.clear()
+        self.crop_total = 0
+        self.show_crop(entry, return_to_detail=return_to_detail)
+
     def _advance_crop_queue(self) -> None:
         """ينتقل إلى الصورة التالية في قص مجموعة، أو يرجع إلى المكتبة."""
         while self.crop_queue:

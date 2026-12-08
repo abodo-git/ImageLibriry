@@ -88,7 +88,7 @@ class AddScreen(ScreenBase):
                 self.library.record_thumb_failure(entry.rel_path, str(error))
                 thumb_error = describe_io_error(error)
             if crop_now.value:
-                self.show_crop(entry, return_to_detail=False)
+                self.open_single_crop(entry, return_to_detail=False)
                 return
             self.show_library()
             if thumb_error:

@@ -54,7 +54,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             self.show_library()
 
         def crop(_event) -> None:
-            self.show_crop(entry, return_to_detail=True)
+            self.open_single_crop(entry, return_to_detail=True)
 
         def rename(_event) -> None:
             self._rename_dialog(entry)

@@ -530,6 +530,7 @@ class SettingsScreen(ScreenBase):
         """يمسح كل ما يشير إلى المكتبة السابقة قبل رسم الشاشة الجديدة."""
         self.selected.clear()
         self.crop_queue.clear()
+        self.crop_total = 0
         self._badges.clear()
         self._card_slots.clear()
         self._thumb_failures: dict[str, str] = {}

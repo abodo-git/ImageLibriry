@@ -178,9 +178,11 @@ class CropScreen(ZoomPane, ScreenBase):
             self._toast("تم حفظ الصورة المصغرة")
 
         # في قص مجموعة: يقول الشريط أي صورة من كم، فمن يقصّ عشرين لا يعدّها
-        # من ذاكرته. والعدد وحده بلا اسم معدود بجانبه.
+        # من ذاكرته. والعدد وحده بلا اسم معدود بجانبه. ويبقى ظاهراً على آخر
+        # صورة: الشرط كان يسأل عن الطابور، فإذا فرغ اختفى العدد معه في الموضع
+        # الذي يُبحث فيه عن «أين أنا» أكثر من غيره.
         position: list[ft.Control] = []
-        if self.crop_queue and getattr(self, "crop_total", 0):
+        if getattr(self, "crop_total", 0):
             done = self.crop_total - len(self.crop_queue)
             position = [
                 ft.Text(

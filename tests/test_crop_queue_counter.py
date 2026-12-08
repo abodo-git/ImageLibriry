@@ -91,7 +91,14 @@ def test_a_single_crop_has_no_group_counter(tmp_path: Path, monkeypatch) -> None
         library.close()
 
 
-def test_the_counter_is_gone_when_the_queue_ends(tmp_path: Path, monkeypatch) -> None:
+def test_the_last_photo_of_a_queue_still_says_which_one_it_is(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """آخر صورة هي الموضع الذي يُبحث فيه عن «أين أنا» أكثر من غيره.
+
+    الشرط كان يسأل عن الطابور: إذا فرغ اختفى العدّاد معه، فصورة خمس من خمس
+    لا تقول شيئاً. قيس في إطار حقيقي: «1 من 2» ثم لا شيء على الثانية.
+    """
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
     library = five_photos(tmp_path)
     page = FakePage()
@@ -103,7 +110,34 @@ def test_the_counter_is_gone_when_the_queue_ends(tmp_path: Path, monkeypatch) ->
         for _ in range(4):
             instance._advance_crop_queue()
         assert instance.crop_queue == []
-        assert "المجموعة" not in texts_of(instance.root.content)
+        said = texts_of(instance.root.content)
+        assert "5 من 5" in said, said
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_a_single_crop_after_a_batch_does_not_inherit_its_count(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """crop_total بقي كما تركه الطابور: فتح صورة واحدة بعده كان يقرأه."""
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    library = five_photos(tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.show_library()
+        select_all(instance, library)
+        instance._batch_crop(None)
+        instance._advance_crop_queue()
+        assert instance.crop_total == 5, "التجهيزة ليست في مجموعة، فلا شيء يُقاس"
+
+        instance.show_library()
+        instance.open_single_crop(library.all_entries()[0], return_to_detail=True)
+
+        said = texts_of(instance.root.content)
+        assert "المجموعة" not in said, said
+        assert instance.crop_total == 0
     finally:
         instance.thumbs.stop()
         library.close()
