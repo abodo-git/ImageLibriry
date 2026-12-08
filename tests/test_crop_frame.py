@@ -154,8 +154,12 @@ def test_the_saved_crop_is_the_normalised_box(tmp_path: Path) -> None:
         library.close()
 
 
-def test_a_pan_gesture_is_chosen_once_at_pointer_down(tmp_path: Path) -> None:
-    """التحكّم المزروع: لو صار السحب تحريكاً للصورة لسقط هذا الاختبار."""
+def test_the_gesture_is_chosen_once_at_pointer_down(tmp_path: Path) -> None:
+    """القاعدة تغيّرت بقرار: فوق 1x السحب يحرّك الصورة لا الإطار.
+
+    وما زال القرار يُتخذ عند الضغط لا في أثناء السحب: تغيير التكبير في منتصف
+    السحب لا يبدّل ما يفعله السحب الجاري.
+    """
     ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
@@ -165,7 +169,14 @@ def test_a_pan_gesture_is_chosen_once_at_pointer_down(tmp_path: Path) -> None:
         instance._crop_pan_start(
             SimpleNamespace(local_position=SimpleNamespace(x=centre[0], y=centre[1]))
         )
-        assert instance._mode == "move", instance._mode
+        assert instance._mode == "pan", instance._mode
+        instance._zoom_to(1.0)
+        instance._crop_pan_update(
+            SimpleNamespace(
+                local_position=SimpleNamespace(x=centre[0] - 20, y=centre[1])
+            )
+        )
+        assert instance._mode == "pan", "أُعيد اختيار الوضع في أثناء السحب"
         instance._crop_pan_end(None)
     finally:
         library.close()

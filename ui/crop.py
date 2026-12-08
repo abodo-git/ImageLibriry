@@ -372,10 +372,7 @@ class CropScreen(ZoomPane, ScreenBase):
     def _hint_text(self) -> str:
         """يقول أي سحب يفعل ماذا الآن، لأن المعنى يتغيّر مع التكبير."""
         if self._zoom > 1.0:
-            return (
-                "داخل الإطار: تحريكه · المقابض: تغيير حجمه ·"
-                " خارجه: تحريك الصورة المكبّرة"
-            )
+            return "السحب: تحريك الصورة المكبّرة · المقابض: تغيير حجم الإطار"
         return "داخل الإطار: تحريكه · المقابض: تغيير حجمه · خارجه: تحديد منطقة جديدة"
 
     # -- السحب -------------------------------------------------------------
@@ -403,10 +400,13 @@ class CropScreen(ZoomPane, ScreenBase):
             return ("resize", vertical)
         if horizontal and across_y:
             return ("resize", horizontal)
+        if self._zoom > 1.0:
+            # فوق 1x السحب يحرّك الصورة والإطار يُغيّر حجمه بمقابضه. الصورة لا
+            # بديل لتحريكها عند التكبير، والإطار له بديل، والقاعدة واحدة في كل
+            # تكبير بدل قاعدة تتغيّر تحت اليد.
+            return ("pan", "")
         if left <= px <= right and top <= py <= bottom:
             return ("move", "")
-        if self._zoom > 1.0:
-            return ("pan", "")
         return ("draw", "")
 
     def _crop_pan_start(self, event: ft.DragStartEvent) -> None:
