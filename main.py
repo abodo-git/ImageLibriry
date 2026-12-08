@@ -327,4 +327,8 @@ if __name__ == "__main__":
         import heic_check
 
         raise SystemExit(heic_check.run(sys.argv))
+    # قبل أول لمس للشاشة: بدونه يقرأ ويندوز المقاسات منطقية والتقاط يفشل.
+    import capture
+
+    capture.set_dpi_awareness()
     ft.run(main)

@@ -24,6 +24,8 @@ from core import result_count
 from ui.theme import ACCENT, BORDER, CARD, MUTED, TEXT
 
 POLL_SECONDS = 0.03
+# الشريط يختفي وحده: لا يجلس فوق الشيء الذي ينظر إليه المستخدم.
+HINT_SECONDS = 2.5
 # الإخفاء يصل إلى المركّب في الرسم التالي، وتصويرٌ قبل ذلك يُصوّر النافذة ظاهرة.
 HIDE_SETTLE_SECONDS = 0.6
 PREPARING = "أجهّز الشاشة…"
@@ -58,6 +60,7 @@ class CaptureOverlay:
         indexing: Callable[[], bool] | None = None,
         on_ui: Callable[[Callable[[], None]], None] | None = None,
         interval: float = POLL_SECONDS,
+        cancel_reader: Callable[[], bool] | None = None,
     ) -> None:
         self.page = page
         self.index = index
@@ -65,6 +68,8 @@ class CaptureOverlay:
         self.on_close: Callable[[], None] | None = None
         self.desktop_provider = desktop_provider or self._grab_desktop
         self.pointer_reader = pointer_reader or capture.read_pointer
+        # الزر الأيمن يُلغي كما في البرنامج الذي يستخدمه: يده تعرفه من هناك.
+        self.cancel_reader = cancel_reader or capture.right_button_down
         self.indexing = indexing or (lambda: False)
         # كل ما يلمس الشاشة يمر من خيط الواجهة: تحديث من خيط القراءة لا يصل
         # إلى الشاشة أصلاً (قيس: الشريط والنتائج بقيا مخفيين).
@@ -114,6 +119,25 @@ class CaptureOverlay:
         # في Stack لا يتمدد الطفل بلا حدود صريحة: الصورة تُثبَّت على الأطراف
         # الأربعة، وإلا رُسمت بمقاسها الأصلي وظهرت الشاشة ناقصة.
         self.image = ft.Image(src="", fit=ft.BoxFit.FILL)
+        # الشريط يُبنى أولاً ليُخفى وحده بعد ثوانٍ: البطاقة ضرورية لقراءة
+        # النص فوق خلفية لا نعرف لونها، وهي أول ما يختفي حتى لا تحجب شيئاً.
+        self.hint_bar = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Text("التقاط", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                    self.status,
+                    ft.Container(expand=True),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.cancel()),
+                ],
+                spacing=12,
+            ),
+            left=16,
+            right=16,
+            top=12,
+            padding=10,
+            bgcolor=CARD,
+            border_radius=12,
+        )
         self.root = ft.Stack(
             [
                 ft.Container(
@@ -127,28 +151,13 @@ class CaptureOverlay:
                 ft.Container(left=0, top=0, right=0, bottom=0, bgcolor="#99000000"),
                 self.selection,
                 self.match,
-                ft.Container(
-                    content=ft.Row(
-                        [
-                            ft.Text("التقاط", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
-                            self.status,
-                            ft.Container(expand=True),
-                            ft.TextButton("إلغاء", on_click=lambda _event: self.cancel()),
-                        ],
-                        spacing=12,
-                    ),
-                    left=16,
-                    right=16,
-                    top=12,
-                    padding=10,
-                    bgcolor=CARD,
-                    border_radius=12,
-                ),
+                self.hint_bar,
                 self.results_box,
             ],
             expand=True,
         )
         self._stop = threading.Event()
+        self._hint_timer: threading.Timer | None = None
         self._thread: threading.Thread | None = None
         self._cancelled = False
         self._was_on_key: Any = None
@@ -308,12 +317,41 @@ class CaptureOverlay:
         else:
             self.status.value = HINT
         self.page.update()
+        if autostart and not self._desktop_blank:
+            self._start_hint_timer()
         self._stop.clear()
         if autostart:
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
         return
 
+
+    def _start_hint_timer(self) -> None:
+        """يُخفي الشريط بعد ثوانٍ، ويُلغى إن بدأ السحب أو أُلغي الالتقاط."""
+        self._hint_timer = threading.Timer(HINT_SECONDS, self._hide_hint)
+        self._hint_timer.daemon = True
+        self._hint_timer.start()
+
+    def _hide_hint(self) -> None:
+        if self._cancelled:
+            return
+        loop = self._ui_loop
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self._hint_off)
+        else:
+            self._hint_off()
+
+    def _hint_off(self) -> None:
+        if self._cancelled or not self.hint_bar.visible:
+            return
+        self.hint_bar.visible = False
+        with contextlib.suppress(Exception):
+            self.page.update()
+
+    def _stop_hint_timer(self) -> None:
+        if self._hint_timer is not None:
+            self._hint_timer.cancel()
+            self._hint_timer = None
 
     def _on_key(self, event) -> None:
         """Esc يُلغي الالتقاط من أي لحظة، حتى وسط السحب."""
@@ -324,10 +362,12 @@ class CaptureOverlay:
     def cancel(self) -> None:
         """خروج بلا التقاط: الشاشة تعود كما كانت، ولا شيء يبقى فوقها."""
         self._cancelled = True
+        self._stop_hint_timer()
         self.stop()
 
     def stop(self) -> None:
         self._stop.set()
+        self._stop_hint_timer()
         window = getattr(self.page, "window", None)
         with contextlib.suppress(Exception):
             if window is not None:
@@ -362,6 +402,10 @@ class CaptureOverlay:
         """قراءة واحدة للمؤشر: تحرّك المستطيل، وعند الإفلات تبحث."""
         if self._cancelled or self.mapper is None or self.tracker.finished:
             return
+        if self.cancel_reader():
+            # الزر الأيمن: إلغاء فقط، ولا شيء آخر يحدث بالنافذة أو بالبرنامج.
+            self.cancel()
+            return
         reading = self.pointer_reader()
         if reading is None:
             return
@@ -369,6 +413,8 @@ class CaptureOverlay:
         window_x, window_y = self.mapper.to_window(x, y)
         rect = self.tracker.feed(round(window_x), round(window_y), pressed)
         if rect is not None:
+            self._stop_hint_timer()
+            self._hide_hint()
             self.paint(rect)
         if self.tracker.finished and rect is not None:
             self.search(rect)

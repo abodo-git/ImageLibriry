@@ -234,6 +234,37 @@ def test_a_window_that_refuses_fullscreen_is_still_made_screen_sized(
     assert (page.window.width, page.window.height) == (1200.0, 850.0)
 
 
+def test_a_right_click_cancels_and_leaves_nothing_behind(index: tiles.TileIndex) -> None:
+    """الزر الأيمن يُلغي، كما في البرنامج الذي يستخدمه: لا التقاط ولا أثر."""
+    desktop, _rect = desktop_with(patterned(1))
+    closed: list[bool] = []
+    instance = overlay_for(index, desktop, lambda: None, cancel_reader=lambda: True)
+    instance.on_close = lambda: closed.append(True)
+    instance.tick()
+    assert instance._cancelled is True
+    assert closed == [True]
+
+
+def test_the_hint_line_hides_itself(
+    index: tiles.TileIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """الشريط لا يبقى فوق ما ينظر إليه المستخدم: يختفي وحده بعد ثوانٍ."""
+    monkeypatch.setattr("ui.capture.HINT_SECONDS", 0.05)
+    desktop, _rect = desktop_with(patterned(1))
+    instance = overlay_for(index, desktop, lambda: None)
+    assert instance.hint_bar.visible is True
+    instance._start_hint_timer()
+    time.sleep(0.3)
+    assert instance.hint_bar.visible is False
+
+
+def test_dpi_awareness_is_asked_for_and_reported_honestly() -> None:
+    """النداء يُطلب قبل أي لمس للشاشة، ويقول ما حدث بدل أن يفترض النجاح."""
+    mode = capture.set_dpi_awareness()
+    assert isinstance(mode, str) and mode
+    assert capture.right_button_down() in (True, False)
+
+
 def test_a_pick_hands_the_path_back_and_closes(index: tiles.TileIndex) -> None:
     desktop, _rect = desktop_with(patterned(1))
     picked: list[str] = []

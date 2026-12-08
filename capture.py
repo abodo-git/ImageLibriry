@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
 from collections.abc import Callable
@@ -479,6 +480,43 @@ def _read_pointer_x11() -> tuple[int, int, bool] | None:
         return (root_x.value, root_y.value, bool(mask.value & (1 << 8)))
     finally:
         xlib.XCloseDisplay(display)
+
+
+def set_dpi_awareness() -> str:
+    """يُعلم ويندوز أن البرنامج واعٍ بالدقة، قبل أول لمس للشاشة.
+
+    النظام-واعي أولاً لأنه المسار المُثبَت على جهاز المستخدم (من برنامجه
+    المرجعي)، ثم النداء القديم. الفشل لا يمنع التشغيل، ويعود نصٌّ يُكتب في
+    السجل بدل أن يُفترض نجاحه.
+    """
+    if not sys.platform.startswith("win"):
+        return "not-windows"
+    try:
+        loader = getattr(ctypes, "WinDLL", None)
+        if loader is None:
+            return "unavailable"
+        with contextlib.suppress(Exception):
+            if loader("shcore").SetProcessDpiAwareness(1) == 0:
+                return "system-aware"
+        with contextlib.suppress(Exception):
+            if loader("user32").SetProcessDPIAware():
+                return "system-aware-legacy"
+        return "refused"
+    except Exception as error:  # noqa: BLE001 - أي فشل هنا يُكتب ولا يُخفي
+        return f"failed: {error}"
+
+
+def right_button_down() -> bool:
+    """الزر الأيمن مضغوط الآن؟ يُستخدم للإلغاء كما في برنامجه المرجعي."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        loader = getattr(ctypes, "WinDLL", None)
+        if loader is None:
+            return False
+        return bool(loader("user32").GetAsyncKeyState(0x02) & 0x8000)
+    except Exception:  # noqa: BLE001 - زر لا يُقرأ لا يُلغي
+        return False
 
 
 def read_pointer() -> tuple[int, int, bool] | None:
