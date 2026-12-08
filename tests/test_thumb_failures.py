@@ -259,7 +259,7 @@ def test_path_line_is_left_aligned_and_carries_the_full_path(app) -> None:
     # مسار طويل يُختصر من وسطه: يبدأ بالجذر وينتهي باسم الملف، والنقاط تقول ذلك
     assert "2026-01-01_030405.jpg" in line.value
     # التوقع من دالة القص نفسها لا من تخمين طول مجلد مؤقت على نظام ما
-    assert line.value == ltr(elide_middle(full, keep_head=str(library.data_dir)))
+    assert line.value == ltr(elide_middle(full))
     assert line.value.startswith("\u2066") and line.value.endswith("\u2069")
 
     wrappers = [
@@ -284,16 +284,17 @@ def test_elide_middle_takes_strings_and_nothing_else() -> None:
     assert elide_middle(at_limit) == at_limit
     assert elide_middle(at_limit + "x") != at_limit + "x"
 
-    # طويل، بالفاصلين: الجذر يبقى، واسم الملف يبقى، والنقاط بينهما
+    # طويل، بالفاصلين: الجذر يُقطع، والمجلد واسم الملف يبقيان
     for root, separator in (("/root/library", "/"), ("C:\\root\\library", "\\")):
         path = root + separator + ("مجلد-طويل" + separator) * 12 + name
-        short = elide_middle(path, keep_head=root)
+        short = elide_middle(path)
         assert len(short) < len(path)
-        assert "…" in short
-        assert short.startswith(root)
+        assert short.startswith("…")
         assert short.endswith(name)
-        # الرأس المرئي بداية حقيقية للمسار، لا خليط منه
-        assert path.startswith(short.split("…")[0])
+        # آخر مجلد يبقى: هو ما يقول أين الصورة
+        assert short.endswith("مجلد-طويل" + separator + name)
+        # والجذر يُقطع: هو ما يعرفه المستخدم سلفاً
+        assert root not in short
 
     # مسار ينتهي بفاصل: يُقطع بنقاط ولا ينهار
     deep = "/" + ("segment12" + "/") * 12
@@ -302,3 +303,16 @@ def test_elide_middle_takes_strings_and_nothing_else() -> None:
     # اسم عربي طويل يبقى كاملاً
     arabic = "اسم-عربي-طويل-جداً" * 5 + ".jpg"
     assert elide_middle("/root/" + arabic).endswith(arabic)
+
+
+def test_elision_keeps_the_folder_that_says_where_the_photo_is() -> None:
+    """المجلد هو ما يقول أين الصورة، والجذر يعرفه المستخدم سلفاً.
+
+    القطع من الوسط كان يُبقي الجذر ويرمي المجلد العربي، فيصير السطر عنواناً
+    لا مكاناً. هنا يُقطع الجذر ويبقى المجلد واسم الملف.
+    """
+    path = "/tmp/ui-filter/Data/" + "مجلد/" * 8 + "طبيعة/2026-09-04_101010.jpg"
+    short = elide_middle(path)
+    assert len(short) <= 72
+    assert short.endswith("طبيعة/2026-09-04_101010.jpg"), short
+    assert "/tmp/" not in short, short

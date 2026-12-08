@@ -372,7 +372,6 @@ class ScreenBase:
         icon: ft.IconData,
         action: ft.Control | None = None,
         detail: str | None = None,
-        detail_head: str = "",
     ) -> ft.Control:
         raise NotImplementedError
 

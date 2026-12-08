@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import threading
 import time
 from datetime import datetime
@@ -96,30 +97,32 @@ def ltr(text: str) -> str:
     return isolate_ltr(text)
 
 
-def elide_middle(text: str | None, limit: int = 72, keep_head: str = "") -> str:
-    """يختصر طويل المسارات من وسطه، فيبقى الجذر واسم الملف ظاهرين.
+def elide_middle(text: str | None, limit: int = 72) -> str:
+    """يختصر مساراً طويلاً من أوله، ويُبقي المجلد واسم الملف.
 
-    مسار بلا أوله لا يدل على شيء، ومسار بلا اسم ملفه كذلك. القطع من الوسط
-    يحفظ الطرفين، والنقاط تقول إن شيئاً حُذف.
+    الجذر هو الجزء الذي يعرفه المستخدم سلفاً، والمجلد هو الذي يقول أين
+    الصورة. القطع من الوسط كان يُبقي الجذر ويرمي المجلد، فيصير السطر عنواناً
+    لا مكاناً. النقاط في الأول تقول إن ما قبلها حُذف، والتلميح يحمل المسار
+    كاملاً.
 
     الفاصل يُبحث عنه بالفاصلين معاً: على ويندوز المسار بشرطة معكوسة، وقطع
-    على "/" وحده كان سيعدّ المسار كله اسماً واحداً فيقصر الرأس على ثمانية
-    أحرف ويكرّر المسار في السطر. و``keep_head`` يضمن بقاء جذر المكتبة كما
-    يسمّيه النظام، فلا يبدأ السطر من منتصف جذر طويل.
+    على "/" وحده كان سيعدّ المسار كله اسماً واحداً.
     """
     if not text:
         return ""
     if len(text) <= limit:
         return text
-    separator = max(text.rfind("/"), text.rfind("\\")) + 1
-    name = text[separator:]
+    cut = max(text.rfind("/"), text.rfind("\\"))
+    name = text[cut + 1 :]
     if not name:
         # مسار ينتهي بفاصل: لا اسم ملف يُحفظ، فنقطعه عند الحد بنقاط
         return f"{text[:limit]}\u2026"
-    head = max(limit - len(name) - 1, len(keep_head), 8)
-    if head + len(name) + 1 >= len(text):
-        return text
-    return f"{text[:head]}\u2026{name}"
+    separator = text[cut] if cut >= 0 else "/"
+    parts = [part for part in re.split(r"[/\\]", text[:cut]) if part]
+    tail = separator + name
+    while parts and len("\u2026" + separator + parts[-1] + tail) <= limit:
+        tail = separator + parts.pop() + tail
+    return f"\u2026{tail}"
 
 
 def reason_text(error: str) -> str | None:
@@ -306,7 +309,6 @@ class LibraryScreen(ScreenBase):
                     color="#991B1B",
                     icon=ft.Icons.BROKEN_IMAGE_OUTLINED,
                     detail=str(self.library.data_dir / first_path),
-                    detail_head=str(self.library.data_dir),
                     action=ft.TextButton(
                         "إعادة المحاولة",
                         icon=ft.Icons.REFRESH,
@@ -440,7 +442,6 @@ class LibraryScreen(ScreenBase):
         icon: ft.IconData,
         action: ft.Control | None = None,
         detail: str | None = None,
-        detail_head: str = "",
     ) -> ft.Control:
         row: list[ft.Control] = [
             ft.Icon(icon, size=18, color=color),
@@ -462,7 +463,7 @@ class LibraryScreen(ScreenBase):
                     ft.Container(
                         alignment=ft.Alignment.CENTER_LEFT,
                         content=ft.Text(
-                            ltr(elide_middle(detail, keep_head=detail_head)),
+                            ltr(elide_middle(detail)),
                         size=11,
                         color=color,
                         text_align=ft.TextAlign.LEFT,
