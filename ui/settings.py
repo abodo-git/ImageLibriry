@@ -33,7 +33,6 @@ from core import (
     photo_count,
     preview_count,
     resolve_library_root,
-    result_count,
     save_library_root,
     settings_file,
 )
@@ -276,7 +275,7 @@ class SettingsScreen(ScreenBase):
         elif test.stopped:
             status.value = "توقّف قبل النهاية، وما قِيس محفوظ في السجل."
         else:
-            status.value = f"انتهى: {result_count(len(test.steps))} خطوات، والسجل جاهز."
+            status.value = "انتهى، والسجل جاهز."
         path_field.value = str(path)
         path_field.visible = not test.log_error
         start.disabled = False
