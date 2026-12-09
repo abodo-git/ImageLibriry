@@ -20,7 +20,6 @@ from typing import Any, NamedTuple
 from PIL import Image
 
 import core
-import tiles
 
 # أصغر منطقة تُبحث: أصغر من ذلك لا تحمل تفصيلاً يكفي للتمييز.
 MIN_REGION = 24
@@ -340,16 +339,6 @@ def grab(rect: Rect, grabber: Callable[[Rect], Image.Image] | None = None) -> Im
             "grab_failed", f"النظام أعاد {width}x{height} بدل {rect.width}x{rect.height}"
         )
     return shot
-
-
-def check_region(image: Image.Image, rect: Rect | None = None) -> None:
-    """يرفض ما لا يمكن البحث فيه، قبل أي مسح للفهرس."""
-    if rect is not None and (rect.width < MIN_REGION or rect.height < MIN_REGION):
-        raise CaptureError("too_small", f"{rect.width}x{rect.height}")
-    if image.size[0] < MIN_REGION or image.size[1] < MIN_REGION:
-        raise CaptureError("too_small", f"{image.size[0]}x{image.size[1]}")
-    if tiles.region_is_flat(image):
-        raise CaptureError("flat")
 
 
 class DragTracker:
