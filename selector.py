@@ -101,3 +101,46 @@ def select_region(
         with contextlib.suppress(Exception):
             root.destroy()
     return result["box"]
+
+
+def select_point(
+    *, alpha: float = ALPHA, tk_module: Any = None, give_up_ms: int = GIVE_UP_MS
+) -> tuple[int, int] | None:
+    """نقطة واحدة: نقرة واحدة تعيد البكسل الذي تحتها، أو None عند الإلغاء.
+
+    لا مستطيل ولا حدّ أدنى: التقاط لون يعني بكسل واحد. والمنطقة لا تضمن لوناً
+    واحداً أبداً، فطلبُها كان يعطي رسالة خطأ بدل لون.
+    """
+    tk = tk_module
+    if tk is None:
+        import tkinter as tk  # noqa: PLC0415 - يُستورد عند الحاجة فقط
+
+    result: dict[str, tuple[int, int] | None] = {"point": None}
+
+    root = tk.Tk()
+    try:
+        root.attributes("-fullscreen", True)
+        root.attributes("-alpha", alpha)
+        root.configure(bg="gray")
+        root.attributes("-topmost", True)
+        root.focus_force()
+        canvas = tk.Canvas(root, bg="gray", highlightthickness=0, cursor="crosshair")
+        canvas.pack(fill=tk.BOTH, expand=True)
+
+        def finish(point: tuple[int, int] | None) -> None:
+            result["point"] = point
+            with contextlib.suppress(Exception):
+                root.destroy()
+
+        def on_click(event: Any) -> None:
+            finish((int(event.x_root), int(event.y_root)))
+
+        canvas.bind("<ButtonPress-1>", on_click)
+        canvas.bind("<Button-3>", lambda _event: finish(None))
+        root.bind("<Escape>", lambda _event: finish(None))
+        root.after(give_up_ms, lambda: finish(None))
+        root.wait_window()
+    finally:
+        with contextlib.suppress(Exception):
+            root.destroy()
+    return result["point"]

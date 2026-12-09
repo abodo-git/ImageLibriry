@@ -113,30 +113,33 @@ def test_every_square_shows_its_own_hex_and_rgb() -> None:
     assert square.rgb_text == "200, 60, 60"
 
 
-def test_a_pick_reads_the_region_it_was_given() -> None:
+def test_a_pick_reads_the_pixel_under_the_pointer() -> None:
+    """بكسل واحد: اللون الذي تحت المؤشر، لا متوسط منطقة."""
     import capture
 
-    image = Image.new("RGB", (40, 40), (200, 0, 0))
-    ImageDraw.Draw(image).rectangle([20, 0, 39, 39], fill=(0, 0, 200))
+    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
+    seen: list[tuple[int, int, int, int]] = []
+
+    def grabber(rect):
+        seen.append((rect.left, rect.top, rect.width, rect.height))
+        return Image.new("RGB", (1, 1), (17, 34, 51))
+
+    rgb, message = capture.pick_colour(layout, (300, 400), grabber=grabber)
+    assert message == ""
+    assert rgb == (17, 34, 51)
+    assert seen == [(300, 400, 1, 1)], "الالتقاط لم يقرأ بكسبل واحد عند النقطة"
+
+
+def test_a_pick_of_a_flat_area_is_a_colour_not_a_refusal() -> None:
+    """لا فحص «لون واحد»: المنطقة الملونة كلها لون واحد تُقرأ لوناً."""
+    import capture
+
     layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
     rgb, message = capture.pick_colour(
-        layout, capture.Rect(100, 100, 40, 40), grabber=lambda _rect: image
+        layout, (10, 10), grabber=lambda _rect: Image.new("RGB", (1, 1), (255, 255, 255))
     )
     assert message == ""
-    assert rgb is not None
-    assert rgb[0] == pytest.approx(100, abs=2)
-    assert rgb[2] == pytest.approx(100, abs=2)
-
-
-def test_a_pick_too_small_says_why() -> None:
-    import capture
-
-    layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
-    rgb, message = capture.pick_colour(
-        layout, capture.Rect(100, 100, 5, 5), grabber=lambda _rect: Image.new("RGB", (5, 5))
-    )
-    assert rgb is None
-    assert message == capture.CaptureError.MESSAGES["too_small"]
+    assert rgb == (255, 255, 255)
 
 
 def test_a_failed_pick_is_a_sentence_not_a_crash() -> None:
@@ -146,6 +149,6 @@ def test_a_failed_pick_is_a_sentence_not_a_crash() -> None:
         raise capture.CaptureError("grab_failed")
 
     layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
-    rgb, message = capture.pick_colour(layout, capture.Rect(100, 100, 40, 40), grabber=broken)
+    rgb, message = capture.pick_colour(layout, (100, 100), grabber=broken)
     assert rgb is None
     assert message == capture.CaptureError.MESSAGES["grab_failed"]

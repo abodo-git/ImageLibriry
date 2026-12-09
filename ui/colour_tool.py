@@ -182,9 +182,10 @@ class ColourToolView:
 
 
 class ColourPickFlow:
-    """يخفي النافذة، يترك المستخدم يسحب منطقة، ويعيد لونها.
+    """يخفي النافذة، يترك المستخدم ينقر نقطة، ويعيد لون بكسلها.
 
-    نفس ترتيب الالتقاط: إخفاء، مهلة، اختيار، تصوير، عودة، ثم قراءة المتوسط.
+    نقرة واحدة: لا مستطيل يُسحب ولا متوسط يُحسب، فما يظهر هو البكسل الذي
+    تحت المؤشر تماماً.
     """
 
     def __init__(
@@ -200,7 +201,7 @@ class ColourPickFlow:
         self.page = page
         self.on_picked = on_picked
         self.on_ui = on_ui
-        self.select = select or selector.select_region
+        self.select = select or selector.select_point
         self.region_grabber = grabber or capture.grab
         self.layout_provider = layout_provider or capture.monitors
 
@@ -217,13 +218,12 @@ class ColourPickFlow:
         message = ""
         try:
             time.sleep(HIDE_SETTLE_SECONDS)
-            box = self.select()
-            if box is not None:
+            point = self.select()
+            if point is not None:
                 time.sleep(GONE_SETTLE_SECONDS)
-                rect = capture.Rect.from_points(*box)
                 layout = self.layout_provider()
                 rgb, message = capture.pick_colour(
-                    layout, rect, grabber=self.region_grabber
+                    layout, point, grabber=self.region_grabber
                 )
         except Exception:  # noqa: BLE001 - كل فشل هنا جملة، لا استثناء
             rgb, message = None, capture.CaptureError("grab_failed").message

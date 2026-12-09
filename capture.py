@@ -15,7 +15,7 @@ import ctypes
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from PIL import Image
 
@@ -560,21 +560,20 @@ def capture_colour(
 
 def pick_colour(
     layout: Layout,
-    rect: Rect,
+    point: tuple[int, int],
     *,
     grabber: Callable[[Rect], Image.Image] | None = None,
 ) -> tuple[tuple[int, int, int] | None, str]:
-    """لون منطقة من الشاشة: الالتقاط نفسه، ثم متوسط كل بكسل فيها.
+    """لون بكسل واحد عند النقطة التي نقر عليها المستخدم.
 
-    بكسل واحد يتغيّر مع التدرّج ومع تكبير الشاشة، فالمقروء متوسط ما سحبه
-    المستخدم لا لون نقطة واحدة. وحدّ المنطقة هو حدّ البحث نفسه، فلا يقبل
-    التقاطُ اللون ما يرفضه البحث.
+    لا مستطيل ولا متوسط: التقاط لون يعني بكسل واحد. والمنطقة لا تضمن لوناً
+    واحداً أبداً، فطلبها كان يعطي «المنطقة ليست لوناً واحداً» بدل لون. ولا
+    رفض هنا إلا فشل التصوير نفسه.
     """
-    clamped = layout.clamp(rect)
-    if clamped.width < MIN_REGION or clamped.height < MIN_REGION:
-        return None, CaptureError("too_small").message
+    clamped = layout.clamp(Rect(point[0], point[1], 1, 1))
     try:
         image = grab(clamped, grabber)
     except CaptureError as error:
         return None, error.message
-    return core.mean_rgb(image), ""
+    pixel = cast(tuple[int, int, int], image.convert("RGB").getpixel((0, 0)))
+    return pixel, ""
