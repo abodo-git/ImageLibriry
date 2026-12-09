@@ -16,6 +16,7 @@ import capture
 import recorder
 from core import (
     CategoryNode,
+    ColourTool,
     Entry,
     category_count,
     describe_io_error,
@@ -34,6 +35,7 @@ from core import (
 from ui.base import ScreenBase, failure_text
 from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
+from ui.colour_tool import ColourPickFlow, ColourToolView
 from ui.justified import AspectCache, JustifiedRow, pack_rows
 from ui.labels import photo_verb
 from ui.theme import (
@@ -216,6 +218,8 @@ class LibraryScreen(ScreenBase):
     # حالة يضبطها التطبيق عند الإنشاء: أسباب فشل المصغرات، وتهدئة تحديث
     # شريط التحذيرات أثناء عمل العامل في الخلفية.
     _thumb_failures: dict[str, str]
+    # نافذة مقارنة الألوان: تُفتح مرة وتبقى ما دامت مفتوحة، وتُنسى عند إغلاقها.
+    _colour_tool: ColourToolView | None = None
     _alert_lock: threading.Lock
     _alert_last: float
     _alert_pending: bool
@@ -601,6 +605,13 @@ class LibraryScreen(ScreenBase):
                         icon=ft.Icons.SCREENSHOT_MONITOR,
                         tooltip="ابحث عن صورة تراها على الشاشة",
                         on_click=self._on_capture,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
+                        "مقارنة الألوان",
+                        icon=ft.Icons.PALETTE,
+                        tooltip="قارن لونين أو أكثر بأرقام",
+                        on_click=self._on_colour_tool,
                         style=ft.ButtonStyle(color="#FFFFFF"),
                     ),
                     ft.TextButton(
@@ -1431,6 +1442,43 @@ class LibraryScreen(ScreenBase):
         )
         self._capture_flow = flow
         flow.start()
+
+    def _on_colour_tool(self, _event) -> None:
+        """أداة مقارنة الألوان: مربعات لون، واحد أصل، والباقي يُقاس إليه."""
+        view = getattr(self, "_colour_tool", None)
+        if view is None:
+            view = ColourToolView(
+                self.page,
+                tool=ColourTool(),
+                on_pick=self._pick_tool_colour,
+                on_close=self._forget_colour_tool,
+            )
+            self._colour_tool = view
+        view.open()
+
+    def _forget_colour_tool(self) -> None:
+        self._colour_tool = None
+
+    def _pick_tool_colour(self, index: int) -> None:
+        """التقاط لون لمربع: النافذة تُخفى، يُسحب مستطيل، ويُقرأ متوسطه."""
+        flow = ColourPickFlow(
+            self.page,
+            on_picked=lambda rgb, message: self._tool_colour_picked(index, rgb, message),
+            on_ui=self.on_ui_thread,
+        )
+        self._colour_pick = flow
+        flow.start()
+
+    def _tool_colour_picked(
+        self, index: int, rgb: tuple[int, int, int] | None, message: str
+    ) -> None:
+        view = getattr(self, "_colour_tool", None)
+        if rgb is not None:
+            if view is not None:
+                view.set_colour(index, rgb)
+            return
+        if message:
+            self._toast(message, error=True)
 
     def _on_capture_pick(self, rel_path: str) -> None:
         """اختار نتيجة من الطبقة: نبحث عن اسمها في القائمة."""

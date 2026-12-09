@@ -47,7 +47,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, NamedTuple, cast
 
 from PIL import Image, ImageOps
 
@@ -990,6 +990,98 @@ def is_transient_index_error(message: str) -> bool:
     """
     text = message.lower()
     return "database is locked" in text or "database table is locked" in text
+
+
+def mean_rgb(image: Image.Image) -> tuple[int, int, int]:
+    """لون المنطقة: متوسط كل بكسل فيها، لا بكسل واحد ولا زاوية.
+
+    بكسل واحد يتغيّر مع التدرّج ومع تكبير الشاشة، ومن يلتقط لوناً من صورة
+    يريد لون ما رآه. والتصغير إلى بكسل واحد بمُرشِّح BOX هو المتوسط نفسه
+    الذي يُبنى به كل خلية في البصمة.
+    """
+    small = image.convert("RGB").resize((1, 1), Image.Resampling.BOX)
+    return cast(tuple[int, int, int], small.getpixel((0, 0)))
+
+
+def colour_signature_rgb(rgb: tuple[int, int, int]) -> bytes:
+    """بصمة لون واحد: شبكة 4x4 كلها باللون نفسه.
+
+    ليست تعريفاً ثانياً للمسافة: هي بصمة صورة بلون واحد بالضبط، فما يقيسه
+    هذا المقياس بين لونين يقيسه مقياس الترابط اللوني بين صورتين.
+    """
+    return colour_signature_of(
+        Image.new("RGB", (COLOUR_GRID, COLOUR_GRID), rgb)
+    )
+
+
+class ColourSquare(NamedTuple):
+    """مربع لون: كما يُقرأ بالأرقام، وكما يُنسخ."""
+
+    rgb: tuple[int, int, int]
+
+    @property
+    def hex(self) -> str:
+        red, green, blue = self.rgb
+        return f"#{red:02X}{green:02X}{blue:02X}"
+
+    @property
+    def rgb_text(self) -> str:
+        red, green, blue = self.rgb
+        return f"{red}, {green}, {blue}"
+
+
+class ColourTool:
+    """مربعات لون، واحد منها أصل، والباقي يُقاس إليه بالمقياس نفسه.
+
+    الأصل اختيار لا ترتيب: أي مربع يُختار يصير الأصل، وكل الباقي يُقاس إليه
+    في اللحظة. وحذف الأصل يسلّم الأصل إلى أول مربع باقٍ، فلا تبقى النافذة
+    بلا أصل ولا تُقارن بمربع لم يعد موجوداً.
+    """
+
+    def __init__(self, squares: int = 2) -> None:
+        self.squares: list[ColourSquare] = [
+            ColourSquare((255, 255, 255)) for _ in range(max(1, squares))
+        ]
+        self.reference = 0
+
+    def set(self, index: int, rgb: tuple[int, int, int]) -> None:
+        """لون مربع موجود: يُستبدل لونه وحده."""
+        if 0 <= index < len(self.squares):
+            self.squares[index] = ColourSquare(rgb)
+
+    def add(self, rgb: tuple[int, int, int]) -> int:
+        self.squares.append(ColourSquare(rgb))
+        return len(self.squares) - 1
+
+    def remove(self, index: int) -> None:
+        """حذف مربع: لا تُترك النافذة بلا مربع، والأصل ينتقل إن كان هو المحذوف."""
+        if not (0 <= index < len(self.squares)) or len(self.squares) <= 1:
+            return
+        del self.squares[index]
+        if index < self.reference:
+            self.reference -= 1
+        elif index == self.reference:
+            self.reference = min(index, len(self.squares) - 1)
+        self.reference = max(0, min(self.reference, len(self.squares) - 1))
+
+    def set_reference(self, index: int) -> None:
+        if 0 <= index < len(self.squares):
+            self.reference = index
+
+    def comparisons(self) -> list[tuple[int, float]]:
+        """كل مربع ومسافته إلى الأصل: الأصل نفسه صفر، والباقي بالمقياس."""
+        if not self.squares:
+            return []
+        base = colour_signature_rgb(self.squares[self.reference].rgb)
+        found: list[tuple[int, float]] = []
+        for index, square in enumerate(self.squares):
+            if index == self.reference:
+                found.append((index, 0.0))
+            else:
+                found.append(
+                    (index, colour_distance(base, colour_signature_rgb(square.rgb)))
+                )
+        return found
 
 
 def colour_distance(left: bytes | None, right: bytes | None) -> float:

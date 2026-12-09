@@ -556,3 +556,25 @@ def capture_colour(
     if not found:
         return ColourOutcome("no_match", clamped, [], CaptureError("no_match").message)
     return ColourOutcome("found", clamped, found, "")
+
+
+def pick_colour(
+    layout: Layout,
+    rect: Rect,
+    *,
+    grabber: Callable[[Rect], Image.Image] | None = None,
+) -> tuple[tuple[int, int, int] | None, str]:
+    """لون منطقة من الشاشة: الالتقاط نفسه، ثم متوسط كل بكسل فيها.
+
+    بكسل واحد يتغيّر مع التدرّج ومع تكبير الشاشة، فالمقروء متوسط ما سحبه
+    المستخدم لا لون نقطة واحدة. وحدّ المنطقة هو حدّ البحث نفسه، فلا يقبل
+    التقاطُ اللون ما يرفضه البحث.
+    """
+    clamped = layout.clamp(rect)
+    if clamped.width < MIN_REGION or clamped.height < MIN_REGION:
+        return None, CaptureError("too_small").message
+    try:
+        image = grab(clamped, grabber)
+    except CaptureError as error:
+        return None, error.message
+    return core.mean_rgb(image), ""
