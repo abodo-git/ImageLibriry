@@ -244,3 +244,26 @@ def test_the_time_budget_ends_the_search_and_says_it_was_the_time() -> None:
     assert index.before is False
     assert index.after is True
     assert stats["stopped_by"] == "time"
+
+
+def test_the_panel_opens_after_the_search_has_ended() -> None:
+    """بعد نتيجة، زر «إعدادات متقدمة» يفتح اللوحة: كان معطّلاً في هذه الحالة."""
+    view = _view(SearchSettings(batch=100, budget_seconds=0, results=24, originals=False))
+    outcome = type("O", (), {"matches": []})()
+    view.found(outcome, 10, {"photos": 10, "checked": 10})
+    body = view.container.content
+    view._open_advanced()
+    assert view.container.content is not body
+    assert view.dialog.actions == []
+    view._close_advanced()
+    assert view.container.content is body
+    assert view.dialog.actions == [view.button, view.advanced]
+
+
+def test_the_panel_opens_after_a_no_result_message() -> None:
+    """ولا نتيجة أيضاً: الرسالة تنهي البحث، واللوحة تبقى متاحة."""
+    view = _view(SearchSettings(batch=100, budget_seconds=0, results=24, originals=False))
+    view.message("لم أجد هذه المنطقة في المكتبة.", 10, {"photos": 10, "checked": 10})
+    body = view.container.content
+    view._open_advanced()
+    assert view.container.content is not body
