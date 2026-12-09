@@ -1280,6 +1280,7 @@ class Entry:
     path: Path
     thumb_path: Path | None = None
     card_thumb: Path | None = None
+    fit_view: Path | None = None
     crop: list[int] | None = None
     rotate: int = 0
     angle: float = 0.0
@@ -1988,6 +1989,11 @@ class Library:
         if "card" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN card TEXT")
             conn.commit()
+        if "fit" not in columns:
+            # مصغرة العرض الكاملة باسم يحمل بصمة محتواها: الاسم الثابت كان
+            # يعيد الصورة القديمة بعد القصّ.
+            conn.execute("ALTER TABLE items ADD COLUMN fit TEXT")
+            conn.commit()
         if "angle" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN angle REAL NOT NULL DEFAULT 0")
             conn.commit()
@@ -2380,6 +2386,7 @@ class Library:
             path=self.data_dir / Path(row["rel_path"]),
             thumb_path=(self.root / thumb) if thumb else None,
             card_thumb=(self.root / row["card"]) if row["card"] else None,
+            fit_view=(self.root / row["fit"]) if row["fit"] else None,
             crop=json.loads(crop) if crop else None,
             rotate=int(row["rotate"] or 0),
             angle=float(row["angle"] or 0),
@@ -4024,10 +4031,14 @@ class Library:
         return self.thumbs_dir / Path(rel_path).parent / fit_file_name(rel_path)
 
     def fit_thumbnail(self, entry: Entry) -> Path | None:
-        """المصغرة الكاملة إن كانت على القرص، وإلا None.
+        """المصغرة الكاملة للعرض: النسخة الحديثة باسم بصمة، وإلا الأصلية.
 
-        قد تكون غائبة في مكتبة قديمة: تُصنع في الخلفية عند أول عرض.
+        الاسم الثابت كان يُخزّن في Flet حسب مصدره، فيبقى القصّ القديم معروضاً؛
+        والنسخة ذات البصمة تغيّر المصدر بالضرورة.
         """
+        view = entry.fit_view
+        if view is not None and view.exists():
+            return view
         path = self.fit_thumbnail_path_for(entry.rel_path)
         return path if path.exists() else None
 
@@ -4064,7 +4075,44 @@ class Library:
             output = self.fit_thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             full.save(output, "JPEG", quality=FIT_QUALITY, optimize=True)
+        self._write_fit_view(entry, full, output)
         return output
+
+    def _write_fit_view(self, entry: Entry, picture: Image.Image, fit: Path) -> Path:
+        """نسخة عرض من المصغرة الكاملة، باسم يحمل بصمة محتواها.
+
+        Flet يخزّن الصورة حسب مصدرها: باسم ثابت كان القصّ الجديد لا يظهر حتى
+        بعد إعادة التشغيل، لأن الملف نفسه لم يُبنَ ثانية. البصمة في الاسم
+        تجعل المصدر مختلفاً بالضرورة، والملف السابق يُحذف.
+        """
+        buffer = io.BytesIO()
+        picture.save(buffer, "JPEG", quality=FIT_QUALITY, optimize=True)
+        data = buffer.getvalue()
+        digest = hashlib.sha1(data).hexdigest()[:10]
+        target = fit.with_name(f"{fit.stem}-{digest}{fit.suffix}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            target.write_bytes(data)
+        previous = entry.fit_view
+        entry.fit_view = target
+        self._stored(entry).fit_view = target
+        self._touch(entry.rel_path, fit=self._thumb_rel(target))
+        self.conn.commit()
+        if previous is not None and previous != target and previous.exists():
+            previous.unlink(missing_ok=True)
+        return target
+
+    def _drop_fit(self, entry: Entry) -> None:
+        """يُسقط المصغرة الكاملة ونسخة عرضها: القصّ تغيّر فليُبنَ الاثنان."""
+        fit = self.fit_thumbnail_path_for(entry.rel_path)
+        candidates = [fit]
+        if fit.parent.exists():
+            candidates.extend(fit.parent.glob(f"{fit.stem}-*{fit.suffix}"))
+        for path in candidates:
+            path.unlink(missing_ok=True)
+        entry.fit_view = None
+        self._stored(entry).fit_view = None
+        self._touch(entry.rel_path, fit=None)
 
     def colour_source_path(self, rel_path: str) -> Path:
         """الملف الذي تُقرأ منه بصمة اللون: المصغرة إن وُجدت، وإلا الأصل.
@@ -4130,14 +4178,17 @@ class Library:
             thumb.with_name(f"{thumb.stem}.card{thumb.suffix}"),
             *thumb.parent.glob(f"{thumb.stem}.card-*{thumb.suffix}"),
         ]
+        fit = self.fit_thumbnail_path_for(rel_path)
+        candidates.extend([fit, *fit.parent.glob(f"{fit.stem}-*{fit.suffix}")])
         for path in candidates:
             path.unlink(missing_ok=True)
         self.conn.execute(
-            "UPDATE items SET thumb = NULL, card = NULL WHERE rel_path = ?",
+            "UPDATE items SET thumb = NULL, card = NULL, fit = NULL WHERE rel_path = ?",
             (rel_path,),
         )
         if entry is not None:
             entry.thumb_path = None
+            entry.fit_view = None
             entry.card_thumb = None
 
     def ensure_thumbnail(self, entry: Entry) -> Path | None:
@@ -4730,6 +4781,9 @@ class Library:
         # القصّ غيّر المصغرة، والبصمة تصف المصغرة: تتبعها.
         self._fill_colour_from(entry.rel_path, output, replace=True)
         self.conn.commit()
+        # وما يُعرض في القائمة هو المصغرة الكاملة، فتُبنى من القصّ الجديد.
+        self._drop_fit(entry)
+        self.ensure_fit_thumbnail(entry)
         if old_thumb is not None and old_thumb != output and old_thumb.exists():
             old_thumb.unlink(missing_ok=True)
         return output
