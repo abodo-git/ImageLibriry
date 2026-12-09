@@ -10,8 +10,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 import capture
-import tiles
-from capture import CaptureError, Layout, Monitor, Rect
+from capture import Layout, Monitor, Rect
 
 
 def textured(width: int, height: int) -> Image.Image:
@@ -20,22 +19,6 @@ def textured(width: int, height: int) -> Image.Image:
     for index in range(0, width, 17):
         draw.line([(index, 0), (width - index, height)], fill=(220, 200, 60), width=3)
     return image
-
-
-class FakeIndex:
-    def search(self, image, limit: int = 24):  # noqa: ARG002
-        return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0)]
-
-    def search_many(self, images, limit: int = 24, **_kwargs):  # noqa: ARG002
-        return [tiles.RegionMatch("a.jpg", 0, 4, 0.93, 1.0, 0)]
-
-
-class EmptyIndex:
-    def search(self, image, limit: int = 24):  # noqa: ARG002
-        return []
-
-    def search_many(self, images, limit: int = 24, **_kwargs):  # noqa: ARG002
-        return []
 
 
 def one_screen(scale: float = 1.0) -> Layout:
@@ -72,76 +55,6 @@ def test_a_region_off_the_screen_is_clamped_not_refused() -> None:
     assert layout.clamp(Rect(-40, -30, 2400, 1400)) == Rect(0, 0, 1920, 1080)
 
 
-@pytest.mark.parametrize(
-    ("reason", "rect", "image"),
-    [
-        ("too_small", Rect(10, 10, 12, 12), None),
-        ("flat", Rect(10, 10, 400, 300), (90, 90, 90)),
-    ],
-)
-def test_a_region_that_cannot_be_searched_says_why(reason, rect, image) -> None:
-    def grabber(chosen: Rect) -> Image.Image:
-        if image is None:
-            return textured(chosen.width, chosen.height)
-        return Image.new("RGB", (chosen.width, chosen.height), image)
-
-    outcome = capture.capture_and_search(one_screen(), rect, FakeIndex(), grabber=grabber)
-    assert outcome.state == reason
-    assert outcome.message
-
-
-def test_a_failed_grab_is_a_reason_not_a_crash() -> None:
-    def grabber(rect: Rect) -> Image.Image:  # noqa: ARG001
-        raise OSError("الشاشة رفضت")
-
-    outcome = capture.capture_and_search(
-        one_screen(), Rect(10, 10, 400, 300), FakeIndex(), grabber=grabber
-    )
-    assert outcome.state == "grab_failed"
-
-
-def test_a_wrong_size_from_the_system_is_a_failed_grab() -> None:
-    outcome = capture.capture_and_search(
-        one_screen(),
-        Rect(10, 10, 400, 300),
-        FakeIndex(),
-        grabber=lambda rect: Image.new("RGB", (200, 150)),
-    )
-    assert outcome.state == "grab_failed"
-
-
-def test_the_index_being_built_stops_before_the_grab() -> None:
-    def grabber(rect: Rect) -> Image.Image:  # noqa: ARG001
-        raise AssertionError("لا تصوير والفهرس قيد البناء")
-
-    outcome = capture.capture_and_search(
-        one_screen(), Rect(10, 10, 400, 300), FakeIndex(), grabber=grabber, indexing=True
-    )
-    assert outcome.state == "indexing"
-
-
-def test_no_match_is_a_state_with_a_message() -> None:
-    outcome = capture.capture_and_search(
-        one_screen(),
-        Rect(10, 10, 400, 300),
-        EmptyIndex(),
-        grabber=lambda rect: textured(rect.width, rect.height),
-    )
-    assert outcome.state == "no_match"
-    assert outcome.message == CaptureError.MESSAGES["no_match"]
-
-
-def test_a_found_region_carries_its_matches() -> None:
-    outcome = capture.capture_and_search(
-        one_screen(),
-        Rect(10, 10, 400, 300),
-        FakeIndex(),
-        grabber=lambda rect: textured(rect.width, rect.height),
-    )
-    assert outcome.state == "found"
-    assert outcome.matches[0].rel_path == "a.jpg"
-
-
 def test_the_drag_tracker_starts_where_the_button_went_down() -> None:
     tracker = capture.DragTracker()
     assert tracker.feed(100, 100, True) is None
@@ -155,53 +68,6 @@ def test_a_drag_from_corner_to_corner_normalizes() -> None:
     tracker = capture.DragTracker()
     tracker.feed(400, 300, True)
     assert tracker.feed(100, 100, True) == Rect(100, 100, 300, 200)
-
-
-def test_the_selection_is_snapped_to_each_tile_size_from_its_centre() -> None:
-    rect = Rect(100, 200, 400, 300)
-    snapped = capture.snap_candidates(rect)
-    assert [fraction for fraction, _rect in snapped] == list(tiles.LEVELS)
-    for fraction, sub in snapped:
-        assert sub.width == round(400 * fraction)
-        assert sub.height == round(300 * fraction)
-        # الوسط بفارق بكسل واحد مقبول: العرض المقتطع قد يكون وتراً.
-        assert abs(sub.center[0] - rect.center[0]) <= 1
-        assert abs(sub.center[1] - rect.center[1]) <= 1
-
-
-def test_a_drag_larger_than_a_tile_size_still_finds_its_photo(tmp_path) -> None:
-    """السحب الشائع (نحو 80% من الصورة) كان لا يجد شيئاً؛ التقريب يجعله يجد."""
-    from test_tiles import patterned
-
-    from core import Library
-
-    (tmp_path / "Data").mkdir(parents=True)
-    for seed in range(3):
-        patterned(seed).save(tmp_path / "Data" / f"photo-{seed}.jpg", quality=92)
-    library = Library(root=tmp_path, scan_now=False)
-    library.scan()
-    while library.fill_missing_thumbs(50):
-        pass
-    index = tiles.TileIndex(library)
-    index.index_all()
-    source = patterned(1)
-    width, height = source.size
-    region = Rect(0, 0, round(0.8 * width), round(0.8 * height))
-    piece = source.crop(region.box)
-
-    outcome = capture.capture_and_search(
-        capture.Layout([capture.Monitor(0, 0, 1920, 1080)]),
-        region,
-        index,
-        grabber=lambda rect: piece,
-    )
-    try:
-        assert outcome.state == "found", outcome.message
-        assert outcome.matches[0].rel_path.endswith("photo-1.jpg")
-        assert outcome.rect is not None
-        assert outcome.rect.width < region.width
-    finally:
-        library.close()
 
 
 def test_two_monitors_are_refused_with_a_reason() -> None:

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import flet as ft
 
-import tiles
 from core import (
     BASE_DIR,
     COLOUR_THRESHOLD_DEFAULT,
@@ -126,10 +125,6 @@ class ImageLibraryApp(
         # حد التشابه اللوني: يبدأ من الافتراضي، ويغيّره المستخدم من شاشة
         # التفاصيل. يبقى في هذه الجلسة، لا في ملف إعدادات لم يطلبه أحد.
         self.colour_threshold = COLOUR_THRESHOLD_DEFAULT
-        # فهرس الالتقاط: يُبنى في الخلف بعد الفحص، والالتقاط ينتظره بدل أن
-        # يتجمد. None حتى يُبنى، فلا يظهر زر الالتقاط بفهرس وهمي.
-        self.tile_index: tiles.TileIndex | None = None
-        self.tile_indexing = False
         self._colour_stop = threading.Event()
         self._alert_lock = threading.Lock()
         self._alert_last = 0.0
@@ -236,7 +231,6 @@ class ImageLibraryApp(
         try:
             added = self.library.scan()
             built = self._build_search_index()
-            self._build_tile_index()
         except Exception as exc:  # pragma: no cover - خيط خلفي
             message = failure_text("فحص المجلد", exc)
             self.on_ui_thread(lambda: self._error(message))
@@ -263,23 +257,6 @@ class ImageLibraryApp(
             return None
         self._toast("جارٍ بناء فهرس البحث…")
         return self.library.ensure_search_index()
-
-    def _build_tile_index(self) -> int | None:
-        """فهرس الالتقاط: يُبنى مرة في الخلف، والالتقاط ينتظره بلا تجميد.
-
-        يقع بعد الفحص حتى يشمل ما أُضيف الآن، ويُعاد استخدامه بعد ذلك:
-        كل صورة تُفهرس مرة واحدة، ويُعاد حسابها فقط إذا تغيّر ملفها.
-        """
-        index = tiles.TileIndex(self.library)
-        self.tile_index = index
-        self.tile_indexing = True
-        try:
-            pending = index.pending()
-            if not pending:
-                return None
-            return index.index_all()[0]
-        finally:
-            self.tile_indexing = False
 
     def _refresh_after_background(self, added: int) -> None:
         """يحدّث شاشة المكتبة من خيط خلفي دون سحب الشاشة من المستخدم."""

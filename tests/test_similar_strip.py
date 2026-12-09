@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
 import flet as ft
 from PIL import Image, ImageDraw
@@ -117,13 +116,13 @@ def test_the_slider_decides_what_counts_as_close(tmp_path: Path, monkeypatch) ->
         numbers = [line for line in texts(app.root.content) if re.fullmatch(r"\d+\.\d", line)]
         assert numbers, "لا رقم مسافة ظاهراً"
 
-        app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=1.0)))
+        app._set_colour_threshold(1.0)
         said = texts(app.root.content)
         # صفر مجرّد يُقرأ عطلاً؛ السطر يسمّي الحد فيُقرأ قياساً.
         assert any("لا صورة داخل 1" in line for line in said), said
         assert not any("أقرب الصور لوناً (0" in line for line in said), said
 
-        app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=10.0)))
+        app._set_colour_threshold(10.0)
         assert any("أقرب الصور لوناً" in line for line in texts(app.root.content))
     finally:
         app.thumbs.stop()

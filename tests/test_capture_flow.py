@@ -1,7 +1,7 @@
 """الالتقاط بنافذة tk: كل طريق ينتهي بعودة البرنامج وبجملة، والصورة بعده بلا تعتيم.
 
-ونافذة البحث: تُفتح قبل أن ينتهي البحث، وتُغلق أثناءه بلا تجميد، وتعرض
-الصورة الملتقطة وعدد ما بُحث فيه حين لا تجد.
+ونافذة اللون: تعرض الصورة الملتقطة والقائمة معاً، والشريط يعيد البحث على
+الصورة نفسها بلا التقاط جديد، والضغط على صورة يفتحها في المكتبة.
 """
 
 from __future__ import annotations
@@ -11,40 +11,30 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from test_rotate_batch import FakePage
-from test_tiles import patterned
 
 import capture
 import selector
-import tiles
 from core import Library
 from ui import capture_flow
-from ui.capture_flow import CaptureFlow, share_text
+from ui.capture_flow import CaptureFlow
 
 
 @pytest.fixture
 def library(tmp_path: Path) -> Library:
     (tmp_path / "Data").mkdir()
-    image = patterned(1)
-    image.save(tmp_path / "Data" / "p1.jpg", quality=90)
+    gradient().save(tmp_path / "Data" / "p1.jpg", quality=95)
     lib = Library(root=tmp_path, scan_now=True)
     while lib.fill_missing_thumbs(50):
         pass
+    lib.fill_missing_colours()
     yield lib
     lib.close()
-
-
-@pytest.fixture
-def index(library: Library) -> tiles.TileIndex:
-    built = tiles.TileIndex(library)
-    built.index_all()
-    return built
 
 
 @pytest.fixture(autouse=True)
@@ -53,14 +43,14 @@ def _no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(capture_flow, "GONE_SETTLE_SECONDS", 0)
 
 
-def make_flow(index, **kwargs) -> tuple[CaptureFlow, FakePage, list]:
+def make_flow(library, **kwargs) -> tuple[CaptureFlow, FakePage, list]:
     page = FakePage()
     page.window = SimpleNamespace(visible=True)
     toasts: list[tuple[str, bool]] = []
     layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
     flow = CaptureFlow(
         page,
-        index,
+        library,
         on_pick=lambda _rel: None,
         on_ui=lambda callback: callback(),
         toast=lambda message, error: toasts.append((message, error)),
@@ -79,48 +69,60 @@ def run(flow: CaptureFlow) -> None:
 NOISY = Image.effect_noise((300, 200), 60).convert("RGB")
 
 
-def test_the_window_comes_back_after_a_successful_selection(index) -> None:
+def gradient(width: int = 400, height: int = 300) -> Image.Image:
+    """تدرّج هادئ: بصمته اللونية تصمد أمام التصغير، بخلاف نسيج عشوائي."""
+    image = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(image)
+    for x in range(width):
+        draw.line(
+            [(x, 0), (x, height)],
+            fill=(40 + x * 200 // width, 120, 200 - x * 150 // width),
+        )
+    return image
+
+
+def test_the_window_comes_back_after_a_successful_selection(library) -> None:
     flow, page, _ = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
+        library, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
     )
     run(flow)
     assert page.window.visible is True
     assert flow._closed
 
 
-def test_the_window_comes_back_when_the_selection_raises(index) -> None:
+def test_the_window_comes_back_when_the_selection_raises(library) -> None:
     """استثناء في خيط tk: البرنامج لا يبقى مخفياً، والجملة تصل."""
 
     def broken():
         raise RuntimeError("tk failed")
 
-    flow, page, toasts = make_flow(index, select=broken)
+    flow, page, toasts = make_flow(library, select=broken)
     run(flow)
     assert page.window.visible is True
     assert toasts and toasts[0][1] is True
     assert "tk failed" not in toasts[0][0], "نص الاستثناء وصل إلى الشاشة"
 
 
-def test_the_window_comes_back_when_the_grab_raises(index) -> None:
+def test_the_window_comes_back_when_the_grab_raises(library) -> None:
     def broken(_rect):
         raise OSError("screen")
 
     flow, page, toasts = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=broken
+        library, select=lambda: (100, 100, 400, 300), region_grabber=broken
     )
     run(flow)
     assert page.window.visible is True
     assert toasts
 
 
-def test_cancelling_restores_without_a_complaint(index) -> None:
-    flow, page, toasts = make_flow(index, select=lambda: None)
+def test_cancelling_restores_without_a_complaint(library) -> None:
+    flow, page, toasts = make_flow(library, select=lambda: None)
     run(flow)
     assert page.window.visible is True
     assert toasts == []
 
 
-def test_the_window_is_hidden_during_the_selection(index) -> None:
+def test_the_window_is_hidden_during_the_selection(library) -> None:
     seen: list[bool] = []
     holder: dict = {}
 
@@ -128,13 +130,13 @@ def test_the_window_is_hidden_during_the_selection(index) -> None:
         seen.append(holder["page"].window.visible)
         return None
 
-    flow, page, _ = make_flow(index, select=select)
+    flow, page, _ = make_flow(library, select=select)
     holder["page"] = page
     run(flow)
     assert seen == [False], "النافذة كانت ظاهرة أثناء الاختيار"
 
 
-def test_the_shot_is_taken_after_the_selector_returns(index) -> None:
+def test_the_shot_is_taken_after_the_selector_returns(library) -> None:
     order: list[str] = []
 
     def select():
@@ -145,97 +147,75 @@ def test_the_shot_is_taken_after_the_selector_returns(index) -> None:
         order.append("grab")
         return NOISY
 
-    flow, _page, _ = make_flow(index, select=select, region_grabber=grab)
+    flow, _page, _ = make_flow(library, select=select, region_grabber=grab)
     run(flow)
     assert order == ["select", "grab"]
 
 
-class SlowIndex:
-    """فهرس لا ينهي البحث حتى يُطلب منه: تُفحص النافذة وهي مفتوحة."""
-
-    def __init__(self, photos: int = 480) -> None:
-        self.started = threading.Event()
-        self.release = threading.Event()
-        self.photos_count = photos
-        self.cancelled = False
-
-    def photos(self) -> int:
-        return self.photos_count
-
-    def search_many(
-        self,
-        _regions,
-        *,
-        limit=24,
-        verify_batch=100,
-        originals=False,
-        progress=None,
-        should_stop=None,
-        stats=None,
-    ):
-        self.started.set()
-        if progress is not None:
-            progress("scan", 40, 120)
-        while not self.release.is_set():
-            if should_stop is not None and should_stop():
-                self.cancelled = True
-                raise tiles.SearchCancelled
-            time.sleep(0.01)
-        if stats is not None:
-            stats.update(rows=120, queries=1, candidates=0, scan_seconds=0.0, verify_seconds=0.0)
-        return []
+def texts(control) -> list[str]:
+    """كل نص ظاهر تحت عنصر: الشجرة كافية للحكم على ما يراه المستخدم."""
+    found: list[str] = []
+    value = getattr(control, "value", None)
+    if isinstance(value, str):
+        found.append(value)
+    for attribute in ("controls", "content", "actions", "title"):
+        child = getattr(control, attribute, None)
+        if isinstance(child, list):
+            for item in child:
+                found.extend(texts(item))
+        elif child is not None and not isinstance(child, str):
+            found.extend(texts(child))
+    return found
 
 
-def test_the_search_window_is_up_before_the_search_finishes() -> None:
-    """النافذة تُفتح فور الاختيار: الصورة ظاهرة والحالة تقول ما يجري، والبحث لم ينته."""
-    slow = SlowIndex()
-    flow, page, _ = make_flow(
-        slow, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
+def test_the_window_shows_the_crop_and_the_list_at_once(library) -> None:
+    """النافذة تُفتح بالصورة الملتقطة والقائمة معاً: لا شريط تقدّم ولا انتظار."""
+    shot = gradient().resize((300, 200))
+    flow, page, toasts = make_flow(
+        library, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: shot
     )
-    flow.start()
-    assert slow.started.wait(5), "البحث لم يبدأ"
-    try:
-        assert flow.view is not None, "لا نافذة بحث"
-        assert page.dialogs, "النافذة لم تُعرض"
-        assert flow.view.finished is False, "النافذة ظهرت بعد نهاية البحث"
-        assert "أقرأ بصمات" in flow.view.status.value
-        assert Path(flow.view.crop.src).exists(), "الصورة الملتقطة غير معروضة"
-    finally:
-        slow.release.set()
-        if flow.thread is not None:
-            flow.thread.join(10)
+    run(flow)
+    assert page.dialogs, "النافذة لم تُعرض"
+    assert flow.view is not None
+    assert Path(flow.view.crop.src).exists(), "الصورة الملتقطة غير معروضة"
+    said = texts(flow.view.body)
+    assert any("أقرب الصور لوناً" in line for line in said), said
+    assert flow.view.items, "صورة المكتبة نفسها لم تظهر"
+    assert toasts == []
 
 
-def test_closing_the_search_window_during_the_search_does_not_freeze_the_app(
-    tmp_path: Path,
-) -> None:
-    """إغلاق النافذة أثناء البحث: البحث يتوقف، والبرنامج يعود، والسجل يُغلق."""
-    import recorder
-
-    slow = SlowIndex()
-    log = recorder.Recorder(tmp_path / "capture.log")
-    flow, page, _ = make_flow(
-        slow,
-        select=lambda: (100, 100, 400, 300),
-        region_grabber=lambda _r: NOISY,
-        recorder=log,
+def test_a_chip_opens_the_photo_in_the_library(library) -> None:
+    """الضغط على صورة في القائمة يفتحها في المكتبة ويغلق النافذة."""
+    shot = gradient().resize((300, 200))
+    picked: list[str] = []
+    flow, page, toasts = make_flow(
+        library, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: shot
     )
-    flow.start()
-    assert slow.started.wait(5), "البحث لم يبدأ"
-    flow.view.button.on_click(None)  # المستخدم يضغط إلغاء
-    if flow.thread is not None:
-        flow.thread.join(10)
-    assert slow.cancelled is True, "البحث لم يتوقف عند الطلب"
+    flow.on_pick = picked.append
+    run(flow)
+    assert flow.view is not None
+    chip = flow.view.items[0]
+    flow.view._pick(chip.rel_path)
+    assert picked == [chip.rel_path]
     assert page.window.visible is True
-    assert flow._closed
-    assert flow.view.status.value == "أوقفت البحث."
-    text = (tmp_path / "capture.log").read_text(encoding="utf-8")
-    assert "state=cancelled" in text
-    assert "capture_closed" in text
-    assert "bytes=" in text
+    assert toasts == []
 
 
-def test_a_blank_region_is_one_grab_and_a_sentence(index) -> None:
+def test_no_match_says_so_in_the_window(library) -> None:
+    """لا مطابقة: الصورة الملتقطة ظاهرة والجملة تقول إن المنطقة لم تُوجد."""
+    flow, page, toasts = make_flow(
+        library, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
+    )
+    run(flow)
+    assert page.window.visible is True
+    assert flow.view is not None
+    assert flow.view.message == capture.CaptureError.MESSAGES["no_match"]
+    assert Path(flow.view.crop.src).exists(), "الصورة الملتقطة غير معروضة"
+    assert toasts == []
+
+
+def test_a_flat_region_is_searched_like_any_other_colour(library) -> None:
+    """اللون الواحد لم يبق سبباً للرفض: كان رفضاً للبصمة، واللون هو السؤال."""
     white = Image.new("RGB", (300, 200), (255, 255, 255))
     calls: list[int] = []
 
@@ -244,63 +224,54 @@ def test_a_blank_region_is_one_grab_and_a_sentence(index) -> None:
         return white
 
     flow, page, toasts = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=grab
+        library, select=lambda: (100, 100, 400, 300), region_grabber=grab
     )
     run(flow)
     assert calls == [1]
     assert page.window.visible is True
     assert flow.view is not None
-    assert flow.view.status.value == capture.CaptureError.MESSAGES["flat"]
+    assert flow.view.message != capture.CaptureError.MESSAGES["flat"]
     assert toasts == []
 
 
-def test_a_match_is_shown_as_tiles_in_the_same_window_and_opens_the_library(index) -> None:
-    """المطابقة تُعرض داخل نافذة البحث، والضغط على بلاطة يفتحها في المكتبة."""
-    shot = patterned(1).convert("RGB").resize((300, 200))
-    picked: list[str] = []
-    flow, page, toasts = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: shot
-    )
-    flow.on_pick = picked.append
-    run(flow)
-    assert flow.view is not None and flow.view.finished
-    assert "وجدت" in flow.view.status.value, flow.view.status.value
-    row = flow.view.results.controls[0]
-    assert len(row.controls) >= 1, "لا بلاطات في النافذة"
-    tile = row.controls[0]
-    container = tile.content if hasattr(tile, "content") else tile
-    tile.on_click(None)
-    assert picked, "الضغط على البلاطة لم يفتح شيئاً"
-    assert page.window.visible is True
-    assert toasts == []
-    assert container is not None
+def test_the_slider_researches_without_a_new_grab(library) -> None:
+    """تغيير الحدّ يعيد البحث على الصورة الملتقطة نفسها: لا تصوير ثانٍ."""
+    shot = gradient().resize((300, 200))
+    calls: list[int] = []
 
+    def grab(rect):
+        calls.append(1)
+        return shot
 
-def test_no_match_shows_the_crop_and_how_many_images_were_searched(index) -> None:
-    """لا مطابقة: الصورة الملتقطة ظاهرة، وجملة تقول في كم صورة بُحث."""
-    flow, page, toasts = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
+    flow, _page, _toasts = make_flow(
+        library, select=lambda: (100, 100, 400, 300), region_grabber=grab
     )
     run(flow)
-    assert page.window.visible is True
-    assert flow.view is not None and flow.view.finished
-    assert flow.view.status.value == capture.CaptureError.MESSAGES["no_match"]
-    assert Path(flow.view.crop.src).exists(), "الصورة الملتقطة غير معروضة"
-    assert "صورة" in flow.view.detail.value
-    assert toasts == []
+    assert calls == [1]
+    assert flow.view is not None
+    flow.view._threshold_changed(2.0)
+    assert flow.threshold == 2.0
+    assert flow.view.threshold == 2.0
+    assert calls == [1], "الشريط صوّر الشاشة مرة أخرى"
+    flow.view._threshold_changed(40.0)
+    assert flow.view.threshold == 40.0
+    assert calls == [1]
 
 
-def test_an_exception_in_the_search_still_restores(index, monkeypatch) -> None:
-    monkeypatch.setattr(capture, "capture_and_search", lambda *a, **k: 1 / 0)
+def test_a_failed_search_still_restores(library, monkeypatch) -> None:
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("search blew up")
+
+    monkeypatch.setattr(capture, "capture_colour", broken)
     flow, page, toasts = make_flow(
-        index, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
+        library, select=lambda: (100, 100, 400, 300), region_grabber=lambda _r: NOISY
     )
     run(flow)
     assert page.window.visible is True
     assert toasts
 
 
-def test_the_ui_loop_refusing_a_callback_still_restores(index) -> None:
+def test_the_ui_loop_refusing_a_callback_still_restores(library) -> None:
     """حلقة الواجهة ترفض: العودة تُنفَّذ مباشرة بدل أن تبقى النافذة مخفية."""
     page = FakePage()
     page.window = SimpleNamespace(visible=True)
@@ -311,7 +282,7 @@ def test_the_ui_loop_refusing_a_callback_still_restores(index) -> None:
     layout = capture.Layout([capture.Monitor(0, 0, 1200, 850)])
     flow = CaptureFlow(
         page,
-        index,
+        library,
         on_pick=lambda _rel: None,
         on_ui=refuse,
         toast=lambda *_: None,
@@ -322,30 +293,17 @@ def test_the_ui_loop_refusing_a_callback_still_restores(index) -> None:
     assert page.window.visible is True
 
 
-def test_indexing_refuses_before_anything_is_hidden(index) -> None:
-    flow, page, toasts = make_flow(index, select=lambda: (1, 1, 99, 99), indexing=lambda: True)
-    run(flow)
-    assert page.window.visible is True
-    assert toasts[0][0] == capture.CaptureError("indexing").message
-
-
-def test_the_log_gets_a_closing_line_on_every_path(index, tmp_path) -> None:
+def test_the_log_gets_a_closing_line_on_every_path(library, tmp_path) -> None:
     import recorder
 
     log = recorder.Recorder(tmp_path / "capture.log")
-    flow, _page, _ = make_flow(index, select=lambda: None, recorder=log)
+    flow, _page, _ = make_flow(library, select=lambda: None, recorder=log)
     run(flow)
     text = (tmp_path / "capture.log").read_text(encoding="utf-8")
     assert "capture_closed" in text
     assert "log: written" in text
 
 
-@pytest.mark.parametrize(("share", "text"), [(1.0, "الصورة كاملة"), (0.5, "50%"), (0.25, "25%")])
-def test_the_share_is_written_in_words(share: float, text: str) -> None:
-    assert share_text(share) == text
-
-
-# ---- المحدِّد: كما في برنامجه -------------------------------------------------
 def test_normalise_orders_the_corners_and_rejects_a_speck() -> None:
     assert selector.normalise((300, 200), (100, 50)) == (100, 50, 300, 200)
     assert selector.normalise((10, 10), (12, 12)) is None

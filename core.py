@@ -1081,17 +1081,25 @@ def colour_signature_with_reason(
     try:
         with open_photo(path) as handle, Image.open(handle) as image:
             image.draft("RGB", (64, 64))
-            small = image.convert("RGB").resize(
-                (grid, grid), Image.Resampling.BOX
-            )
-            cells = [
-                cast(tuple[int, int, int], small.getpixel((column, row)))
-                for row in range(grid)
-                for column in range(grid)
-            ]
+            picture = image.convert("RGB")
     except Exception as error:
         return None, f"{type(error).__name__}: {error}"
-    return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells), ""
+    return colour_signature_of(picture, grid), ""
+
+
+def colour_signature_of(image: Image.Image, grid: int = COLOUR_GRID) -> bytes:
+    """بصمة لونية لصورة في الذاكرة، بنفس شبكة المخزّنة بلا فرق.
+
+    الالتقاط لا يملك مسار ملف، وبصمته يجب أن تُقاس بالمقياس نفسه الذي تقرأه
+    المكتبة، وإلا صار للون مقياسان يختلفان بلا أن يظهر ذلك في الشاشة.
+    """
+    small = image.convert("RGB").resize((grid, grid), Image.Resampling.BOX)
+    cells = [
+        cast(tuple[int, int, int], small.getpixel((column, row)))
+        for row in range(grid)
+        for column in range(grid)
+    ]
+    return b"".join(_lab_bytes(_lab_of(cell)) for cell in cells)
 
 
 def is_transient_index_error(message: str) -> bool:
@@ -2080,12 +2088,38 @@ class Library:
         base = self.colour_of(rel_path)
         if base is None:
             return []
+        return self.colour_neighbours(
+            base, threshold=threshold, limit=limit, exclude=rel_path
+        )
+
+    def colour_neighbours(
+        self,
+        signature: bytes | None,
+        *,
+        threshold: float = COLOUR_THRESHOLD_DEFAULT,
+        limit: int = 24,
+        exclude: str | None = None,
+    ) -> list[tuple[str, float]]:
+        """الصور الأقرب لوناً لبصمة، الأقرب أولاً.
+
+        الدالة الواحدة التي يقرأها قسم «أقرب الصور لوناً» في التفاصيل والبحث
+        بالالتقاط معاً: مقياس واحد، فلا تفترق القائمتان بلا أن يظهر ذلك.
+        """
+        if signature is None:
+            return []
+        if exclude is None:
+            rows = self.conn.execute(
+                "SELECT rel_path, colour FROM items WHERE colour IS NOT NULL"
+            )
+        else:
+            rows = self.conn.execute(
+                "SELECT rel_path, colour FROM items"
+                " WHERE colour IS NOT NULL AND rel_path != ?",
+                (exclude,),
+            )
         scored: list[tuple[str, float]] = []
-        for row in self.conn.execute(
-            "SELECT rel_path, colour FROM items WHERE colour IS NOT NULL AND rel_path != ?",
-            (rel_path,),
-        ):
-            distance = colour_distance(base, row["colour"])
+        for row in rows:
+            distance = colour_distance(signature, row["colour"])
             if distance <= threshold:
                 scored.append((row["rel_path"], distance))
         scored.sort(key=lambda pair: pair[1])

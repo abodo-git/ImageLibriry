@@ -9,13 +9,12 @@ from PIL import Image
 
 import core
 from core import (
-    COLOUR_THRESHOLD_MAX,
-    COLOUR_THRESHOLD_MIN,
     Entry,
     format_date_ltr,
     photo_count,
     picture_source,
 )
+from ui import colour_list
 from ui.base import ScreenBase, failure_text
 from ui.theme import (
     BORDER,
@@ -25,11 +24,6 @@ from ui.theme import (
     TEXT,
 )
 from ui.zoom import ZoomPane, scroll_delta_y, scroll_position
-
-# ما يقيسه الرقم وما لا يقيسه: جملة واحدة، بلا اعتذار وبلا شرح طويل.
-COLOUR_MEANING = (
-    "الرقم مسافة لونية: أصغرها أقرب. والنسخة تُثبت بالبصمة الكاملة لا باللون."
-)
 
 
 class DetailScreen(ZoomPane, ScreenBase):
@@ -730,115 +724,46 @@ class DetailScreen(ZoomPane, ScreenBase):
         تماماً. لا شيء هنا يُحدَّد تلقائياً، ولا زر جماعي يصل إليه.
         """
         threshold = self._colour_threshold_value()
-        found = self.library.similar_by_colour(
-            entry.rel_path, threshold=threshold, limit=12
+        pending = self.library.colour_of(entry.rel_path) is None
+        found = (
+            []
+            if pending
+            else self.library.similar_by_colour(
+                entry.rel_path, threshold=threshold, limit=12
+            )
         )
-        chips = [
-            self._similar_chip(other, distance)
+        return [
+            ft.Divider(height=1, color=BORDER),
+            *colour_list.colour_panel(
+                self._colour_items(found),
+                threshold=threshold,
+                on_open=self._open_colour_item,
+                on_threshold=self._set_colour_threshold,
+                pending=pending,
+            ),
+        ]
+
+    def _colour_items(self, found: list[tuple[str, float]]) -> list[colour_list.ColourItem]:
+        """يحوّل ما أعاده البحث إلى ما يُعرض: الاسم والمصغرة والمسافة."""
+        return [
+            colour_list.ColourItem(member, other.name, picture_source(other), distance)
             for member, distance in found
             for other in [self.library.entries.get(member)]
             if other is not None
         ]
-        if self.library.colour_of(entry.rel_path) is None:
-            heading = "أقرب الصور لوناً"
-            note = "لم تُحسب بصمة هذه الصورة بعد؛ تُحسب في الخلف وتظهر هنا بعدها."
-        elif not chips:
-            # صفر مجرّد يُقرأ عطلاً؛ «لا صورة داخل 10» يُقرأ قياساً.
-            heading = f"لا صورة داخل {threshold:.0f}"
-            note = COLOUR_MEANING
-        else:
-            heading = f"أقرب الصور لوناً ({photo_count(len(chips))})"
-            note = COLOUR_MEANING
-        return [
-            ft.Divider(height=1, color=BORDER),
-            ft.Row(
-                [
-                    ft.Icon(ft.Icons.PALETTE_OUTLINED, size=16, color=MUTED),
-                    ft.Text(
-                        heading,
-                        size=12,
-                        weight=ft.FontWeight.W_600,
-                        color=TEXT,
-                    ),
-                    ft.Container(expand=True),
-                    ft.Text("حد التشابه", size=11, color=MUTED),
-                    ft.Slider(
-                        min=COLOUR_THRESHOLD_MIN,
-                        max=COLOUR_THRESHOLD_MAX,
-                        divisions=int(COLOUR_THRESHOLD_MAX - COLOUR_THRESHOLD_MIN),
-                        value=threshold,
-                        label="{value}",
-                        width=180,
-                        on_change_end=self._set_colour_threshold,
-                    ),
-                    ft.Text(f"{threshold:.0f}", size=11, color=MUTED, width=22),
-                ],
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            ft.Text(note, size=11, color=MUTED),
-            # صف واحد يتمرر أفقياً: بطاقة التفاصيل تنمو مع كل سطر، وسطران
-            # من الصور يدفعان أزرار الحذف والنقل خارج الشاشة القصيرة.
-            *(
-                [ft.Row(chips, spacing=8, height=52, scroll=ft.ScrollMode.AUTO)]
-                if chips
-                else []
-            ),
-        ]
 
-    def _similar_chip(self, other: Entry, distance: float) -> ft.Control:
-        """صورة قريبة في اللون: تُفتح عند الضغط، ولا تُحدَّد بشيء."""
-        source = picture_source(other)
-        return ft.Container(
-            on_click=lambda _event, item=other: self.show_detail(item),
-            tooltip=f"المسافة اللونية {distance:.1f}",
-            bgcolor="#F8FAFC",
-            border=ft.Border.all(1, BORDER),
-            border_radius=10,
-            padding=ft.Padding.symmetric(horizontal=8, vertical=6),
-            content=ft.Row(
-                [
-                    ft.Container(
-                        width=34,
-                        height=34,
-                        border_radius=8,
-                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                        image=ft.DecorationImage(src=source, fit=ft.BoxFit.COVER),
-                    ),
-                    ft.Column(
-                        [
-                            ft.Text(
-                                other.name,
-                                size=11,
-                                color=TEXT,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                width=130,
-                            ),
-                            # الرقم مرئي لا في تلميح: 0.6 و9.4 ليسا الشيء نفسه.
-                            ft.Text(
-                                f"{distance:.1f}",
-                                size=10,
-                                color=MUTED,
-                                width=130,
-                            ),
-                        ],
-                        spacing=0,
-                        tight=True,
-                    ),
-                ],
-                spacing=6,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                tight=True,
-            ),
-        )
+    def _open_colour_item(self, rel_path: str) -> None:
+        other = self.library.entries.get(rel_path)
+        if other is not None:
+            self.show_detail(other)
 
-    def _set_colour_threshold(self, event) -> None:
+    def _set_colour_threshold(self, value: float) -> None:
         """الحد يراه المستخدم ويغيّره: الرقم ليس قراري أنا.
 
         التغيير هنا مؤقت ويُنسى حين يُغيَّر الإعداد، ولا يُكتب في الإعداد: رقم
         كل الصور يُغيَّر من مكان واحد يقوله للمستخدم إنه رقم كل الصور.
         """
-        self._threshold_override = float(event.control.value)
+        self._threshold_override = float(value)
         self._threshold_override_at = self.library.colour_threshold()
         if self.current is not None:
             self.show_detail(self.current)
@@ -892,63 +817,43 @@ class DetailScreen(ZoomPane, ScreenBase):
         ليُختار عنه: مربع اختيار واحد هنا يجعل «يشبه» و«نسخة» صفاً واحداً.
         """
         threshold = self._colour_threshold_value()
-        found = self.library.similar_by_colour(
-            entry.rel_path, threshold=threshold, limit=8
+        pending = self.library.colour_of(entry.rel_path) is None
+        found = (
+            []
+            if pending
+            else self.library.similar_by_colour(
+                entry.rel_path, threshold=threshold, limit=8
+            )
         )
-        chips = [
-            self._similar_chip(other, distance)
-            for member, distance in found
-            for other in [self.library.entries.get(member)]
-            if other is not None
-        ]
+        items = self._colour_items(found)
         # بلا بصمة لا يعني «لا شيء يشبهها»: يعني أن المقارنة لم تحدث بعد.
         # إخفاء القسم كله كان يُقرأ «لا يوجد»، وهو كلام عن صورة لم تُقَس.
-        pending = self.library.colour_of(entry.rel_path) is None
-        if not chips and not pending:
+        if not items and not pending:
             return []
-        heading = (
-            "أقرب الصور لوناً"
-            if pending
-            else f"أقرب الصور لوناً ({photo_count(len(chips))})"
+        note = (
+            "للعلم فقط: لا مربع اختيار هنا، والربط يبقى لما تختاره أنت.\n"
+            + colour_list.COLOUR_MEANING
         )
-        lines: list[ft.Control] = [
-            ft.Row(
-                [
-                    ft.Icon(ft.Icons.PALETTE_OUTLINED, size=14, color=MUTED),
-                    ft.Text(
-                        heading,
-                        size=11,
-                        weight=ft.FontWeight.W_600,
-                        color=TEXT,
-                    ),
-                ],
-                spacing=6,
-            )
-        ]
-        if pending:
-            lines.append(
-                ft.Text(
-                    "لم تُحسب بصمة هذه الصورة بعد؛ تُحسب في الخلف وتظهر هنا بعدها.",
-                    size=10,
-                    color=MUTED,
-                )
-            )
-        else:
-            lines.append(
-                ft.Text(
-                    "للعلم فقط: لا مربع اختيار هنا، والربط يبقى لما تختاره أنت.",
-                    size=10,
-                    color=MUTED,
-                )
-            )
-            lines.append(ft.Text(COLOUR_MEANING, size=10, color=MUTED))
-            lines.append(ft.Row(chips, wrap=True, spacing=8, run_spacing=8))
         return [
             ft.Container(
                 bgcolor="#F1F5F9",
                 border_radius=12,
                 padding=10,
-                content=ft.Column(lines, spacing=6, tight=True),
+                content=ft.Column(
+                    colour_list.colour_panel(
+                        items,
+                        threshold=threshold,
+                        on_open=self._open_colour_item,
+                        pending=pending,
+                        slider=False,
+                        wrap=True,
+                        icon_size=14,
+                        title_size=11,
+                        note=note,
+                    ),
+                    spacing=6,
+                    tight=True,
+                ),
             )
         ]
 

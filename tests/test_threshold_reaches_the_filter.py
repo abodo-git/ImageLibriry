@@ -115,7 +115,7 @@ def test_a_threshold_changed_in_settings_beats_one_set_in_the_window(tmp_path: P
         assert any("أقرب الصور لوناً" in line for line in texts(app.root.content))
 
         # ثم من شريط النافذة: تعديل مؤقت يستبعد الجار
-        app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=6.0)))
+        app._set_colour_threshold(6.0)
         shown = texts(app.root.content)
         assert any("لا صورة داخل 6" in line for line in shown), shown
 
@@ -141,7 +141,7 @@ def test_the_window_slider_does_not_write_the_stored_default(tmp_path: Path) -> 
     try:
         entry = entry_of(library, "d/2026-09-01_101010.jpg")
         app.show_detail(entry)
-        app._set_colour_threshold(SimpleNamespace(control=SimpleNamespace(value=6.0)))
+        app._set_colour_threshold(6.0)
 
         assert library.colour_threshold() == 10.0, "تعديل النافذة كتب في رقم كل الصور"
     finally:

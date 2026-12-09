@@ -13,13 +13,13 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from PIL import Image
 
+import core
 import tiles
 
 # أصغر منطقة تُبحث: أصغر من ذلك لا تحمل تفصيلاً يكفي للتمييز.
@@ -274,22 +274,6 @@ def monitors() -> Layout:
     return Layout([Monitor(0, 0, 1280, 720, 1.0, True)])
 
 
-def snap_candidates(rect: Rect) -> list[tuple[float, Rect]]:
-    """المنطقة نفسها عند كل مقاس بلاطة، مقتطعة من وسطها.
-
-    السحب اليدوي لا يطابق حدّ بلاطة أبداً، فأقرب مقاس هو ما يُبحث به فعلاً،
-    والواجهة ترسم المستطيل المقتطع ليرى المستخدم ما طابقه لا ما رسمه.
-    """
-    found: list[tuple[float, Rect]] = []
-    for fraction in tiles.LEVELS:
-        width = max(1, round(rect.width * fraction))
-        height = max(1, round(rect.height * fraction))
-        left = rect.left + (rect.width - width) // 2
-        top = rect.top + (rect.height - height) // 2
-        found.append((fraction, Rect(left, top, width, height)))
-    return found
-
-
 class WindowRect(NamedTuple):
     """مستطيل بوحدات النافذة: كسور، لأن القسمة على المعامل لا تعطي أعداداً صحيحة."""
 
@@ -537,107 +521,49 @@ def read_pointer() -> tuple[int, int, bool] | None:
     return _read_pointer_x11()
 
 
-class Outcome(NamedTuple):
-    """نتيجة محاولة التقاط: الحالة، والمطابقات، والرسالة إن أخفقنا.
+class ColourOutcome(NamedTuple):
+    """نتيجة التقاط لوني: الحالة، والمطابقات (مسار، مسافة)، والرسالة إن أخفقنا.
 
-    rect هو ما بحث به البرنامج فعلاً: المنطقة بعد التقريب إلى أقرب مقاس
-    بلاطة، لا المستطيل الذي رسمه المستخدم.
+    لا مستويات ولا بلاطات ولا تحقق يفتح الأصل: الالتقاط يُصغَّر إلى البصمة
+    اللونية وحدها، فما في القائمة معروف قبل أن تُفتح أي صورة.
     """
 
     state: str
     rect: Rect | None
-    matches: list[tiles.RegionMatch]
-    message: str
-    level: float | None = None
-    stopped: bool = False
+    matches: list[tuple[str, float]]
+    message: str = ""
 
 
-def capture_and_search(
+def capture_colour(
     layout: Layout,
     rect: Rect,
-    index: tiles.TileIndex,
+    library: Any,
     *,
-    grabber: Callable[[Rect], Image.Image] | None = None,
-    indexing: bool = False,
+    threshold: float = core.COLOUR_THRESHOLD_DEFAULT,
     limit: int = 24,
-    verify_batch: int = tiles.VERIFY_BATCH,
-    verify_originals: bool = False,
-    budget_seconds: float = 0.0,
-    progress: Callable[[str, int, int], None] | None = None,
-    should_stop: Callable[[], bool] | None = None,
-    stats: dict[str, Any] | None = None,
-) -> Outcome:
-    """المسار كاملاً: التقاط، رفض ما لا يُبحث، بحث، نتيجة.
+    grabber: Callable[[Rect], Image.Image] | None = None,
+) -> ColourOutcome:
+    """الالتقاط كما هو، ثم البحث اللوني نفسه الذي في التفاصيل.
 
-    الترتيب مقصود: الفهرس أولاً (فالبحث فيه بلا معنى وهو يُبنى)، ثم التصوير،
-    ثم الرفض الرخيص، ثم المسح الغالي.
+    الرفض هنا رخيص وواضح: منطقة أصغر من أن تُقرأ، أو شاشة تعذّرت. ولا يُرفض
+    اللون الواحد كما كان يُرفض في البصمة القديمة: البصمة كانت تبحث عن نسيج
+    فلا شيء فيها لصورة بلون واحد، أما اللون فهو ما يُسأل عنه هنا، وجدار أحمر
+    سؤال مشروع. ولا شيء يفتح صورة من المكتبة، فلا حدّ دفعات ولا ميزانية وقت.
     """
-    if indexing:
-        return Outcome("indexing", rect, [], CaptureError("indexing").message)
     clamped = layout.clamp(rect)
     if clamped.width < MIN_REGION or clamped.height < MIN_REGION:
-        return Outcome("too_small", clamped, [], CaptureError("too_small").message)
+        return ColourOutcome("too_small", clamped, [], CaptureError("too_small").message)
     try:
         image = grab(clamped, grabber)
-        check_region(image, clamped)
     except CaptureError as error:
-        return Outcome(error.reason, clamped, [], error.message)
-
-    pieces: list[Image.Image] = []
-    rects: list[Rect] = []
-    for _fraction, sub in snap_candidates(clamped):
-        if sub.width < MIN_REGION or sub.height < MIN_REGION:
-            continue
-        piece = image.crop(
-            (
-                sub.left - clamped.left,
-                sub.top - clamped.top,
-                sub.right - clamped.left,
-                sub.bottom - clamped.top,
-            )
+        return ColourOutcome(error.reason, clamped, [], error.message)
+    if image.size[0] < MIN_REGION or image.size[1] < MIN_REGION:
+        detail = f"{image.size[0]}x{image.size[1]}"
+        return ColourOutcome(
+            "too_small", clamped, [], CaptureError("too_small", detail).message
         )
-        if tiles.region_is_flat(piece):
-            continue
-        pieces.append(piece)
-        rects.append(sub)
-    if not pieces:
-        return Outcome("flat", clamped, [], CaptureError("flat").message)
-
-    deadline = time.monotonic() + budget_seconds if budget_seconds > 0 else None
-
-    def stop_now() -> bool:
-        """الإيقاف: طلب المستخدم أولاً، ثم انتهاء الوقت المحدّد.
-
-        الوقت المحدّد يفوز على الدفعة: من كتب حدّاً زمنياً أراد ذلك الحدّ،
-        فيُقال في النافذة إنه توقف بالوقت لا أن البحث انتهى.
-        """
-        if should_stop is not None and should_stop():
-            if stats is not None:
-                stats["stopped_by"] = "user"
-            return True
-        if deadline is not None and time.monotonic() >= deadline:
-            if stats is not None:
-                stats["stopped_by"] = "time"
-            return True
-        return False
-
-    found = index.search_many(
-        pieces,
-        limit=limit,
-        verify_batch=verify_batch,
-        originals=verify_originals,
-        progress=progress,
-        should_stop=stop_now,
-        stats=stats,
-    )
-    stopped = bool((stats or {}).get("stopped"))
+    signature = core.colour_signature_of(image)
+    found = library.colour_neighbours(signature, threshold=threshold, limit=limit)
     if not found:
-        if stopped:
-            return Outcome(
-                "stopped", clamped, [], CaptureError("stopped").message, None, True
-            )
-        return Outcome("no_match", clamped, [], CaptureError("no_match").message)
-    best = found[0]
-    snapped = rects[best.query] if 0 <= best.query < len(rects) else clamped
-    level = tiles.LEVELS[best.level] if 0 <= best.level < len(tiles.LEVELS) else None
-    return Outcome("found", snapped, found, "", level, stopped)
+        return ColourOutcome("no_match", clamped, [], CaptureError("no_match").message)
+    return ColourOutcome("found", clamped, found, "")

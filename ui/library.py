@@ -14,7 +14,6 @@ import flet as ft
 
 import capture
 import recorder
-import tiles
 from core import (
     CategoryNode,
     Entry,
@@ -1420,16 +1419,13 @@ class LibraryScreen(ScreenBase):
         الطبقة الشفافة داخل Flet لم تستقبل الفأر على ويندوز (ألفا صفر يمرّر
         الفأر إلى ما تحته)، فصار الاختيار بنافذة tk كبرنامجه الذي يعمل عنده.
         """
-        index = self.tile_index or tiles.TileIndex(self.library)
-        self.tile_index = index
         flow = CaptureFlow(
             self.page,
-            index,
+            self.library,
             on_pick=self._on_capture_pick,
             on_ui=self.on_ui_thread,
             toast=lambda message, error: self._toast(message, error=error),
             recorder=recorder.Recorder(),
-            indexing=lambda: bool(getattr(self, "tile_indexing", False)),
             dpi_mode=capture.AWARENESS_MODE,
             opened_at=time.monotonic(),
         )
