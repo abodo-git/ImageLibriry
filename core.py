@@ -82,6 +82,8 @@ def _app_dir() -> Path:
 BASE_DIR = _app_dir()
 
 SETTINGS_APP_NAME = "ImageLibriry"
+# نسخة البرنامج كما تُبنى: تُقرأ في سجل اختبار الأداء.
+APP_VERSION = "0.1.45"
 
 def settings_file() -> Path:
     """ملف إعدادات المستخدم، خارج المكتبة عمداً.

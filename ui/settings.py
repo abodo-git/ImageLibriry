@@ -10,13 +10,17 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 import flet as ft
 
+import selftest
 from core import (
     COLOUR_GRID,
     COLOUR_GRIDS,
@@ -29,13 +33,14 @@ from core import (
     photo_count,
     preview_count,
     resolve_library_root,
+    result_count,
     save_library_root,
     settings_file,
 )
 from thumbs import ThumbWorker
 from ui.base import ScreenBase, failure_text
 from ui.labels import size_label
-from ui.theme import ACCENT, DANGER, MUTED, TEXT
+from ui.theme import ACCENT, BORDER, DANGER, MUTED, TEXT
 
 # أقل مدة بين تحديثي عدد إعادة القراءة: العدد يتغيّر مع كل صورة
 RESCAN_STATUS_MS = 150
@@ -137,6 +142,7 @@ class SettingsScreen(ScreenBase):
             )
         )
         lines.extend(self._colour_section())
+        lines.extend(self._selftest_section())
         lines.append(
             ft.Text(f"يُحفظ اختيارك في: {settings_file()}", size=11, color=MUTED)
         )
@@ -193,6 +199,121 @@ class SettingsScreen(ScreenBase):
                 actions=actions,
             )
         )
+
+    # ---- اختبار الأداء ---------------------------------------------------
+    def _selftest_section(self) -> list[ft.Control]:
+        """زر واحد يكتب سجلاً يُرسَل: قراءة فقط، ومكانه هنا لأنه صيانة لا عمل."""
+        status = ft.Text("لم يبدأ بعد.", size=11, color=MUTED)
+        path_field = ft.TextField(
+            value="", read_only=True, dense=True, text_size=11, visible=False
+        )
+        start = ft.FilledButton(
+            "ابدأ اختبار الأداء", icon=ft.Icons.SPEED, on_click=self._start_selftest
+        )
+        stop = ft.TextButton(
+            "إيقاف",
+            icon=ft.Icons.STOP_CIRCLE_OUTLINED,
+            visible=False,
+            on_click=self._stop_selftest,
+        )
+        copy = ft.TextButton(
+            "نسخ المسار",
+            icon=ft.Icons.CONTENT_COPY,
+            visible=False,
+            on_click=self._copy_log_path,
+        )
+        open_dir = ft.TextButton(
+            "فتح مجلد السجل",
+            icon=ft.Icons.FOLDER_OPEN_OUTLINED,
+            visible=False,
+            on_click=self._open_log_folder,
+        )
+        self._selftest_controls = (status, path_field, start, stop, copy, open_dir)
+        return [
+            ft.Divider(height=1, color=BORDER),
+            ft.Text("اختبار الأداء", size=12, weight=ft.FontWeight.W_600, color=TEXT),
+            ft.Text(
+                "جولة قراءة فقط على مكتبتك: تفتح الفهرس، وتمشي على المجلد، وتقرأ "
+                "مصغّرات، وتبحث، وتجمع المكرر، وتقارن لوناً. لا تلمس صورك ولا "
+                "تكتب فيها، وتكتب سجلاً واحداً ترسله.",
+                size=11,
+                color=MUTED,
+            ),
+            ft.Row([start, stop, copy, open_dir], spacing=6),
+            status,
+            path_field,
+        ]
+
+    def _start_selftest(self, _event: ft.ControlEvent | None = None) -> None:
+        running = getattr(self, "_selftest_thread", None)
+        if running is not None and running.is_alive():
+            return
+        status, path_field, start, stop, _copy, _open_dir = self._selftest_controls
+        self._selftest_stop = threading.Event()
+        status.value = "جارٍ الاختبار…"
+        start.disabled = True
+        stop.visible = True
+        path_field.visible = False
+        self.page.update()
+
+        def work() -> None:
+            test = selftest.SelfTest(self.library, should_stop=self._selftest_stop.is_set)
+            path = test.run()
+            self.on_ui_thread(lambda: self._selftest_done(test, path))
+
+        self._selftest_thread = threading.Thread(target=work, daemon=True)
+        self._selftest_thread.start()
+
+    def _stop_selftest(self, _event: ft.ControlEvent | None = None) -> None:
+        event = getattr(self, "_selftest_stop", None)
+        if event is not None:
+            event.set()
+
+    def _selftest_done(self, test: selftest.SelfTest, path: Path) -> None:
+        status, path_field, start, stop, copy, open_dir = self._selftest_controls
+        if test.log_error:
+            status.value = "تعذّرت كتابة السجل. جرّب مرة أخرى."
+        elif test.stopped:
+            status.value = "توقّف قبل النهاية، وما قِيس محفوظ في السجل."
+        else:
+            status.value = f"انتهى: {result_count(len(test.steps))} خطوات، والسجل جاهز."
+        path_field.value = str(path)
+        path_field.visible = not test.log_error
+        start.disabled = False
+        stop.visible = False
+        copy.visible = not test.log_error
+        open_dir.visible = not test.log_error
+        self.page.update()
+
+    def _copy_log_path(self, _event: ft.ControlEvent | None = None) -> None:
+        status, path_field, *_rest = self._selftest_controls
+        value = path_field.value or ""
+        clipboard = getattr(self, "_clipboard", None)
+        if clipboard is None:
+            clipboard = ft.Clipboard()
+            self._clipboard = clipboard
+            with contextlib.suppress(Exception):
+                self.page.services.append(clipboard)
+
+        async def copy() -> None:
+            try:
+                await clipboard.set(value)
+                status.value = "نُسخ المسار."
+            except Exception:
+                status.value = "حدّد المسار في المربع وانسخه بيدك."
+            self.page.update()
+
+        with contextlib.suppress(Exception):
+            self.page.run_task(copy)
+
+    def _open_log_folder(self, _event: ft.ControlEvent | None = None) -> None:
+        _status, path_field, *_rest = self._selftest_controls
+        folder = str(Path(path_field.value or "").parent)
+        with contextlib.suppress(Exception):
+            if sys.platform == "win32":
+                os.startfile(folder)  # noqa: S606 - فتح مجلد المستخدم
+            else:
+                subprocess.Popen(["xdg-open", folder])  # noqa: S603,S607
 
     def _colour_section(self) -> list[ft.Control]:
         """مقاس الشبكة والحد الافتراضي: رقمان يخصّان مكتبته لا الشيفرة."""
