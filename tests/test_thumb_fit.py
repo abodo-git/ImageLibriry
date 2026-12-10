@@ -206,7 +206,8 @@ def test_the_blur_card_shows_the_full_thumbnail(tmp_path: Path, monkeypatch) -> 
         assert fit is not None
         instance._card(entry)
         media = instance._card_slots[entry.rel_path][1]
-        assert str(media.picture.image.src).endswith(".fit.jpg"), (
+        shown = str(media.picture.image.src)
+        assert shown.endswith(".jpg") and ".fit" in shown, (
             "الوضع الكامل يعرض المربعة المقصوصة"
         )
         assert media.background.image.src == media.picture.image.src
@@ -222,8 +223,8 @@ def test_the_card_asks_the_worker_for_the_full_thumbnail(
     instance = open_app(library)
     try:
         entry = library.all_entries()[0]
-        fit = library.fit_thumbnail_path_for(entry.rel_path)
-        fit.unlink(missing_ok=True)
+        # الطريقة التي يعرفها الفهرس: لا ملف للمصغرة الكاملة، لا اسم ثابت بعينه
+        library._drop_fit(entry)
         instance._thumb_fit_value = library_module.THUMB_FIT_JUSTIFIED
         instance.thumbs.fit_wanted = True
         instance._card(entry, justified=True, size=(200.0, 150.0))

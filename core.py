@@ -1176,8 +1176,12 @@ def adjusted_picture(image: Image.Image, rotation: int, angle: float) -> Image.I
     """الصورة كما يراها المستخدم: اتجاه EXIF، ثم ربع دورة، ثم تسوية.
 
     التسوية تقصّ ما حول أكبر مستطيل داخلها، فلا تظهر مثلثات سوداء عند الأطراف،
-    والقص الذي يختاره المستخدم يأتي بعدها فيتجنّب ما فُقد. كل مسارات العرض
-    والتصدير تستخدم هذه الدالة، فلا يمكن أن تختلف المعاينة عن المصدَّر.
+    والقص الذي يختاره المستخدم يأتي بعدها فيتجنّب ما فُقد.
+
+    هذه هي الوصفة الوحيدة لصورة من سجل: المصغرة والبطاقة والمعاينة والمصغرة
+    الكاملة والتصدير تمرّ كلها من هنا. وأي مسار جديد يرسم صورة يمرّ منها ولا
+    يكتب وصفة ثانية - بناء المصغرة كان يمرّ من اتجاه EXIF وحده، فصار التدوير
+    يُكتب في الفهرس ولا يُرى على الشاشة، ويظهر في المصدَّر وحده.
     """
     picture = ImageOps.exif_transpose(image)
     steps = rotation % 4
@@ -4211,9 +4215,7 @@ class Library:
                 full = full.convert("RGB")
             output = self.fit_thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
-            full.save(output, "JPEG", quality=FIT_QUALITY, optimize=True)
-        self._write_fit_view(entry, full, output)
-        return output
+            return self._write_fit_view(entry, full, output)
 
     def _write_fit_view(self, entry: Entry, picture: Image.Image, fit: Path) -> Path:
         """نسخة عرض من المصغرة الكاملة، باسم يحمل بصمة محتواها.
@@ -4386,9 +4388,14 @@ class Library:
                 full = background
             else:
                 full = full.convert("RGB")
-            fit_output = self.fit_thumbnail_path_for(entry.rel_path)
+            # المصغرة الكاملة تُكتب من مكان واحد، باسم يحمل بصمة محتواها.
+            # كتابتها باسم ثابت هنا كانت تُبقي Flet يعرض النسخة القديمة بعد
+            # الدوران أو التسوية - وهو العطل نفسه الذي أُصلح للبطاقة.
+            self._drop_fit(entry)
             with contextlib.suppress(OSError):
-                full.save(fit_output, "JPEG", quality=FIT_QUALITY, optimize=True)
+                self._write_fit_view(
+                    entry, full, self.fit_thumbnail_path_for(entry.rel_path)
+                )
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output

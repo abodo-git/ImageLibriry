@@ -65,13 +65,21 @@ def test_the_fit_view_name_carries_its_content(library) -> None:
     assert after != before
 
 
-def test_the_stable_fit_file_is_rebuilt_not_left_stale(library) -> None:
-    """الملف الثابت نفسه (الذي يقرأه التحقق) يُعاد بناؤه، فلا يخدم بايتات قديمة."""
+def test_one_fit_file_per_photo_and_the_old_one_is_gone(library) -> None:
+    """ملف واحد للمصغرة الكاملة، باسم يحمل بصمته: لا اسم ثابت يخدم بايتات قديمة."""
     lib, entry = library
-    stable = lib.fit_thumbnail_path_for(entry.rel_path)
-    digest_before = _digest(stable)
+    before = lib.fit_thumbnail(entry)
+    assert before is not None
     lib.make_thumbnail(entry, (0.10, 0.10, 0.60, 0.60))
-    assert _digest(stable) != digest_before
+    after = lib.fit_thumbnail(entry)
+    assert after is not None and after != before
+    assert not before.exists(), "ملف العرض القديم بقي على القرص"
+    files = [
+        path
+        for path in after.parent.iterdir()
+        if path.is_file() and ".fit" in path.name
+    ]
+    assert files == [after], f"أكثر من ملف للمصغرة الكاملة: {files}"
 
 
 def test_the_crop_survives_a_restart_and_the_view_points_at_it(library) -> None:
