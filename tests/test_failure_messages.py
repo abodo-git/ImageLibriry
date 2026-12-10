@@ -210,3 +210,21 @@ def test_an_export_that_drops_exif_is_not_called_a_success(
     finally:
         instance.thumbs.stop()
         library.close()
+
+
+def test_an_unrecognised_error_is_never_english() -> None:
+    """نصّ النظام الإنجليزي لا يصل إلى الشاشة ولو لم يعرف البرنامج نوعه."""
+    from core import describe_io_error, failure_record
+
+    said = describe_io_error(ValueError("boom"))
+    assert not any("a" <= char.lower() <= "z" for char in said), said
+    assert "غير متوقع" in said
+    # والتفصيل في السجل بنوعه ونصّه، وإلا صار النوع الجديد لا يُعرف أبداً
+    assert failure_record(ValueError("boom")) == "ValueError: boom"
+
+
+def test_a_message_written_for_the_owner_passes_through() -> None:
+    """رسالة عربية مكتوبة في هذا المستودع أنفع من جملة عامة تُخفيها."""
+    from core import describe_io_error
+
+    assert describe_io_error(ValueError("اسم غير صالح")) == "اسم غير صالح"

@@ -1520,7 +1520,25 @@ def describe_io_error(error: BaseException) -> str:
         or "broken data stream" in text
     ):
         return "تعذّرت قراءة الصورة، فقد تكون تالفة أو لم يكتمل تنزيلها"
-    return str(error)
+    # استثناءات هذا المستودع تحمل رسالة عربية مكتوبة لصاحب المكتبة (مثل
+    # ``PhotoLeftAtNewPath`` التي تسمّي المسارين)، وهي أنفع من أي جملة عامة،
+    # فتمرّ كما هي. والعلامة: حرف عربي في النصّ - لا يوجد نصّ نظام عربي.
+    # وما لا حرف عربي فيه نصّ نظام لا يُقرأ، والتفصيل لا يضيع: هو في السجل
+    # بنوعه ونصّه (``failure_record``).
+    if any("\u0600" <= char <= "\u06ff" for char in str(error)):
+        return str(error)
+    return "خطأ غير متوقع لم يعرفه البرنامج"
+
+
+def failure_record(error: BaseException) -> str:
+    """ما يُكتب في السجل عن فشل: نوعه ونصّه، لا نصّه وحده.
+
+    النوع هو ما يجعل الجملة العامة قابلة للتشخيص: نوع جديد في السجل يعني
+    حالة ناقصة في ``describe_io_error``، لا حادثة فردية - ولولا كتابته لكان
+    كل خطأ جديد يصل إلى الشاشة بالجملة نفسها ولا يعلم أحد أن نوعاً جديداً
+    وُلد.
+    """
+    return f"{type(error).__name__}: {error}"
 
 
 def _is_corrupt_index(error: sqlite3.DatabaseError) -> bool:

@@ -16,7 +16,7 @@ import threading
 from collections import deque
 from collections.abc import Callable
 
-from core import Entry, Library, is_transient_index_error
+from core import Entry, Library, failure_record, is_transient_index_error
 
 
 class ThumbWorker:
@@ -101,7 +101,7 @@ class ThumbWorker:
         جملة عربية. لو صاغ العامل الجملة لصارت هي المحفوظة، ولضاع السبب الذي
         يعرفه القارئ ولا يعرفه المستخدم.
         """
-        raw = str(error) if error is not None else note
+        raw = failure_record(error) if error is not None else note
         if is_transient_index_error(raw):
             with self._lock:
                 if rel_path not in self._queued:
