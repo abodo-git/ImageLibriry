@@ -1445,6 +1445,12 @@ class IntegrityReport:
     # تُعدّ اتفاقاً، وإلا أعطى أول فحص على مكتبة قديمة درجة كاملة للصفوف التي
     # لم ينظر إليها.
     unmeasured: list[str] = field(default_factory=list)
+    # بقايا إعادة بناء انقطعت في منتصفها: المصغرة القديمة نُحّيت إلى
+    # ``<name>.rebuild`` والجديدة لم تُبنَ (انقطع التيار أو أُغلق البرنامج).
+    # الصفّ يشفى بإعادة بنائه، لأن الباني يستعيد البقية بدل أن يهملها، لكن
+    # الملف يبقى على القرص حتى يُعاد بناء ذلك الصفّ - فيُعدّ هنا حتى لا تصير
+    # بقايا لا يعرف بها أحد ولا يجدها شيء.
+    orphan_backups: list[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -1459,6 +1465,7 @@ class IntegrityReport:
             or self.stale_derived
             or self.stale_settings
             or self.unmeasured
+            or self.orphan_backups
         )
 
 
@@ -2682,8 +2689,14 @@ class Library:
                 # المشتقات تُقاس بعد التأكد من الأصل: مصغرة صورة غائبة ليست
                 # مشكلة مصغرة.
                 thumb = row["thumb"]
-                thumb_file = (self.root / thumb) if thumb else None
-                if thumb_file is None or not thumb_file.exists():
+                thumb_file = (
+                    (self.root / thumb) if thumb else self.thumbnail_path_for(rel_path)
+                )
+                # البقية تُقاس قبل المصغرة: صفّ انقطعت إعادة بنائه يفقد مصغرته
+                # ويترك ملفاً لا يعرف به غيره، فيُقال الاثنان لا أحدهما.
+                if thumb_file.with_name(thumb_file.name + ".rebuild").exists():
+                    report.orphan_backups.append(rel_path)
+                if thumb is None or not thumb_file.exists():
                     report.no_thumbnail.append(rel_path)
                     continue
                 card = row["card"]
@@ -2716,6 +2729,12 @@ class Library:
         """
         thumb = entry.thumb_path or self.thumbnail_path_for(entry.rel_path)
         backup = thumb.with_name(thumb.name + ".rebuild")
+        if not thumb.exists() and backup.exists():
+            # بقية إعادة بناء انقطعت: المصغرة القديمة هي هذا الملف، ولا شيء
+            # غيرها. تُستعاد أولاً فتصير هي القديمة التي تُنحّى وتُعاد عند
+            # الفشل، بدل أن يُبنى بجانبها ملف يتيم إلى الأبد.
+            with contextlib.suppress(OSError):
+                backup.replace(thumb)
         moved = False
         if thumb.exists():
             # النقل قد يفشل (مقفول أو قرص ممتلئ): عندها يُبنى فوق الملف

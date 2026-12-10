@@ -328,3 +328,59 @@ def test_a_failed_rebuild_leaves_the_old_thumbnail_in_place(
         assert entry.thumb_path == before
     finally:
         library.close()
+
+
+def test_an_interrupted_rebuild_is_counted_and_heals_on_the_next_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """بقايا إعادة بناء انقطعت: القديمة منحّاة، والجديدة لم تُبنَ قط."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        rel = "a/2026-09-01_101010.jpg"
+        entry = library.entries[rel]
+        thumb = entry.thumb_path
+        assert thumb is not None and thumb.exists()
+        bytes_before = thumb.read_bytes()
+        # الانقطاع نفسه: الملف القديم في مكان البقية، والمسار الذي يعرفه
+        # الفهرس خالٍ، فالصورة تُقرأ على أنها بلا مصغرة.
+        backup = thumb.with_name(thumb.name + ".rebuild")
+        thumb.replace(backup)
+
+        report = library.integrity_report()
+        assert report.orphan_backups == [rel]
+        assert rel in report.no_thumbnail
+        assert report.clean is False
+
+        # وإعادة البناء تستعيد البقية بدل أن تتجاهلها: لو فشل البناء بقيت
+        # الصورة بمصغرتها القديمة، لا بلا مصغرة.
+        def refuse(*_args, **_kwargs):
+            raise OSError(errno.ENOSPC, "القرص ممتلئ")
+
+        monkeypatch.setattr(Library, "ensure_thumbnail", refuse)
+        assert library.rebuild_thumbnail(entry) is False
+
+        assert thumb.exists() and thumb.read_bytes() == bytes_before
+        assert not backup.exists(), "بقية إعادة بناء بقيت على القرص بعد الشفاء"
+        assert library.integrity_report().orphan_backups == []
+    finally:
+        library.close()
+
+
+def test_a_rebuild_clears_a_leftover_beside_a_live_thumbnail(tmp_path: Path) -> None:
+    """بقية بجانب مصغرة قائمة تُعدّ، وتزول بإعادة البناء التالية."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        entry = library.entries["a/2026-09-01_101010.jpg"]
+        thumb = entry.thumb_path
+        assert thumb is not None and thumb.exists()
+        backup = thumb.with_name(thumb.name + ".rebuild")
+        backup.write_bytes(b"x")
+
+        assert library.integrity_report().orphan_backups == [entry.rel_path]
+
+        assert library.rebuild_thumbnail(entry) is True
+        assert thumb.exists()
+        assert not backup.exists()
+        assert library.integrity_report().orphan_backups == []
+    finally:
+        library.close()

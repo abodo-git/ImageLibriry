@@ -213,9 +213,10 @@ class SettingsScreen(ScreenBase):
             "افحص المكتبة", icon=ft.Icons.FACT_CHECK_OUTLINED, on_click=self._start_integrity
         )
         # إعادة البناء لا تظهر إلا حين يقول الفحص إن هناك ما لم يُقس أو ما
-        # بُنيت مصغرته بإعدادات قديمة: زر دائم يوهم بعمل دائم.
+        # بُنيت مصغرته بإعدادات قديمة أو صفّاً انقطعت إعادة بنائه: زر دائم
+        # يوهم بعمل دائم.
         rebuild = ft.TextButton(
-            "أعِد بناء المصغرات التي لم تُقس",
+            "أعِد بناء المصغرات التي لم تُقس أو تحتاج إعادة بناء",
             icon=ft.Icons.REFRESH,
             visible=False,
             on_click=self._start_rebuild,
@@ -264,7 +265,9 @@ class SettingsScreen(ScreenBase):
             self.page.update()
             return
         status.value = integrity_sentence(report)
-        rebuild.visible = bool(report.unmeasured or report.stale_settings)
+        rebuild.visible = bool(
+            report.unmeasured or report.stale_settings or report.orphan_backups
+        )
         self.page.update()
 
     def _start_rebuild(self, _event: ft.ControlEvent | None = None) -> None:
@@ -283,7 +286,13 @@ class SettingsScreen(ScreenBase):
         def work() -> None:
             try:
                 report = self.library.integrity_report()
-                targets = list(report.unmeasured) + list(report.stale_settings)
+                targets = list(
+                    dict.fromkeys(
+                        list(report.unmeasured)
+                        + list(report.stale_settings)
+                        + list(report.orphan_backups)
+                    )
+                )
                 built = 0
                 for rel_path in targets:
                     entry = self.library.entries.get(rel_path)
@@ -310,7 +319,9 @@ class SettingsScreen(ScreenBase):
             self.page.update()
             return
         status.value = f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}."
-        rebuild.visible = bool(report.unmeasured or report.stale_settings)
+        rebuild.visible = bool(
+            report.unmeasured or report.stale_settings or report.orphan_backups
+        )
         self.page.update()
 
     # ---- اختبار الأداء ---------------------------------------------------

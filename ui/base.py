@@ -100,6 +100,11 @@ def integrity_sentence(report) -> str:
             f"{photo_count(len(report.unmeasured))} لم تُقس مصغرتها بعد"
             f" (تُقاس عند بنائها من جديد)"
         )
+    if report.orphan_backups:
+        parts.append(
+            f"{photo_count(len(report.orphan_backups))} بقايا إعادة بناء لم تكتمل،"
+            f" أوّلها «{report.orphan_backups[0]}»"
+        )
     if report.lost_folders:
         parts.append(
             f"تعذّرت قراءة {photo_count(len(report.lost_folders))} من المجلدات،"
