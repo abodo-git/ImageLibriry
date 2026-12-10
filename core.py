@@ -1391,6 +1391,40 @@ class ScanReport:
     trouble: str = ""
 
 
+@dataclass
+class IntegrityReport:
+    """ما يقوله الفهرس وما يقوله القرص، بلا إصلاح.
+
+    يفترق الاثنان حين يُنقل ملف أو يُحذف من خارج البرنامج، أو حين يفشل نقل
+    نصفه: صفّ بلا ملف، أو ملف بلا صفّ. التقرير يعدّ الحالتين ويسمّي أوّلهما،
+    ولا يصلح شيئاً - الإصلاح يحتاج قرار إنسان (أي النسختين الصحيحة، وهل يُعاد
+    الصفّ أم يُحذف)، وإصلاح يخمّن يمحو اسم صورة وقصّها ودورانها.
+    """
+
+    # صفوف سليمة في الفهرس: ما تتوقّعه المكتبة على القرص.
+    rows: int = 0
+    # صفوف سليمة لا ملف لها على القرص: الصورة اختفت من تحت الفهرس.
+    missing: list[str] = field(default_factory=list)
+    # صفوف سبق أن عرف الفهرس أن ملفها غائب (status='missing').
+    known_missing: list[str] = field(default_factory=list)
+    # ملفات صور في Data لا صفّ لها: ستُضاف صوراً جديدة بلا تعديلاتها.
+    untracked: list[str] = field(default_factory=list)
+    # صفوف في السلة لا ملف لها فيها: لا يمكن استرجاعها.
+    missing_in_trash: list[str] = field(default_factory=list)
+    # مجلدات تعذّرت قراءتها، فما فيها لم يُقارَن ولم يُدّعَ عنه شيء.
+    lost_folders: list[str] = field(default_factory=list)
+
+    @property
+    def clean(self) -> bool:
+        """هل اتفق الاثنان؟ المجلدات التي تعذّرت قراءتها لا تُعدّ اتفاقاً."""
+        return not (
+            self.missing
+            or self.untracked
+            or self.missing_in_trash
+            or self.lost_folders
+        )
+
+
 def is_disk_full(error: BaseException) -> bool:
     """هل الفشل سببه امتلاء القرص؟ يوقف الدفعة بدل تكرار المحاولة عليها."""
     if getattr(error, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", None)):
@@ -2566,6 +2600,37 @@ class Library:
                 continue
         self._dirs = sorted(dirs)
         return found
+
+    def integrity_report(self) -> IntegrityReport:
+        """يقارن الفهرس بالقرص في الاتجاهين: صفوف بلا ملف، وملفات بلا صفّ.
+
+        يمشي على القرص بالدالة نفسها التي يمشي بها الفحص، فتعريف «ملف تتتبّعه
+        المكتبة» واحد: صورة بامتداد معروف، وليست نسخة صدّرها المستخدم بيده.
+        والقراءة في لقطة واحدة، فلا يقول التقرير شيئاً عن حالة لم توجد.
+        """
+        report = IntegrityReport()
+        with self._read_snapshot() as conn:
+            rows = conn.execute(
+                "SELECT rel_path, status, trash_path FROM items ORDER BY rel_path"
+            ).fetchall()
+        on_disk = self._walk(report.lost_folders)
+        known: set[str] = set()
+        for row in rows:
+            rel_path = row["rel_path"]
+            known.add(rel_path)
+            status = row["status"]
+            if status == "trashed":
+                trash_path = row["trash_path"]
+                if not trash_path or not (self.root / trash_path).exists():
+                    report.missing_in_trash.append(rel_path)
+            elif status == "missing":
+                report.known_missing.append(rel_path)
+            elif status == "ok":
+                report.rows += 1
+                if rel_path not in on_disk:
+                    report.missing.append(rel_path)
+        report.untracked = sorted(set(on_disk) - known)
+        return report
 
     def scan(
         self,

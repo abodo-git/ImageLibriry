@@ -37,7 +37,7 @@ from core import (
     settings_file,
 )
 from thumbs import ThumbWorker
-from ui.base import ScreenBase, failure_text
+from ui.base import ScreenBase, failure_text, integrity_sentence
 from ui.labels import size_label
 from ui.theme import ACCENT, BORDER, DANGER, MUTED, TEXT
 
@@ -141,6 +141,7 @@ class SettingsScreen(ScreenBase):
             )
         )
         lines.extend(self._colour_section())
+        lines.extend(self._integrity_section())
         lines.extend(self._selftest_section())
         lines.append(
             ft.Text(f"يُحفظ اختيارك في: {settings_file()}", size=11, color=MUTED)
@@ -198,6 +199,63 @@ class SettingsScreen(ScreenBase):
                 actions=actions,
             )
         )
+
+    # ---- سلامة المكتبة ---------------------------------------------------
+    def _integrity_section(self) -> list[ft.Control]:
+        """سؤال واحد: هل يقول الفهرس ما يقوله القرص؟
+
+        المكان هنا لأنها صيانة لا عمل. والفحص لا يصلح شيئاً عن قصد: صفٌّ بلا
+        ملف وملفٌ بلا صفّ كلاهما يحتاج قرار من يملك الصور - أي النسختين
+        الصحيحة، وهل يُعاد الصفّ أم يُحذف - وإصلاح يخمّن يمحو اسماً وقصّاً.
+        """
+        status = ft.Text("لم يُفحص بعد.", size=11, color=MUTED)
+        start = ft.FilledButton(
+            "افحص المكتبة", icon=ft.Icons.FACT_CHECK_OUTLINED, on_click=self._start_integrity
+        )
+        self._integrity_controls = (status, start)
+        return [
+            ft.Divider(height=1, color=BORDER),
+            ft.Text("سلامة المكتبة", size=12, weight=ft.FontWeight.W_600, color=TEXT),
+            ft.Text(
+                "يقارن الفهرس بما على القرص في الاتجاهين: صور في الفهرس لا ملف "
+                "لها، وملفات في المجلد لا صفّ لها. لا يصلح شيئاً ولا يمسّ صورة.",
+                size=11,
+                color=MUTED,
+            ),
+            ft.Row([start], spacing=6),
+            status,
+        ]
+
+    def _start_integrity(self, _event: ft.ControlEvent | None = None) -> None:
+        running = getattr(self, "_integrity_thread", None)
+        if running is not None and running.is_alive():
+            return
+        status, start = self._integrity_controls
+        status.value = "جارٍ الفحص…"
+        start.disabled = True
+        self.page.update()
+
+        def work() -> None:
+            try:
+                report = self.library.integrity_report()
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب لا يُبتلع
+                message = failure_text("فحص المكتبة", exc)
+                self.on_ui_thread(lambda: self._integrity_done(None, message))
+                return
+            self.on_ui_thread(lambda: self._integrity_done(report, ""))
+
+        self._integrity_thread = threading.Thread(target=work, daemon=True)
+        self._integrity_thread.start()
+
+    def _integrity_done(self, report, error: str) -> None:
+        status, start = self._integrity_controls
+        start.disabled = False
+        if report is None:
+            status.value = error or "تعذّر الفحص."
+            self.page.update()
+            return
+        status.value = integrity_sentence(report)
+        self.page.update()
 
     # ---- اختبار الأداء ---------------------------------------------------
     def _selftest_section(self) -> list[ft.Control]:

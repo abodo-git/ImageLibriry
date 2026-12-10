@@ -17,6 +17,7 @@ from core import (
     Library,
     describe_io_error,
     isolate_ltr,
+    photo_count,
     progress_count,
     save_window_size,
     window_size,
@@ -47,6 +48,46 @@ def rtl_progress_bar(value: float | None = 0) -> ft.ProgressBar:
     احتاج حوار جديد شريطاً لم يعد إلى الاتجاه المعاكس سهواً.
     """
     return ft.ProgressBar(value=value, color=PRIMARY, bgcolor=BORDER, rtl=True)
+
+
+def integrity_sentence(report) -> str:
+    """جملة واحدة تقول ما وجده فحص المكتبة، أو أن الفهرس والقرص اتفقا.
+
+    الأعداد كلها من عدّادات ``core``، والأرقام لاتينية كما في بقية الواجهة،
+    وأول اسم يُذكر لأن العدد وحده لا يقول أي صورة. والجملة تقول إن الفحص لا
+    يصلح شيئاً، لأن من يقرأ «تعذّر» يبحث عن زر إصلاح.
+    """
+    if report.clean:
+        return f"الفهرس والقرص متفقان: {photo_count(report.rows)} بلا خلل."
+    parts: list[str] = []
+    if report.missing:
+        parts.append(
+            f"{photo_count(len(report.missing))} في الفهرس بلا ملف،"
+            f" أوّلها «{report.missing[0]}»"
+        )
+    if report.untracked:
+        parts.append(
+            f"{photo_count(len(report.untracked))} في المجلد بلا صفّ في الفهرس،"
+            f" أوّلها «{report.untracked[0]}»"
+        )
+    if report.missing_in_trash:
+        parts.append(
+            f"{photo_count(len(report.missing_in_trash))} في السلة بلا ملف،"
+            f" أوّلها «{report.missing_in_trash[0]}»"
+        )
+    if report.lost_folders:
+        parts.append(
+            f"تعذّرت قراءة {photo_count(len(report.lost_folders))} من المجلدات،"
+            " فما فيها لم يُقارَن"
+        )
+    if not parts:
+        # صفوف سبق أن عرف الفهرس أن ملفها غائب: ليست خللاً جديداً، وتُقال
+        # حتى لا يظنّ من يقرأ «متفقان» أن كل صورة في مكانها.
+        return (
+            f"لا خلل جديد، و{photo_count(len(report.known_missing))} معروفة"
+            " بأن ملفها غائب. الفحص لا يصلح شيئاً."
+        )
+    return "؛ ".join(parts) + ". الفحص لا يصلح شيئاً ولا يمسّ صورة."
 
 
 def failure_text(action: str, error: BaseException, name: str = "") -> str:
