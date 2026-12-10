@@ -88,8 +88,10 @@ def test_worker_reports_the_reason_to_the_ui(tmp_path: Path) -> None:
     library = make_library(tmp_path)
     (tmp_path / "Data" / BROKEN).write_bytes(b"not an image at all")
     library.scan()
-    reported: list[tuple[str, str]] = []
-    worker = ThumbWorker(library, on_failed=lambda rel, error: reported.append((rel, error)))
+    reported: list[tuple[str, str, BaseException | None]] = []
+    worker = ThumbWorker(
+        library, on_failed=lambda rel, raw, exc: reported.append((rel, raw, exc))
+    )
     try:
         worker.start()
         assert wait_until(lambda: bool(reported))
@@ -97,7 +99,9 @@ def test_worker_reports_the_reason_to_the_ui(tmp_path: Path) -> None:
         worker.stop()
     assert reported[0][0] == BROKEN
     assert reported[0][1].strip()
+    # الخام هو ما يُحفظ في السجل: قارئه بعد شهور يحتاج نصّ النظام لا جملة عربية
     assert library.thumb_failure_map()[BROKEN] == reported[0][1]
+    assert reported[0][2] is not None
 
 
 def test_retry_tries_again_and_succeeds_once_the_file_is_readable(tmp_path: Path) -> None:
@@ -212,10 +216,28 @@ def test_failure_arriving_after_the_paint_reaches_the_banner(app) -> None:
     # نافذة التهدئة تبدأ الآن: الفشل يجب أن يظهر فوراً لا بعد ثانيتين
     instance._alert_last = 0.0
     instance._alert_pending = False
-    instance._on_thumb_failed("d/2026-01-02_030405.jpg", "ملف تالف")
+    instance._on_thumb_failed("d/2026-01-02_030405.jpg", "ملف تالف", None)
     assert any("تعذّر تجهيز المصغرات: صورة واحدة" in text for text in texts(instance.root))
-    # السبب الخام لا يُدرج داخل الجملة العربية: يبقى في التلميح
+    # السبب الخام لا يُدرج داخل الجملة العربية: يبقى في السجل
     assert not any("ملف تالف" in text for text in texts(instance.root))
+
+
+def test_the_badge_tooltip_is_arabic_and_names_the_photo(app) -> None:
+    """نصّ النظام الإنجليزي كان يصل إلى الشاشة في تلميح البطاقة وحدها."""
+    instance, _page, _library = app
+    rel = "d/2026-01-01_030405.jpg"
+    instance.show_library()
+    assert rel in instance._card_slots
+
+    raw = "cannot identify image file '/x/y.jpg'"
+    instance._on_thumb_failed(rel, raw, OSError(raw))
+
+    _frame, _media, badge = instance._card_slots[rel]
+    assert badge.tooltip
+    assert "cannot identify" not in badge.tooltip
+    assert "2026-01-01_030405.jpg" in badge.tooltip
+    # والسجل يحتفظ بالخام، فالشريط بعد إعادة التشغيل يقول السبب نفسه
+    assert instance._thumb_failures[rel] == raw
 
 
 def test_banner_refresh_is_throttled_while_thumbs_are_made(app, monkeypatch) -> None:

@@ -28,7 +28,7 @@ class ThumbWorker:
         on_ready: Callable[[Entry], None] | None = None,
         entry_for: Callable[[str], Entry | None] | None = None,
         batch: int = 50,
-        on_failed: Callable[[str, str], None] | None = None,
+        on_failed: Callable[[str, str, BaseException | None], None] | None = None,
     ) -> None:
         self.library = library
         self.on_ready = on_ready
@@ -88,13 +88,21 @@ class ThumbWorker:
         self._event.set()
         return cleared
 
-    def _report_failure(self, rel_path: str, error: str) -> None:
+    def _report_failure(
+        self, rel_path: str, error: BaseException | None, note: str = ""
+    ) -> None:
         """يسجّل الفشل ويبلّغ الواجهة، فلا تبقى صورة فاشلة بلا سبب ظاهر.
 
         استثناء واحد: قفل مؤقت في الفهرس. صورة سليمة تعذّرت لأن كاتباً آخر
         كان يدفع معاملته ليست صورة فاشلة، فتٌعاد إلى الطابور بدل أن تُسجَّل.
+
+        ويسلّم الواجهة أمرين لا واحداً: النصّ الخام كما جاء من النظام، وهو ما
+        يُحفظ في السجل لمن يقرأه بعد شهور، والاستثناء نفسه لتصوغ منه الواجهة
+        جملة عربية. لو صاغ العامل الجملة لصارت هي المحفوظة، ولضاع السبب الذي
+        يعرفه القارئ ولا يعرفه المستخدم.
         """
-        if is_transient_index_error(error):
+        raw = str(error) if error is not None else note
+        if is_transient_index_error(raw):
             with self._lock:
                 if rel_path not in self._queued:
                     self._queued.add(rel_path)
@@ -103,10 +111,10 @@ class ThumbWorker:
             return
         self.failed += 1
         with contextlib.suppress(Exception):
-            self.library.record_thumb_failure(rel_path, error)
+            self.library.record_thumb_failure(rel_path, raw)
         if self.on_failed is not None:
             with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-                self.on_failed(rel_path, error)
+                self.on_failed(rel_path, raw, error)
 
     def pending(self) -> int:
         with self._lock:
@@ -151,9 +159,14 @@ class ThumbWorker:
                     continue
                 try:
                     if self.library.ensure_thumbnail(entry) is None:
-                        self._report_failure(rel_path, "لم تُصنع المصغرة")
+                        self._report_failure(rel_path, None, "لم تُصنع المصغرة")
                     else:
                         if self.fit_wanted:
+                            # المصغرة الكاملة زيادة للعرض بنسبة الصورة، لا
+                            # المصغرة نفسها: فشلها يترك التفاصيل تعرض المربّعة
+                            # بدلها، وهو نقص لا عطل. وتسجيلها فشلاً أسوأ من
+                            # الابتلاع، لأن السجل يمنع إعادة المحاولة إلى
+                            # الأبد، والطلب التالي يعيدها.
                             with contextlib.suppress(Exception):
                                 self.library.ensure_fit_thumbnail(entry)
                         self.made += 1
@@ -165,7 +178,7 @@ class ThumbWorker:
                     # أي فشل في صورة واحدة يُسجَّل ويُتجاوز: عامل واحد يخدم
                     # المكتبة كلها، فاستثناء غير متوقع (صورة قنبلة فك ضغط،
                     # أو خطأ من مكتبة الصور) يوقفه عن كل الصور بعده للأبد.
-                    self._report_failure(rel_path, str(exc))
+                    self._report_failure(rel_path, exc)
             finally:
                 with self._lock:
                     self._queued.discard(rel_path)

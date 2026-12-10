@@ -1511,6 +1511,15 @@ def describe_io_error(error: BaseException) -> str:
         if "unable to open" in text or "can't open" in text or "cannot open" in text:
             return "تعذّر فتح فهرس المكتبة"
         return "خطأ في فهرس المكتبة"
+    # صورة لا تُقرأ: نصّ مكتبة الصور إنجليزي ("cannot identify image file")،
+    # وهو أرجح سبب لفشل مصغرة. النصّ الخام يبقى في السجل، ويُقال هنا بالعربية.
+    text = str(error).lower()
+    if (
+        "cannot identify image" in text
+        or "image file is truncated" in text
+        or "broken data stream" in text
+    ):
+        return "تعذّرت قراءة الصورة، فقد تكون تالفة أو لم يكتمل تنزيلها"
     return str(error)
 
 

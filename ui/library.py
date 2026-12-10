@@ -2367,12 +2367,27 @@ class LibraryScreen(ScreenBase):
 
         self.on_ui_thread(draw)
 
-    def _on_thumb_failed(self, rel_path: str, error: str) -> None:
-        """يعلّم بطاقة الصورة أن مصغرتها تعذّرت، من خيط العامل، بسببها."""
+    def _on_thumb_failed(
+        self, rel_path: str, raw: str, error: BaseException | None
+    ) -> None:
+        """يعلّم بطاقة الصورة أن مصغرتها تعذّرت، من خيط العامل، بسببها.
+
+        النصّ الخام يبقى في ``_thumb_failures`` لأنه ما في السجل، والشريط
+        يقرأ السبب منه بنفس المطابقة بعد إعادة التشغيل؛ والتلميح الذي يراه
+        صاحب المكتبة يُصاغ عربياً باسم الصورة، فلا يصل نصّ نظام إنجليزي إلى
+        الشاشة في اللحظة التي تعذّر فيها شيء.
+        """
         failures = getattr(self, "_thumb_failures", None)
         if failures is None:
             return
-        failures[rel_path] = error
+        failures[rel_path] = raw
+        # اسم الملف لا الاسم المعروض: التلميح يجب أن يدلّ على الملف الذي فشل،
+        # وهذا ما يبحث عنه صاحبه على القرص وفي السجل.
+        shown = (
+            failure_text("تجهيز المصغرة", error, Path(rel_path).name)
+            if error is not None
+            else raw
+        )
         self._queue_alerts_refresh()
         slot = self._card_slots.get(rel_path)
         if slot is None:
@@ -2391,7 +2406,7 @@ class LibraryScreen(ScreenBase):
             return
         try:
             badge.bgcolor = "#FEE2E2"
-            badge.tooltip = error
+            badge.tooltip = shown
             row = badge.content
             if isinstance(row, ft.Row):
                 for control in row.controls:
