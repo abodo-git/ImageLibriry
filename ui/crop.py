@@ -65,13 +65,20 @@ class CropScreen(ZoomPane, ScreenBase):
         self._aspect = None
         self._aspect_name = "حر"
 
-        preview = self.library.preview_path(entry)
-        with Image.open(preview) as image:
-            preview_width, preview_height = image.size
-        with open_photo(entry.path) as handle, Image.open(handle) as image:
-            # نفس التحويل الذي تستخدمه المصغرة والتصدير، فالإحداثيات متطابقة
-            source = adjusted_picture(image, entry.rotate, entry.angle)
-            self._crop_source = source.size
+        try:
+            preview = self.library.preview_path(entry)
+            with Image.open(preview) as image:
+                preview_width, preview_height = image.size
+            with open_photo(entry.path) as handle, Image.open(handle) as image:
+                # نفس التحويل الذي تستخدمه المصغرة والتصدير، فالإحداثيات متطابقة
+                source = adjusted_picture(image, entry.rotate, entry.angle)
+                self._crop_source = source.size
+        except Exception as exc:
+            # صورة اختفت أو تعذّر فكّها: كانت النقرة تُغلق شاشة التفاصيل ثم لا
+            # تفتح شيئاً ولا تقول شيئاً - أسوأ من رسالة فشل لأنها تبدو عطلاً في
+            # البرنامج. يُقال السبب ويبقى المستخدم حيث كان.
+            self._error(failure_text("فتح القص", exc, entry.name))
+            return
 
         # نترك هامشاً للعنوان والأزرار حتى تظل الصورة كاملة داخل النافذة
         page_width = getattr(self.page, "width", None) or 1200

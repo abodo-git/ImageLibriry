@@ -180,3 +180,17 @@ def test_the_gesture_is_chosen_once_at_pointer_down(tmp_path: Path) -> None:
         instance._crop_pan_end(None)
     finally:
         library.close()
+
+
+def test_opening_crop_on_a_vanished_photo_says_why(tmp_path: Path) -> None:
+    """نقرة «قصّ» على صورة اختفت: تقول السبب، لا تفعل شيئاً بلا كلمة."""
+    instance, library, entry = open_crop(tmp_path)
+    try:
+        said: list[str] = []
+        instance._error = lambda message: said.append(message)
+        entry.path.unlink()
+        instance.show_crop(entry, return_to_detail=False)
+        assert said, "لم يُقل للمستخدم شيئاً"
+        assert "اختفى" in said[0] or "تعذّر" in said[0], said[0]
+    finally:
+        library.close()
