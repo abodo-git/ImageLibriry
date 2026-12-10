@@ -237,3 +237,24 @@ def test_a_system_message_containing_arabic_does_not_slip_through() -> None:
     said = describe_io_error(OSError(0, "cannot open '/صور/سفر/صورة.jpg'"))
     assert "cannot open" not in said
     assert "غير متوقع" in said
+
+
+def test_every_user_facing_raise_is_arabic() -> None:
+    """النوع يعني «هذا يصل إلى الشاشة كما هو»، فإنجليزي تحته لا يُقرأ.
+
+    الحكم بالنوع جعل العلامة باباً جديداً: رسالة إنجليزية تحته تمرّ إلى
+    الشاشة كما تمرّ العربية - وهو العطل الذي جاء هذا العمل كلّه من أجله.
+    """
+    import re
+
+    offenders: list[str] = []
+    for path in [Path(__file__).resolve().parent.parent / "core.py", *app_sources()]:
+        if path.suffix != ".py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"raise UserFacing\w*\(", text):
+            window = text[match.start():match.start() + 400]
+            if not any("\u0600" <= char <= "\u06ff" for char in window):
+                line = text[:match.start()].count("\n") + 1
+                offenders.append(f"{path.name}:{line}")
+    assert not offenders, "رسالة تحت نوع يمرّ إلى الشاشة بلا حرف عربي: " + ", ".join(offenders)
