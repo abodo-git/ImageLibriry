@@ -162,3 +162,37 @@ def test_counting_reports_the_tree_before_the_first_copy(tmp_path: Path) -> None
     assert order[first_copy - 1] == ("count", 4)
     assert order[first_copy] == ("copy", 0, 4)
     library.close()
+
+
+def test_a_failed_copy_names_the_file_it_failed_on(tmp_path: Path, monkeypatch) -> None:
+    """العدد والسبب لا يدلّان على أي صورة، فيبقى صاحبها يجرّب المجلد كله."""
+    source = tmp_path / "src"
+    make_image(source / "سليمة.jpg")
+    make_image(source / "تالفة.jpg", (200, 30, 30))
+    library = make_library(tmp_path)
+
+    real_copy = __import__("shutil").copy2
+
+    def refuse_one(src, dst, *args, **kwargs):
+        if Path(src).name == "تالفة.jpg":
+            raise OSError(13, "Permission denied")
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr("shutil.copy2", refuse_one)
+    report = library.import_folder(source)
+    library.close()
+
+    assert report.failed == 1
+    assert report.failure_name == "تالفة.jpg"
+    assert report.failure
+
+
+def test_the_import_summary_names_the_first_failed_file() -> None:
+    from core import ImportReport
+    from ui.bulk import BulkImportScreen
+
+    report = ImportReport(failed=2, failure="لا صلاحية للكتابة في مجلد المكتبة")
+    report.failure_name = "تالفة.jpg"
+    said = BulkImportScreen._import_summary(report)
+    assert "تالفة.jpg" in said
+    assert "لا صلاحية" in said

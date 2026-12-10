@@ -1549,6 +1549,9 @@ class ImportReport:
     failed: int = 0
     # سبب أول فشل، بلغة المستخدم: الرسالة العددية وحدها لا تقول ما يفعل.
     failure: str = ""
+    # اسم أول ملف فشل: العدد والسبب لا يدلّان على أي صورة، فيبقى صاحبها
+    # يجرّب المجلد كله ليعرف أيّها.
+    failure_name: str = ""
     # كم صورة في المجلد كله، ليُقال بعد الإيقاف "بعد 3 من 40" لا "أُوقف" فقط.
     # صفر يعني أن العدد غير معروف، لأن المشي نفسه أُلغي.
     planned: int = 0
@@ -1924,6 +1927,7 @@ class Library:
                     destination.unlink(missing_ok=True)
                 if not report.failure:
                     report.failure = describe_io_error(error)
+                    report.failure_name = path.name
                 report.failed += 1
                 if is_disk_full(error):
                     # بقية الصور ستلقى القرص نفسه: الاستمرار يعني انتظاراً

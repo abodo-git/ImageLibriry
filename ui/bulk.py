@@ -15,7 +15,7 @@ from pathlib import Path
 import flet as ft
 
 from core import ImportReport, photo_count, progress_count
-from ui.base import ScreenBase, failure_text, rtl_progress_bar
+from ui.base import ScreenBase, failed_name, failure_text, rtl_progress_bar
 from ui.labels import files_label
 from ui.theme import ACCENT, MUTED, TEXT
 
@@ -150,6 +150,8 @@ class BulkImportScreen(ScreenBase):
             self._import_stop.set()
         if self._import_status is not None:
             self._import_status.value = "جارٍ الإيقاف بعد الصورة الحالية …"
+            # النصّ تحسين لا شرط: الإيقاف وقع بضبط العلم، ولو أُغلقت النافذة
+            # فليس في فشل الرسم ما يستحق أن يُقال أو أن يُوقف الإيقاف.
             with contextlib.suppress(Exception):
                 self.page.update()
 
@@ -244,7 +246,9 @@ class BulkImportScreen(ScreenBase):
                 parts.append(f"تُخطّيت {photo_count(report.skipped)} موجودة بالفعل")
         if report.failed:
             reason = f": {report.failure}" if report.failure else ""
-            parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}")
+            # اسم أول ملف فشل: «تعذّر استيراد 3» تتركه يفتح المجلد ليعرف أيّها.
+            first = f"، أوّلها «{failed_name(report)}»" if report.failure_name else ""
+            parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}{first}")
         if report.unsupported:
             # الصيغة تُسمّى: "لم تُضف صور" وحدها تترك صاحب مجلد HEIC يظن أن
             # مجلده فارغ أو أن البرنامج لم يره.
