@@ -76,6 +76,8 @@ class DedupeScreen(ScreenBase):
             def draw() -> None:
                 bar.value = (done / total) if total else None
                 count.value = progress_count(done, total)
+                # رسم الشريط تحسين: النافذة قد تكون أُغلقت، والمسح يكمل لأن
+                # نتيجته تُكتب في الفهرس لا في الشاشة.
                 with contextlib.suppress(Exception):
                     self.page.update()
 
@@ -85,6 +87,8 @@ class DedupeScreen(ScreenBase):
             self.on_ui_thread(lambda: finish(results))
 
         def finish(results) -> None:
+            # الحوار قد يكون أُغلق (إلغاء) قبل وصول النتائج: إغلاقه مرة أخرى
+            # ليس شرطاً لعرضها.
             with contextlib.suppress(Exception):
                 self.page.pop_dialog()
             scanner = self.dedupe_scanner
@@ -226,6 +230,7 @@ class DedupeScreen(ScreenBase):
                     count.value = progress_count(done, total_groups)
                     name.value = label
                     name.tooltip = label or None
+                    # كما في شريط المسح الأول: الرسم تحسين والنتيجة في الفهرس.
                     with contextlib.suppress(Exception):
                         self.page.update()
 
