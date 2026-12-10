@@ -1015,8 +1015,10 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             try:
                 moved = self.library.rename_category(category, field.value or "")
-            except ValueError as exc:
-                field.error = str(exc)
+            except (OSError, ValueError) as exc:
+                # إعادة التسمية تنقل مجلداً: الفشل قد يكون OSError (مجلد مقفول
+                # أو قرص ممتلئ) لا ValueError. وكان يخرج من هنا بلا كلمة.
+                field.error = describe_io_error(exc)
                 field.update()
                 return
             new_name = field.value.strip().strip("/")
@@ -1077,7 +1079,7 @@ class LibraryScreen(ScreenBase):
 
         def confirm(_event) -> None:
             self.page.pop_dialog()
-            self._toast(self._delete_category_now(category))
+            self._apply_delete_category(category)
 
         self.page.show_dialog(
             ft.AlertDialog(
@@ -1124,8 +1126,9 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             try:
                 category = self.library.create_category(field.value or "")
-            except ValueError as exc:
-                field.error = str(exc)
+            except (OSError, ValueError) as exc:
+                # الإنشاء يكتب مجلداً على القرص: خطؤه قد يكون OSError.
+                field.error = describe_io_error(exc)
                 field.update()
                 return
             self.page.pop_dialog()
@@ -1737,6 +1740,25 @@ class LibraryScreen(ScreenBase):
             work()
         else:
             runner(work)
+
+    def _apply_delete_category(self, category: str) -> bool:
+        """الباب الوحيد لحذف تصنيف: لا يقول «حُذف» قبل أن يقع، ولا يصمت إن فشل.
+
+        كان يستدعي ``delete_category`` بلا حماية: خطأ في الفهرس وسط الدفعة
+        يخرج من هنا إلى سطر لا يقرأه أحد، فيبقى التصنيف في الشريط وقد صارت
+        بعض صوره في السلة - أي أن الشاشة تصف حالة لم تعد موجودة، وأسوأ ما فيه
+        أن من رأى الصور تختفي لن يعرف أين ذهبت. الآن يُقال ما وقع فعلاً: ما
+        نُقل إلى السلة، وما تعذّر ولماذا.
+        """
+        try:
+            line = self._delete_category_now(category)
+        except Exception as exc:
+            self._refresh_sidebar()
+            self.show_library(restore=False)
+            self._error(failure_text("حذف التصنيف", exc))
+            return False
+        self._toast(line)
+        return True
 
     def _delete_category_now(self, category: str) -> str:
         """يحذف التصنيف ويعيد سطر النتيجة: العدد والمصير، بصيغة واحدة."""

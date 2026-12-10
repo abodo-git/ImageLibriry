@@ -3515,8 +3515,12 @@ class Library:
                 folder.rglob("*"), key=lambda item: len(item.parts), reverse=True
             ):
                 if path.is_dir():
+                    # مجلد لم يفرغ (فيه ملف ليس صورة، أو مقفول): يبقى. الصور
+                    # كلها في السلة بالفعل، وإسقاط الحذف كله من أجل مجلد فارغ
+                    # لا يخدم أحداً.
                     with contextlib.suppress(OSError):
                         path.rmdir()
+            # المجلد الأب نفسه: يبقى إن لم يفرغ، وهذا ما يجب أن يحدث.
             with contextlib.suppress(OSError):
                 folder.rmdir()
         self._dirs = sorted(
@@ -4038,7 +4042,10 @@ class Library:
                 self.trash(entry)
                 report.trashed += 1
                 report.done.append(entry)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, sqlite3.Error) as error:
+                # خطأ الفهرس (قرص ممتلئ، أو فهرس مقفول) كان يخرج من هنا فيُسقط
+                # الدفعة كلها: صور نُقلت فعلاً وبقيت البقية بلا محاولة، ومن
+                # ضغط «حذف التصنيف» لا يقرأ شيئاً. يُعدّ فشلاً واحداً وتكمل.
                 if not report.failure:
                     report.failure = describe_io_error(error)
                     report.failure_name = entry.name
