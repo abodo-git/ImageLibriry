@@ -2902,12 +2902,34 @@ class Library:
         الاستعلام مكلفاً، فالمسار السريع يبقى استعلامين. ومع بحث أو استثناء
         يكون المسح هو التكلفة نفسها، فحساب العدّ معه يوفّر مسحاً كاملاً ثانياً.
         """
-        if query.strip() or exclude:
-            paths = self.filtered_paths(category, query, exclude)
-            window = paths[int(offset) : int(offset) + int(limit)]
-            return (self._rows_for_paths(window), len(paths))
-        rows = self.query_page(offset, limit, category, query, exclude)
-        return (rows, self.count_matching(category, query, exclude))
+        # الصفحة والعدّ من لقطة واحدة: بينهما يكتب خيط الفحص أو الإفراغ على
+        # اتصاله، فكانت الصفحة تعرض 119 تحت عدّ يقول 120.
+        with self._read_snapshot():
+            if query.strip() or exclude:
+                paths = self.filtered_paths(category, query, exclude)
+                window = paths[int(offset) : int(offset) + int(limit)]
+                return (self._rows_for_paths(window), len(paths))
+            rows = self.query_page(offset, limit, category, query, exclude)
+            return (rows, self.count_matching(category, query, exclude))
+
+    @contextlib.contextmanager
+    def _read_snapshot(self):
+        """قراءة متّسقة: كل ما يُقرأ داخلها يرى الحالة نفسها.
+
+        في WAL معاملة قراءة تعطي لقطة ثابتة. لا تُستعمل للكتابة: تُغلق بالتراجع
+        لأنها لم تكتب شيئاً.
+        """
+        conn = self.conn
+        if conn.in_transaction:
+            # داخل معاملة قائمة لا تُفتح ثانية: SQLite يرفض، وصاحب المعاملة
+            # هو من يقرّر متى تُغلق.
+            yield conn
+            return
+        conn.execute("BEGIN")
+        try:
+            yield conn
+        finally:
+            conn.rollback()
 
     def _change_stamp(self) -> tuple[int, int]:
         """بصمة تغيّر نتيجة البحث: كتابات هذا الاتصال وكتابات غيره.
