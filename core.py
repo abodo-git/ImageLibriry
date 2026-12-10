@@ -2704,6 +2704,18 @@ class Library:
         report.untracked = sorted(set(on_disk) - known)
         return report
 
+    def rebuild_thumbnail(self, entry: Entry) -> bool:
+        """يعيد بناء المصغرة من إعداداتها الحالية، فتسجّل بصمتها من جديد.
+
+        يُطلب من صاحب المكتبة لا من تلقاء نفسه: هو الطريق الذي يجعل صفاً «لم
+        يُقس» مقيساً بلا أن يصير الفحص كاتباً. ولا يكتب البصمة هنا - الباني
+        يكتبها، وهذا نداء متعمّد له.
+        """
+        thumb = entry.thumb_path or self.thumbnail_path_for(entry.rel_path)
+        thumb.unlink(missing_ok=True)
+        entry.thumb_path = None
+        return self.ensure_thumbnail(entry) is not None
+
     @staticmethod
     def _thumb_stamp(row: sqlite3.Row) -> str:
         """بصمة ما بُنيت به المصغرة: المحتوى ثم التدوير ثم التسوية ثم القص.

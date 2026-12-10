@@ -212,7 +212,15 @@ class SettingsScreen(ScreenBase):
         start = ft.FilledButton(
             "افحص المكتبة", icon=ft.Icons.FACT_CHECK_OUTLINED, on_click=self._start_integrity
         )
-        self._integrity_controls = (status, start)
+        # إعادة البناء لا تظهر إلا حين يقول الفحص إن هناك ما لم يُقس أو ما
+        # بُنيت مصغرته بإعدادات قديمة: زر دائم يوهم بعمل دائم.
+        rebuild = ft.TextButton(
+            "أعِد بناء المصغرات التي لم تُقس",
+            icon=ft.Icons.REFRESH,
+            visible=False,
+            on_click=self._start_rebuild,
+        )
+        self._integrity_controls = (status, start, rebuild)
         return [
             ft.Divider(height=1, color=BORDER),
             ft.Text("سلامة المكتبة", size=12, weight=ft.FontWeight.W_600, color=TEXT),
@@ -222,7 +230,7 @@ class SettingsScreen(ScreenBase):
                 size=11,
                 color=MUTED,
             ),
-            ft.Row([start], spacing=6),
+            ft.Row([start, rebuild], spacing=6),
             status,
         ]
 
@@ -230,7 +238,8 @@ class SettingsScreen(ScreenBase):
         running = getattr(self, "_integrity_thread", None)
         if running is not None and running.is_alive():
             return
-        status, start = self._integrity_controls
+        status, start, rebuild = self._integrity_controls
+        rebuild.visible = False
         status.value = "جارٍ الفحص…"
         start.disabled = True
         self.page.update()
@@ -248,13 +257,60 @@ class SettingsScreen(ScreenBase):
         self._integrity_thread.start()
 
     def _integrity_done(self, report, error: str) -> None:
-        status, start = self._integrity_controls
+        status, start, rebuild = self._integrity_controls
         start.disabled = False
         if report is None:
             status.value = error or "تعذّر الفحص."
             self.page.update()
             return
         status.value = integrity_sentence(report)
+        rebuild.visible = bool(report.unmeasured or report.stale_settings)
+        self.page.update()
+
+    def _start_rebuild(self, _event: ft.ControlEvent | None = None) -> None:
+        """يقيس ما لم يُقس: يمشي على الصفوف التي بصمتها غائبة أو قديمة.
+
+        المسار الوحيد: بانِي المصغرة نفسه، فلا يصير للإجراء كاتب ثانٍ.
+        """
+        running = getattr(self, "_rebuild_thread", None)
+        if running is not None and running.is_alive():
+            return
+        status, _start, rebuild = self._integrity_controls
+        status.value = "جارٍ إعادة بناء المصغرات…"
+        rebuild.disabled = True
+        self.page.update()
+
+        def work() -> None:
+            try:
+                report = self.library.integrity_report()
+                targets = list(report.unmeasured) + list(report.stale_settings)
+                built = 0
+                for rel_path in targets:
+                    entry = self.library.entries.get(rel_path)
+                    if entry is None:
+                        continue
+                    with contextlib.suppress(Exception):
+                        if self.library.rebuild_thumbnail(entry):
+                            built += 1
+                after = self.library.integrity_report()
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب لا يُبتلع
+                message = failure_text("إعادة بناء المصغرات", exc)
+                self.on_ui_thread(lambda: self._rebuild_done(None, message, 0))
+                return
+            self.on_ui_thread(lambda: self._rebuild_done(after, "", built))
+
+        self._rebuild_thread = threading.Thread(target=work, daemon=True)
+        self._rebuild_thread.start()
+
+    def _rebuild_done(self, report, error: str, built: int) -> None:
+        status, _start, rebuild = self._integrity_controls
+        rebuild.disabled = False
+        if report is None:
+            status.value = error or "تعذّرت إعادة البناء."
+            self.page.update()
+            return
+        status.value = f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}."
+        rebuild.visible = bool(report.unmeasured or report.stale_settings)
         self.page.update()
 
     # ---- اختبار الأداء ---------------------------------------------------

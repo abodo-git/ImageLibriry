@@ -193,13 +193,13 @@ def test_the_settings_dialog_runs_the_check_and_says_what_it_found(
     try:
         app.open_library_dialog()
         shown = dialog_values(page.dialogs[-1])
-        _status, button = app._integrity_controls
+        _status, button, _rebuild = app._integrity_controls
         assert holds_control(page.dialogs[-1], button), "زر الفحص ليس في الحوار"
         assert any("في الاتجاهين" in text for text in shown), "الفحص بلا شرح"
 
         app._start_integrity(None)
         app._integrity_thread.join(timeout=10)
-        status, start = app._integrity_controls
+        status, start, _rebuild = app._integrity_controls
         said = status.value
         assert "بلا ملف" in said, said
         assert "بلا صفّ" in said, said
@@ -280,5 +280,25 @@ def test_an_unmeasured_thumbnail_is_not_a_clean_one(tmp_path: Path) -> None:
         assert report.unmeasured == [rel]
         assert report.clean is False
         assert report.stale_settings == []
+    finally:
+        library.close()
+
+
+def test_the_rebuild_action_measures_what_was_never_measured(tmp_path: Path) -> None:
+    """الإجراء الذي يجعله صاحب المكتبة: يقيس ما لم يُقس، ولا يكتب هو البصمة."""
+    library = library_with_photos(tmp_path, count=2)
+    try:
+        rel = "a/2026-09-01_101010.jpg"
+        library.conn.execute("UPDATE items SET thumb_stamp = NULL WHERE rel_path = ?", (rel,))
+        library.conn.commit()
+        assert library.integrity_report().unmeasured == [rel]
+
+        entry = library.entries[rel]
+        assert library.rebuild_thumbnail(entry) is True
+
+        after = library.integrity_report()
+        assert after.unmeasured == []
+        assert after.clean is True
+        assert entry.thumb_path is not None and entry.thumb_path.exists()
     finally:
         library.close()
