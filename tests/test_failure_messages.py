@@ -225,6 +225,15 @@ def test_an_unrecognised_error_is_never_english() -> None:
 
 def test_a_message_written_for_the_owner_passes_through() -> None:
     """رسالة عربية مكتوبة في هذا المستودع أنفع من جملة عامة تُخفيها."""
+    from core import UserFacingValueError, describe_io_error
+
+    assert describe_io_error(UserFacingValueError("اسم غير صالح")) == "اسم غير صالح"
+
+
+def test_a_system_message_containing_arabic_does_not_slip_through() -> None:
+    """الحكم بالنوع لا بالحروف: نصّ نظام فيه مسار عربي يبقى غير مقروء."""
     from core import describe_io_error
 
-    assert describe_io_error(ValueError("اسم غير صالح")) == "اسم غير صالح"
+    said = describe_io_error(OSError(0, "cannot open '/صور/سفر/صورة.jpg'"))
+    assert "cannot open" not in said
+    assert "غير متوقع" in said

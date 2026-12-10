@@ -61,7 +61,12 @@ def test_io_errors_are_named_not_printed_as_numbers() -> None:
     )
     assert "صلاحية" in describe_io_error(OSError(errno.EACCES, "x"))
     assert "للقراءة فقط" in describe_io_error(OSError(errno.EROFS, "x"))
-    assert describe_io_error(ValueError("اسم غير صالح")) == "اسم غير صالح"
+    # رفض مكتوب لصاحب المكتبة يمرّ كما هو؛ و``ValueError`` عادي نصّه من
+    # النظام فلا يمرّ (انظر test_failure_messages).
+    from core import UserFacingValueError
+
+    assert describe_io_error(UserFacingValueError("اسم غير صالح")) == "اسم غير صالح"
+    assert describe_io_error(ValueError("boom")) == "خطأ غير متوقع لم يعرفه البرنامج"
 
 def test_index_errors_are_named_in_arabic_never_passed_through() -> None:
     """خطأ الفهرس بلا errno كان نصه الإنجليزي يعبر إلى رسالة عربية."""

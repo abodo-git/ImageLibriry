@@ -1476,6 +1476,23 @@ def is_disk_full(error: BaseException) -> bool:
     return isinstance(error, sqlite3.Error) and "full" in str(error).lower()
 
 
+class UserFacingError(Exception):
+    """أصل مشترك لاستثناءات هذا المستودع التي تحمل رسالة عربية للمستخدم.
+
+    وجوده يجعل ``describe_io_error`` يحكم بالنوع لا بشكل النصّ: أي استثناء
+    يرثه نصّه كُتب لصاحب المكتبة فيمرّ كما هو، وما لا يرثه نصّه من النظام.
+    """
+
+
+class UserFacingValueError(ValueError, UserFacingError):
+    """رفض مكتوب لصاحب المكتبة (اسم فارغ، تصنيف موجود، مجلد مرفوض).
+
+    يرث ``ValueError`` لأن كل مستدعٍ في هذا المستودع يلتقط ``ValueError``
+    حين يريد أن يرفض، ويرث ``UserFacingError`` كي يمرّ نصّه العربي كما هو
+    ولا تستبدله جملة عامة.
+    """
+
+
 def describe_io_error(error: BaseException) -> str:
     """سبب فشل الكتابة بلغة المستخدم، لا برقم النظام.
 
@@ -1520,12 +1537,13 @@ def describe_io_error(error: BaseException) -> str:
         or "broken data stream" in text
     ):
         return "تعذّرت قراءة الصورة، فقد تكون تالفة أو لم يكتمل تنزيلها"
-    # استثناءات هذا المستودع تحمل رسالة عربية مكتوبة لصاحب المكتبة (مثل
+    # استثناءات هذا المستودع تحمل رسالة عربية كُتبت لصاحب المكتبة (مثل
     # ``PhotoLeftAtNewPath`` التي تسمّي المسارين)، وهي أنفع من أي جملة عامة،
-    # فتمرّ كما هي. والعلامة: حرف عربي في النصّ - لا يوجد نصّ نظام عربي.
-    # وما لا حرف عربي فيه نصّ نظام لا يُقرأ، والتفصيل لا يضيع: هو في السجل
-    # بنوعه ونصّه (``failure_record``).
-    if any("\u0600" <= char <= "\u06ff" for char in str(error)):
+    # فتمرّ كما هي. والحكم بالنوع لا بالنصّ: النوع هو ما يُعرف أصله، والنصّ
+    # يُخمَّن أصله من شكله - ونصّ نظام فيه مسار عربي يمرّ لو حكمنا بالحروف.
+    # وما ليس منّا نصّه لا يُقرأ، والتفصيل لا يضيع: هو في السجل بنوعه ونصّه
+    # (``failure_record``).
+    if isinstance(error, UserFacingError):
         return str(error)
     return "خطأ غير متوقع لم يعرفه البرنامج"
 
@@ -1634,7 +1652,7 @@ class GroupVerdict:
         return self.unreadable + self.differing
 
 
-class GroupRefused(ValueError):
+class GroupRefused(ValueError, UserFacingError):
     """مجموعة رفضت النقل، ومعها الحكم الذي رفضها.
 
     الرسالة التي تُقرأ للمستخدم تُبنى من الحكم بأسماء الصور، لا من نص استثناء
@@ -1651,12 +1669,12 @@ class GroupRefused(ValueError):
         super().__init__(reason)
 
 
-class PhotoLeftAtNewPath(OSError):
+class PhotoLeftAtNewPath(OSError, UserFacingError):
     """فشل نقل التصنيف وفشل التراجع معاً: الصورة في مسار والفهرس في آخر.
 
     التراجع يُعاد مرة ثانية قبل أن يُرفع هذا: لا يُقال للمستخدم «تعذّر» قبل
-    أن تُكتب الحقيقة الواقعة على القرص. نصه جملة عربية كاملة، لأن
-    ``describe_io_error`` يمرّر نص ``OSError`` بلا errno كما هو.
+    أن تُكتب الحقيقة الواقعة على القرص. نصه جملة عربية كاملة، ويرث
+    ``UserFacingError`` فيمرّ كما هو بلا جملة عامة مكانه.
     """
 
 
@@ -1789,10 +1807,10 @@ class Library:
         root = self.root.resolve()
         data_root = self.data_dir.resolve()
         if not allow_own_folder and (source == root or source.is_relative_to(data_root)):
-            raise ValueError("هذا المجلد داخل مكتبتك بالفعل، فلا يُستورد مرة ثانية.")
+            raise UserFacingValueError("هذا المجلد داخل مكتبتك بالفعل، فلا يُستورد مرة ثانية.")
         own = [folder.resolve() for folder in self._own_folders()]
         if any(source == folder or source.is_relative_to(folder) for folder in own):
-            raise ValueError("هذا مجلد يكتبه البرنامج بنفسه، لا مجلد صور.")
+            raise UserFacingValueError("هذا مجلد يكتبه البرنامج بنفسه، لا مجلد صور.")
 
         base = (category or source.name).strip("/")
         if allow_own_folder and source == root and not category:
@@ -2363,7 +2381,7 @@ class Library:
     def set_colour_threshold(self, value: float) -> None:
         """يحفظ الحد الافتراضي، ولا يمسّ البصمات: البصمة لا تعرف الحد."""
         if not COLOUR_THRESHOLD_MIN <= value <= COLOUR_THRESHOLD_MAX:
-            raise ValueError(f"حد خارج المدى: {value}")
+            raise UserFacingValueError(f"حد خارج المدى: {value}")
         with self.conn:
             self._set_meta(COLOUR_THRESHOLD_META, f"{value:g}")
 
@@ -2375,7 +2393,7 @@ class Library:
         للمستخدم قبل أن ينتظر إعادة الحساب.
         """
         if grid not in COLOUR_GRIDS:
-            raise ValueError(f"شبكة غير مدعومة: {grid}")
+            raise UserFacingValueError(f"شبكة غير مدعومة: {grid}")
         if grid == self.colour_grid():
             return 0
         with self.conn:
@@ -2433,7 +2451,7 @@ class Library:
             items = raw.get("items") or {}
             groups = raw.get("duplicates") or []
             if not isinstance(items, dict):
-                raise ValueError("items ليس قاموساً")
+                raise UserFacingValueError("items ليس قاموساً")
         except (OSError, json.JSONDecodeError, ValueError, AttributeError):
             target = legacy.with_name(safe_file_name(f"library.json.corrupt-{stamp}"))
             try:
@@ -3502,10 +3520,10 @@ class Library:
         clean = name.strip().replace("\\", "/").strip("/")
         parts = [part.strip() for part in clean.split("/") if part.strip()]
         if not parts:
-            raise ValueError("اكتب اسماً للتصنيف")
+            raise UserFacingValueError("اكتب اسماً للتصنيف")
         for part in parts:
             if not is_safe_file_name(part):
-                raise ValueError(
+                raise UserFacingValueError(
                     "اسم التصنيف لا يصلح مجلداً: لا يُستخدم فيه : أو * أو ? أو < "
                     "أو > أو |، ولا ينتهي بنقطة أو مسافة، ولا يكون اسماً محجوزاً "
                     "مثل CON أو NUL."
@@ -3532,16 +3550,16 @@ class Library:
         """
         old = old.strip().strip("/")
         if not old:
-            raise ValueError("الجذر ليس تصنيفاً يُعاد تسميته")
+            raise UserFacingValueError("الجذر ليس تصنيفاً يُعاد تسميته")
         target_rel = self._clean_category(new)
         if target_rel == old:
             return 0
         source = self.data_dir / Path(old)
         target = self.data_dir / Path(target_rel)
         if not source.is_dir():
-            raise ValueError(f"لا يوجد تصنيف اسمه «{old}»")
+            raise UserFacingValueError(f"لا يوجد تصنيف اسمه «{old}»")
         if target.exists():
-            raise ValueError(f"التصنيف «{target_rel}» موجود بالفعل")
+            raise UserFacingValueError(f"التصنيف «{target_rel}» موجود بالفعل")
 
         rows = list(
             self.conn.execute(
@@ -3672,7 +3690,7 @@ class Library:
         """
         category = category.strip().strip("/")
         if not category:
-            raise ValueError("الجذر ليس تصنيفاً يُحذف")
+            raise UserFacingValueError("الجذر ليس تصنيفاً يُحذف")
         folder = self.data_dir / Path(category)
         entries = [
             entry
@@ -3977,7 +3995,7 @@ class Library:
             if self.row(path) is not None:
                 wanted.append(path)
         if len(wanted) < 2:
-            raise ValueError("اختر صورتين على الأقل للربط")
+            raise UserFacingValueError("اختر صورتين على الأقل للربط")
 
         merged: list[str] = []
         remaining: list[list[str]] = []
@@ -4028,7 +4046,7 @@ class Library:
             if (row := self.row(rel_path)) is not None
         ]
         if not dated:
-            raise ValueError("لا صور في المجموعة")
+            raise UserFacingValueError("لا صور في المجموعة")
         dated.sort()
         return dated[0][1]
 
@@ -4097,9 +4115,9 @@ class Library:
         """
         live = [path for path in group if self.row(path) is not None]
         if len(live) < 2:
-            raise ValueError("المجموعة أقل من صورتين")
+            raise UserFacingValueError("المجموعة أقل من صورتين")
         if keep not in live:
-            raise ValueError("الصورة المحفوظة ليست من المجموعة")
+            raise UserFacingValueError("الصورة المحفوظة ليست من المجموعة")
         verdict = self.verify_duplicate_group(live, known=known)
         if not verdict.ok:
             raise GroupRefused(verdict)
@@ -4262,10 +4280,10 @@ class Library:
         rel_path = entry.rel_path
         row = self.row(rel_path)
         if row is None or not row["trash_path"]:
-            raise ValueError("لا يوجد ملف في السلة لهذه الصورة")
+            raise UserFacingValueError("لا يوجد ملف في السلة لهذه الصورة")
         source = self.root / row["trash_path"]
         if not source.exists():
-            raise ValueError("ملف السلة غير موجود")
+            raise UserFacingValueError("ملف السلة غير موجود")
         target = self.data_dir / Path(rel_path)
         counter = 2
         while target.exists():
@@ -4864,7 +4882,7 @@ class Library:
                     max(0, min(height, round(bottom))),
                 )
                 if pixels[2] - pixels[0] < 1 or pixels[3] - pixels[1] < 1:
-                    raise ValueError("منطقة القص المحفوظة غير صالحة")
+                    raise UserFacingValueError("منطقة القص المحفوظة غير صالحة")
                 picture = picture.crop(pixels)
 
             fmt = EXPORT_FORMATS.get(target.suffix.lower(), "JPEG")
@@ -5248,7 +5266,7 @@ class Library:
                 round(bottom * height),
             )
             if pixels[2] - pixels[0] < 4 or pixels[3] - pixels[1] < 4:
-                raise ValueError("المنطقة المحددة صغيرة جداً")
+                raise UserFacingValueError("المنطقة المحددة صغيرة جداً")
 
             cropped = picture.crop(pixels)
             cropped.thumbnail((max_side, max_side))
