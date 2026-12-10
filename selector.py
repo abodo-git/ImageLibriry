@@ -79,6 +79,8 @@ def select_region(
 
         def finish(box: Box | None) -> None:
             result["box"] = box
+            # النافذة قد تكون دُمّرت من مسار آخر (Escape ثم نقرة): الإغلاق
+            # المطلوب وقع بالفعل، والتكرار يُرفض.
             with contextlib.suppress(Exception):
                 root.destroy()
 
@@ -98,6 +100,8 @@ def select_region(
         root.after(give_up_ms, lambda: finish(None))
         root.wait_window()
     finally:
+        # تنظيف أخير: قد يكون ما دُمّر قبل قليل، والمهم ألا يبقى إطار مفتوحاً
+        # إن انتهى المنتقي بلا إغلاق.
         with contextlib.suppress(Exception):
             root.destroy()
     return result["box"]
@@ -129,6 +133,7 @@ def select_point(
 
         def finish(point: tuple[int, int] | None) -> None:
             result["point"] = point
+            # كما في منتقي المنطقة: الإغلاق قد وقع من Escape أو من المؤقت.
             with contextlib.suppress(Exception):
                 root.destroy()
 
@@ -141,6 +146,7 @@ def select_point(
         root.after(give_up_ms, lambda: finish(None))
         root.wait_window()
     finally:
+        # تنظيف أخير كما في منتقي المنطقة، لا شرط لنجاح الالتقاط.
         with contextlib.suppress(Exception):
             root.destroy()
     return result["point"]

@@ -27,6 +27,8 @@ def _configure_output() -> None:
     """كونسول ويندوز يفتح stdout بترميز cp1252، والعربية تُسقط العملية كلها."""
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None:
+        # نسخة نافذة بلا stdout حقيقي: لا شيء يُعاد ترميزه، والفحص يكمل
+        # بمخرجاته كما هي - وفشل الترميز ليس فشلاً في الفحص.
         with contextlib.suppress(ValueError, OSError):
             reconfigure(encoding="utf-8", errors="replace")
 

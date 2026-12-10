@@ -207,6 +207,9 @@ class ColourPickFlow:
 
     def start(self) -> None:
         window = getattr(self.page, "window", None)
+        # إخفاء النافذة قبل الالتقاط: لو تعذّر (نافذة أُغلقت في هذه اللحظة)
+        # فلا شيء يُفعل به، والالتقاط يمضي - وفشل الإخفاء لا يُبلَّغ لأنه لا
+        # يعطّل عملاً يريده المستخدم.
         with contextlib.suppress(Exception):
             if window is not None:
                 window.visible = False
@@ -233,6 +236,8 @@ class ColourPickFlow:
 
     def _restore(self) -> None:
         window = getattr(self.page, "window", None)
+        # الإظهار بعد الالتقاط: لو أُغلقت النافذة فلا نافذة تُظهر، والفشل
+        # هنا لا يمنع تسليم اللون الذي التُقط.
         with contextlib.suppress(Exception):
             if window is not None:
                 window.visible = True
