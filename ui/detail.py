@@ -640,6 +640,32 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
         self.page.show_dialog(dialog)
 
+    def _apply_move(self, entry: Entry, target: str) -> bool:
+        """ينقل صورة إلى تصنيف ويقول ما جرى، ويعيد True إذا نُقلت.
+
+        الحوار كان يستدعي النقل بلا حماية: الحوار يُغلق، ثم يرفع النقل
+        استثناءً في سطر لا يقرأه أحد، فلا رسالة ولا تفسير والصورة باقية في
+        مكانها. وهذا أسوأ من رسالة فشل، لأنه يبدو نجاحاً. ونقل إلى التصنيف
+        الذي هي فيه ليس نقلاً، فلا يُقال «نُقلت».
+        """
+        current = self.library.folder_of(entry.rel_path) or ""
+        if (target or "") == current:
+            self._toast("الصورة في هذا التصنيف أصلاً")
+            return False
+        try:
+            self.library.move_to_category(entry, target)
+        except Exception as exc:
+            self._error(failure_text("النقل إلى تصنيف", exc, entry.name))
+            return False
+        self.show_detail(entry)
+        # الهدف بالاسم: "التصنيف الجديد" لا تقول أين ذهبت الصورة، وقد يكون
+        # اختيار القائمة قد انزلق إلى تصنيف آخر.
+        if target:
+            self._toast(f"نُقلت الصورة إلى «{target}»")
+        else:
+            self._toast("نُقلت الصورة إلى الجذر، بلا تصنيف")
+        return True
+
     def _move_dialog(self, entry: Entry) -> None:
         current = self.library.folder_of(entry.rel_path)
         categories = [""] + [category for category in self.library.categories() if category]
@@ -654,16 +680,8 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
 
         def save(_event) -> None:
-            target = dropdown.value or ""
             self.page.pop_dialog()
-            self.library.move_to_category(entry, target)
-            self.show_detail(entry)
-            # الهدف بالاسم: "التصنيف الجديد" لا تقول أين ذهبت الصورة، وقد يكون
-            # اختيار القائمة قد انزلق إلى تصنيف آخر.
-            if target:
-                self._toast(f"نُقلت الصورة إلى «{target}»")
-            else:
-                self._toast("نُقلت الصورة إلى الجذر، بلا تصنيف")
+            self._apply_move(entry, dropdown.value or "")
 
         dialog = ft.AlertDialog(
             modal=True,

@@ -1543,6 +1543,15 @@ class GroupRefused(ValueError):
         super().__init__(reason)
 
 
+class PhotoLeftAtNewPath(OSError):
+    """فشل نقل التصنيف وفشل التراجع معاً: الصورة في مسار والفهرس في آخر.
+
+    التراجع يُعاد مرة ثانية قبل أن يُرفع هذا: لا يُقال للمستخدم «تعذّر» قبل
+    أن تُكتب الحقيقة الواقعة على القرص. نصه جملة عربية كاملة، لأن
+    ``describe_io_error`` يمرّر نص ``OSError`` بلا errno كما هو.
+    """
+
+
 @dataclass
 class TrashEmptyReport:
     """نتيجة تفريغ السلة: ما حُذف نهائياً، وما فشل، وهل أُوقف في منتصفه."""
@@ -3567,36 +3576,26 @@ class Library:
         )
 
         try:
-            with self.conn:
-                self.conn.execute(
-                    "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
-                    " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
-                    (
-                        new_rel_path,
-                        folder_of(new_rel_path),
-                        self._thumb_rel(new_thumb),
-                        new_card,
-                        new_fit,
-                        datetime.now().isoformat(sep=" ", timespec="seconds"),
-                        old_rel_path,
-                    ),
-                )
-                self.conn.execute(
-                    "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
-                    (new_rel_path, old_rel_path),
-                )
+            self._write_moved_row(
+                old_rel_path, new_rel_path, new_thumb, new_card, new_fit
+            )
         except sqlite3.Error:
             # الفهرس لم يتغيّر: نعيد الملف إلى مكانه حتى لا يبقى مسار قديم فيه.
+            if self._put_back(entry, target, old_thumb, new_thumb, moves):
+                raise
+            # التراجع فشل أيضاً: الملف الآن في المسار الجديد والفهرس ما زال
+            # على القديم. بهذا الشكل لا تراه المكتبة، وفحصٌ تالٍ يضيفه صورةً
+            # جديدة بلا اسمه ولا قصّه ولا دورانه. فتُكتب الحقيقة الواقعة على
+            # القرص بدل أن يبقى الفهرس وحده على حال قديمة.
             try:
-                shutil.move(str(target), str(entry.path))
-                if new_thumb is not None and new_thumb.exists():
-                    shutil.move(str(new_thumb), str(old_thumb))
-                for source, destination in reversed(moves):
-                    if destination.exists():
-                        shutil.move(str(destination), str(source))
-            except OSError:
-                pass
-            raise
+                self._write_moved_row(
+                    old_rel_path, new_rel_path, new_thumb, new_card, new_fit
+                )
+            except sqlite3.Error as error:
+                raise PhotoLeftAtNewPath(
+                    f"الملف الآن في «{new_rel_path}» والفهرس ما زال على "
+                    f"«{old_rel_path}»، فلا تظهر الصورة في المكتبة"
+                ) from error
 
         entry.path = target
         entry.rel_path = new_rel_path
@@ -3610,6 +3609,70 @@ class Library:
             dict.__delitem__(self.entries, old_rel_path)
         dict.__setitem__(self.entries, new_rel_path, entry)
         return entry
+
+    def _write_moved_row(
+        self,
+        old_rel_path: str,
+        new_rel_path: str,
+        new_thumb: Path | None,
+        new_card: str | None,
+        new_fit: str | None,
+    ) -> None:
+        """يكتب المسار الجديد في الفهرس، ومعَه ما نُقل من ملفات مشتقة.
+
+        مكان واحد لهذين الاستعلامين: التراجع بعد فشلهما يكتب الشيء نفسه مرة
+        ثانية، ولا يصحّ أن تختلف النسختان في عمود.
+        """
+        with self.conn:
+            self.conn.execute(
+                "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
+                " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
+                (
+                    new_rel_path,
+                    folder_of(new_rel_path),
+                    self._thumb_rel(new_thumb),
+                    new_card,
+                    new_fit,
+                    datetime.now().isoformat(sep=" ", timespec="seconds"),
+                    old_rel_path,
+                ),
+            )
+            self.conn.execute(
+                "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                (new_rel_path, old_rel_path),
+            )
+
+    def _put_back(
+        self,
+        entry: Entry,
+        target: Path,
+        old_thumb: Path | None,
+        new_thumb: Path | None,
+        moves: list[tuple[Path, Path]],
+    ) -> bool:
+        """يردّ ما نُقل إلى مكانه بعد فشل كتابة الفهرس.
+
+        يعيد True إذا عاد ملف الصورة نفسه إلى مساره القديم. وما تعذّرت إعادته
+        من الملفات المشتقة يبقى باسمه الجديد: المصغرة والبطاقة والمعاينة تُبنى
+        من الأصل عند الحاجة، فلا يضيع شيء بفقدها. أما ملف الصورة فلا يُبنى من
+        شيء، ولهذا هو وحده ما يُقاس عليه نجاح الردّ.
+        """
+        try:
+            if target.exists():
+                shutil.move(str(target), str(entry.path))
+            if (
+                new_thumb is not None
+                and old_thumb is not None
+                and new_thumb != old_thumb
+                and new_thumb.exists()
+            ):
+                shutil.move(str(new_thumb), str(old_thumb))
+            for source, destination in reversed(moves):
+                if destination.exists():
+                    shutil.move(str(destination), str(source))
+        except OSError:
+            pass
+        return entry.path.exists() and not target.exists()
 
     def rename(self, entry: Entry, name: str) -> None:
         clean_name = name.strip()
