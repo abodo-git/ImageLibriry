@@ -3741,11 +3741,14 @@ class Library:
 
     def rename(self, entry: Entry, name: str) -> None:
         clean_name = name.strip()
-        if clean_name:
-            entry.name = clean_name
-            self._stored(entry).name = clean_name
-            self._touch(entry.rel_path, name=clean_name)
-            self.conn.commit()
+        if not clean_name:
+            return
+        # الفهرس أولاً ثم الذاكرة: لو فشلت الكتابة بقي الاسم في الشاشة كما هو
+        # في الفهرس، بدل اسم جديد يختفي عند أول تحديث بلا كلمة.
+        self._touch(entry.rel_path, name=clean_name)
+        self.conn.commit()
+        entry.name = clean_name
+        self._stored(entry).name = clean_name
 
     def set_date(self, entry: Entry, date: datetime, time_known: bool = True) -> None:
         entry.date = date

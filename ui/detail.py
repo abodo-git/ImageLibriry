@@ -572,7 +572,13 @@ class DetailScreen(ZoomPane, ScreenBase):
                 field.update()
                 return
             self.page.pop_dialog()
-            self.library.rename(entry, name)
+            try:
+                self.library.rename(entry, name)
+            except Exception as exc:
+                # بلا هذا: الحوار يُغلق، والاستثناء لا يقرأه أحد، والاسم الجديد
+                # يبقى في الشاشة حتى أول تحديث ثم يعود قديماً بلا تفسير.
+                self._error(failure_text("إعادة تسمية الصورة", exc, entry.name))
+                return
             self.show_detail(entry)
             self._toast(f"سُمّيت الصورة «{name}»")
 
@@ -599,17 +605,7 @@ class DetailScreen(ZoomPane, ScreenBase):
 
         def confirm(_event) -> None:
             self.page.pop_dialog()
-            if purge.value:
-                self.library.purge(entry)
-                self.show_library()
-                self._toast(f"حُذفت «{entry.name}» نهائياً")
-                return
-            self.library.trash(entry)
-            self.show_library()
-            self._toast_undo(
-                f"نُقلت «{entry.name}» إلى السلة",
-                lambda: self._undo_trash(entry),
-            )
+            self._apply_delete(entry, purge=bool(purge.value))
 
         dialog = ft.AlertDialog(
             modal=True,
@@ -639,6 +635,34 @@ class DetailScreen(ZoomPane, ScreenBase):
             actions_alignment=ft.MainAxisAlignment.END,
         )
         self.page.show_dialog(dialog)
+
+    def _apply_delete(self, entry: Entry, *, purge: bool) -> bool:
+        """يحذف صورة كما طُلب، ويقول ما جرى، ويعيد True إذا وقع الحذف.
+
+        الحذف النهائي لا رجعة فيه، فشله لا يُبتلع ولا يُقال «حُذفت» قبل أن
+        يقع: نقرة ثانية على صورة يظنّها المستخدم ذاهبة قد تُفقد ما بقي منها.
+        والنقل إلى السلة فشله يعني أن الملف ما زال في مكانه، فيُقال السبب.
+        """
+        if purge:
+            try:
+                self.library.purge(entry)
+            except Exception as exc:
+                self._error(failure_text("الحذف النهائي", exc, entry.name))
+                return False
+            self.show_library()
+            self._toast(f"حُذفت «{entry.name}» نهائياً")
+            return True
+        try:
+            self.library.trash(entry)
+        except Exception as exc:
+            self._error(failure_text("النقل إلى السلة", exc, entry.name))
+            return False
+        self.show_library()
+        self._toast_undo(
+            f"نُقلت «{entry.name}» إلى السلة",
+            lambda: self._undo_trash(entry),
+        )
+        return True
 
     def _apply_move(self, entry: Entry, target: str) -> bool:
         """ينقل صورة إلى تصنيف ويقول ما جرى، ويعيد True إذا نُقلت.
