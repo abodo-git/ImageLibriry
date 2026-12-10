@@ -231,6 +231,8 @@ def _monitors_windows() -> list[Monitor] | None:
             return None
         return found or None
     except Exception:
+        # لا واجهة رسومية على هذا النظام: الالتقاط غير متاح، وهذا جواب
+        # يسأل عنه المستدعي ولا يُسقط البرنامج.
         return None
 
 
@@ -251,6 +253,8 @@ def _monitors_x11() -> list[Monitor] | None:
         height = int(xlib.XDisplayHeight(display, screen))
         return [Monitor(0, 0, width, height, 1.0, True)]
     except Exception:
+        # تعذّرت قراءة مقاسات الشاشة من X: لا قائمة شاشات، فيُعاد None
+        # بدل تخمين شاشة واحدة بمقاس خاطئ.
         return None
     finally:
         xlib.XCloseDisplay(display)
@@ -389,6 +393,7 @@ def _read_pointer_windows() -> tuple[int, int, bool] | None:
         pressed = bool(user32.GetAsyncKeyState(0x01) & 0x8000)
         return (int(point.x), int(point.y), pressed)
     except Exception:
+        # تعذّرت قراءة المؤشر: موضع مجهول، ومن يطلبه يتوقّف عن الرسم.
         return None
 
 
@@ -410,6 +415,7 @@ def _x11() -> tuple[Any, int] | None:
             return None
         return xlib, display
     except Exception:
+        # مكتبة X غير موجودة أو تعذّر فتح الشاشة: الالتقاط غير متاح هنا.
         return None
 
 

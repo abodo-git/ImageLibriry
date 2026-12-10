@@ -144,6 +144,7 @@ def _dimension(value: object) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
+        # قيمة الإعداد ليست رقماً: تُقرأ كأنها غائبة، فيُستعمل الافتراضي.
         return None
 
 
@@ -485,6 +486,7 @@ def parse_timestamp_parts(value: str) -> tuple[datetime, bool] | None:
             int(match.group("second") or 0),
         )
     except ValueError:
+        # الاسم لا يطابق صيغة التاريخ: يُترك لمن يجرّب الصيغ التالية.
         return None
     return (parsed, match.group("hour") is not None)
 
@@ -504,6 +506,7 @@ def parse_datetime_text(value: str) -> datetime | None:
         try:
             return datetime.strptime(value, fmt)
         except ValueError:
+            # صيغة لا تطابق هذا النص: يُجرَّب التالي، والفشل الكلي يُقال بعده.
             continue
     return parse_timestamp(value)
 
@@ -791,6 +794,8 @@ def file_hash(path: Path, sample: int = HASH_SAMPLE) -> str | None:
                 digest.update(chunk)
                 remaining -= len(chunk)
     except OSError:
+        # تعذّرت قراءة أول بايتات الملف (مقفول أو اختفى): بصمة جزئية مجهولة
+        # ليست بصمة ناقصة، فتُعاد None ولا تُقارن.
         return None
     return f"{size}:{digest.hexdigest()}"
 
@@ -847,6 +852,7 @@ def file_stamp(path: Path) -> tuple[int, int] | None:
     try:
         info = path.stat()
     except OSError:
+        # لا طابع زمني لملف غائب: من يسأل يميّز None عن طابع حقيقي.
         return None
     return (info.st_size, info.st_mtime_ns)
 
@@ -859,6 +865,7 @@ def full_hash(path: Path) -> str | None:
             for chunk in iter(lambda: handle.read(1 << 20), b""):
                 digest.update(chunk)
     except OSError:
+        # الملف اختفى أو انقفل في أثناء القراءة: بصمة مجهولة لا بصمة ناقصة.
         return None
     return digest.hexdigest()
 
@@ -1237,6 +1244,8 @@ class SingleInstance:
             else:
                 fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
         except OSError:
+            # تحرير قفل عند الإغلاق: لا شيء يُفعل بفشله، وإغلاق المقبض بعده
+            # يُسقط القفل معه. الاستمرار هنا هو السلوك الصحيح لا تسامح.
             pass
         self._handle.close()
         self._handle = None
@@ -2550,6 +2559,7 @@ class Library:
         try:
             return path.relative_to(self.root).as_posix()
         except ValueError:
+            # مسار خارج مجلد المكتبة: ليس له مسار نسبي، فيُعاد None عمداً.
             return None
 
     def _stored(self, entry: Entry) -> Entry:
@@ -2593,6 +2603,8 @@ class Library:
                             ):
                                 found[f"{prefix}{item.name}"] = Path(item.path)
                         except OSError:
+                            # عنصر اختفى بين سرده وقراءته: يُتخطّى وحده،
+                            # وإسقاط المشي كله من أجله يجعل مكتبة تبدو مفقودة.
                             continue
             except OSError:
                 if lost is not None:
@@ -2716,6 +2728,8 @@ class Library:
                         file_hash(path) if row is None or force or stat_changed else None
                     )
                 except OSError:
+                    # ملف اختفى في أثناء الفحص: يُعدّ في التقرير ويُتخطّى،
+                    # والفحص يكمل لبقية الصور.
                     report.vanished += 1
                     continue
                 report.checked += 1
@@ -3147,6 +3161,7 @@ class Library:
         try:
             rel_path = Path(path).resolve().relative_to(self.data_dir.resolve()).as_posix()
         except ValueError:
+            # الملف ليس داخل Data: لا سجل له في هذا الفهرس، وهذا جواب لا خطأ.
             return None
         return self.entries.get(rel_path)
 
@@ -4497,6 +4512,8 @@ class Library:
                 try:
                     self._write_card(entry, thumb)
                 except OSError:
+                    # المصغرة موجودة والبطاقة مشتقة منها: فشل كتابتها لا يمنع
+                    # عرض المصغرة، وتُبنى في المرة التالية.
                     return thumb
             return thumb
         if not entry.path.exists():
@@ -4900,6 +4917,8 @@ class Library:
                                 Path(entry.path).relative_to(self.thumbs_dir).as_posix()
                             )
             except OSError:  # pragma: no cover - مجلد اختفى أثناء المسح
+                # مجلد المصغرات تغيّر تحتنا: يُتخطّى هذا العنصر وحده، والقائمة
+                # تُبنى مما بقي.
                 continue
         return found
 

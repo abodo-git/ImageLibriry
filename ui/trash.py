@@ -8,7 +8,7 @@ from core import (
     Entry,
     photo_count,
 )
-from ui.base import ScreenBase, failed_name
+from ui.base import ScreenBase, failed_name, failure_text
 from ui.labels import photo_verb
 from ui.theme import (
     DANGER,
@@ -20,14 +20,39 @@ from ui.theme import (
 class TrashScreen(ScreenBase):
     """السلة: الاسترجاع، الحذف النهائي، والإفراغ."""
 
-    def _undo_trash(self, entry: Entry) -> None:
+    def _apply_restore(self, entry: Entry) -> bool:
+        """يعيد صورة من السلة ويقول ما جرى، ولا يقول «استُعيدت» قبل أن تقع.
+
+        كان يمسك ``ValueError`` وحده، و``restore_from_trash`` ينقل ملفاً قد
+        يفشل بـ``OSError`` (قرص ممتلئ، أو ملف مقفول، أو مجلد بلا صلاحية)، فيخرج
+        الاستثناء إلى سطر لا يقرأه أحد ويبقى الملف في السلة بلا كلمة. والاستعادة
+        هي ما يفعله من فقد شيئاً أصلاً، فصمتها أسوأ من رسالة فشل: يظنّ أنه
+        استعاد، ثم لا يجد الصورة في المكتبة ولا يعرف لماذا.
+        """
         try:
             restored = self.library.restore_from_trash(entry)
-        except ValueError as exc:
-            self._error(str(exc))
-            return
+        except (OSError, ValueError) as exc:
+            self._error(failure_text("استعادة الصورة", exc, entry.name))
+            return False
         self.show_library()
         self._toast(f"تمت استعادة «{restored.name}»")
+        return True
+
+    def _undo_trash(self, entry: Entry) -> None:
+        """التراجع بعد الحذف: الباب نفسه، حتى لا يصمت مسار ويقول آخر."""
+        self._apply_restore(entry)
+
+    def _apply_purge(self, entry: Entry) -> bool:
+        """حذف نهائي من السلة: لا رجعة فيه، فلا يُعلن قبل أن يقع."""
+        try:
+            self.library.purge(entry)
+        except Exception as exc:
+            self._error(failure_text("الحذف النهائي", exc, entry.name))
+            return False
+        self.library.mark_destructive_seen()
+        self.show_library()
+        self._toast(f"حُذفت نهائياً: «{entry.name}»")
+        return True
 
     def _trash_dialog(self) -> None:
         entries = self.library.trashed_entries()
@@ -165,8 +190,5 @@ class TrashScreen(ScreenBase):
 
     def _purge_from_trash_dialog(self, entry: Entry) -> None:
         self.page.pop_dialog()
-        self.library.purge(entry)
-        self.library.mark_destructive_seen()
-        self.show_library()
-        self._toast(f"حُذفت نهائياً: «{entry.name}»")
+        self._apply_purge(entry)
         self._trash_dialog()
