@@ -2306,7 +2306,7 @@ class LibraryScreen(ScreenBase):
             if badge is not None:
                 badge.visible = False
                 badge.update()
-        except Exception:  # pragma: no cover - نافذة أُغلقت
+        except Exception:  # pragma: no cover - نافذة أُغلقت: الرسم فيها لا يُبلَّغ عنه
             pass
 
     def _queue_alerts_refresh(self) -> None:
@@ -2362,7 +2362,7 @@ class LibraryScreen(ScreenBase):
                 area.controls = self._build_alerts()
                 area.visible = bool(area.controls)
                 area.update()
-            except Exception:  # pragma: no cover - نافذة أُغلقت
+            except Exception:  # pragma: no cover - نافذة أُغلقت: الرسم فيها لا يُبلَّغ عنه
                 pass
 
         self.on_ui_thread(draw)
@@ -2385,7 +2385,7 @@ class LibraryScreen(ScreenBase):
             media.alignment = ft.Alignment.CENTER
             media.content = ft.Icon(ft.Icons.BROKEN_IMAGE_OUTLINED, size=30, color="#94A3B8")
             media.update()
-        except Exception:  # pragma: no cover - نافذة أُغلقت
+        except Exception:  # pragma: no cover - نافذة أُغلقت: الرسم فيها لا يُبلَّغ عنه
             pass
         if badge is None:
             return
@@ -2402,7 +2402,7 @@ class LibraryScreen(ScreenBase):
                         control.icon = ft.Icons.BROKEN_IMAGE_OUTLINED
                         control.color = "#991B1B"
             badge.update()
-        except Exception:  # pragma: no cover - نافذة أُغلقت
+        except Exception:  # pragma: no cover - نافذة أُغلقت: الرسم فيها لا يُبلَّغ عنه
             pass
 
     def _retry_failed_thumbs(self) -> None:

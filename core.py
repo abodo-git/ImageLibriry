@@ -2607,6 +2607,8 @@ class Library:
                             # وإسقاط المشي كله من أجله يجعل مكتبة تبدو مفقودة.
                             continue
             except OSError:
+                # مجلد تعذّر سرده (اختفى أو سُحب منه الإذن): يُسمّى في lost
+                # ويُتخطّى فرعه، فلا تُعلن مكتبة كاملة مفقودة من أجل مجلد واحد.
                 if lost is not None:
                     lost.append(prefix.rstrip("/") or directory.name)
                 continue
@@ -3755,6 +3757,9 @@ class Library:
                 if destination.exists():
                     shutil.move(str(destination), str(source))
         except OSError:
+            # ردّ ملف مشتق فشل بعد فشل الفهرس: يُترك باسمه الجديد، لأنه يُبنى
+            # من الأصل عند الحاجة. ما يُقاس هو ملف الصورة نفسه في السطر التالي،
+            # وهو الوحيد الذي لا يُبنى من شيء.
             pass
         return entry.path.exists() and not target.exists()
 
