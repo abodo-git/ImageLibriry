@@ -1596,6 +1596,10 @@ class Library:
         self.trash_dir = self.root / "Trash"
         self.legacy_file = self.root / "library.json"
 
+        # كل سجل تقرأه الشاشات من هنا، لا من SQL. وهذا صحيح فقط لأن عملية
+        # واحدة تكتب في المكتبة: لا ثاني يضيف أو يحذف صفاً في هذا الملف، ولو
+        # أُزيل قفل النسخة الواحدة (SingleInstance) لصار كل مسار كتابة هنا
+        # يقرأ حالة قديمة ويكتب فوقها، ولا شيء في هذا الملف يكشف ذلك.
         self.entries: _EntryMap = _EntryMap(self)
         self.duplicate_groups: list[list[str]] = []
         # الحالة تُقرأ من القرص الآن لا بعد أول فحص: من يبني المكتبة
@@ -3781,14 +3785,11 @@ class Library:
                 continue
             self.trash(entry)
             moved += 1
-        # بقي عضو واحد في المكتبة، فلم تعد مجموعة
+        # بقي عضو واحد في المكتبة، فلم تعد مجموعة. الفرعان هنا كانا يُزيلان
+        # الفهرس نفسه، فأحدهما سطر ميت يوهم بأن بقاء عضو يعني بقاء مجموعة.
         for index, existing in enumerate(self.duplicate_groups):
             if keep in existing:
-                if len(existing) < 2:
-                    self.duplicate_groups.pop(index)
-                else:
-                    self.duplicate_groups[index] = [keep]
-                    self.duplicate_groups.pop(index)
+                self.duplicate_groups.pop(index)
                 break
         self._save_groups()
         return moved
