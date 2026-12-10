@@ -1422,6 +1422,16 @@ class IntegrityReport:
     missing_in_trash: list[str] = field(default_factory=list)
     # مجلدات تعذّرت قراءتها، فما فيها لم يُقارَن ولم يُدّعَ عنه شيء.
     lost_folders: list[str] = field(default_factory=list)
+    # صفوف سليمة بلا مصغرة على القرص: الشبكة تعرض مكانها فراغاً.
+    no_thumbnail: list[str] = field(default_factory=list)
+    # صفوف مصغرتها موجودة وبطاقتها غائبة: البطاقة تُبنى من المصغرة، فغيابها
+    # يعني عملاً لم يُكمل، لا صورة تالفة.
+    no_card: list[str] = field(default_factory=list)
+    # مصغرة أقدم من الصورة التي بُنيت منها: الصورة تغيّرت من خارج البرنامج
+    # (استُبدلت أو عُدّلت) والمصغرة ما زالت تصف ما كان. وهذا لا يمسك تغييراً في
+    # إعدادات الصورة (تدوير أو قص) لأن ملف الأصل لا يتغيّر عنده؛ لذلك يُسمّى
+    # الفحص بما يقيسه لا بما نتمنّى أن يقيسه.
+    stale_derived: list[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -1431,6 +1441,9 @@ class IntegrityReport:
             or self.untracked
             or self.missing_in_trash
             or self.lost_folders
+            or self.no_thumbnail
+            or self.no_card
+            or self.stale_derived
         )
 
 
@@ -2625,7 +2638,8 @@ class Library:
         report = IntegrityReport()
         with self._read_snapshot() as conn:
             rows = conn.execute(
-                "SELECT rel_path, status, trash_path FROM items ORDER BY rel_path"
+                "SELECT rel_path, status, trash_path, thumb, card FROM items"
+                " ORDER BY rel_path"
             ).fetchall()
         on_disk = self._walk(report.lost_folders)
         known: set[str] = set()
@@ -2643,6 +2657,24 @@ class Library:
                 report.rows += 1
                 if rel_path not in on_disk:
                     report.missing.append(rel_path)
+                    continue
+                # المشتقات تُقاس بعد التأكد من الأصل: مصغرة صورة غائبة ليست
+                # مشكلة مصغرة.
+                thumb = row["thumb"]
+                thumb_file = (self.root / thumb) if thumb else None
+                if thumb_file is None or not thumb_file.exists():
+                    report.no_thumbnail.append(rel_path)
+                    continue
+                card = row["card"]
+                if not card or not (self.root / card).exists():
+                    report.no_card.append(rel_path)
+                try:
+                    if thumb_file.stat().st_mtime < on_disk[rel_path].stat().st_mtime:
+                        report.stale_derived.append(rel_path)
+                except OSError:
+                    # الأصل اختفى بين المشي والقياس: يُعدّ في missing عند
+                    # الفحص التالي، ولا يُدّعى عنه شيء هنا.
+                    pass
         report.untracked = sorted(set(on_disk) - known)
         return report
 

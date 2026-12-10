@@ -75,6 +75,21 @@ def integrity_sentence(report) -> str:
             f"{photo_count(len(report.missing_in_trash))} في السلة بلا ملف،"
             f" أوّلها «{report.missing_in_trash[0]}»"
         )
+    if report.no_thumbnail:
+        parts.append(
+            f"{photo_count(len(report.no_thumbnail))} بلا مصغرة،"
+            f" أوّلها «{report.no_thumbnail[0]}»"
+        )
+    if report.no_card:
+        parts.append(
+            f"{photo_count(len(report.no_card))} مصغرتها موجودة وبطاقتها غائبة،"
+            f" أوّلها «{report.no_card[0]}»"
+        )
+    if report.stale_derived:
+        parts.append(
+            f"{photo_count(len(report.stale_derived))} مصغرتها أقدم من صورتها،"
+            f" أوّلها «{report.stale_derived[0]}»"
+        )
     if report.lost_folders:
         parts.append(
             f"تعذّرت قراءة {photo_count(len(report.lost_folders))} من المجلدات،"

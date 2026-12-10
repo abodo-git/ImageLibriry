@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PIL import Image
@@ -21,6 +22,8 @@ def library_with_photos(tmp_path: Path, count: int = 2) -> Library:
         Image.new("RGB", (60, 40), (30, 90, 160 + index)).save(path)
     library = Library(root=tmp_path, scan_now=False)
     library.scan()
+    while library.fill_missing_thumbs(50):
+        pass
     return library
 
 
@@ -204,5 +207,42 @@ def test_the_settings_dialog_runs_the_check_and_says_what_it_found(
         assert "لا يصلح شيئاً" in said, said
         assert start.disabled is False
         assert not any(ch in said for ch in "٠١٢٣٤٥٦٧٨٩"), said
+    finally:
+        library.close()
+
+
+def test_a_missing_thumbnail_is_counted_and_left_alone(tmp_path: Path) -> None:
+    """صورة سليمة بلا مصغرة: الشبكة تعرض فراغاً، ولا شيء يقول لماذا."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        entry = library.entries["a/2026-09-01_101010.jpg"]
+        thumb = entry.thumb_path
+        assert thumb is not None and thumb.exists()
+        thumb.unlink()
+
+        report = library.integrity_report()
+
+        assert report.no_thumbnail == ["a/2026-09-01_101010.jpg"]
+        assert report.clean is False
+        assert not thumb.exists(), "أُعيد بناء المصغرة والفحص لا يصلح"
+    finally:
+        library.close()
+
+
+def test_a_thumbnail_older_than_its_photo_is_counted(tmp_path: Path) -> None:
+    """الصورة تغيّرت من خارج البرنامج والمصغرة ما زالت تصف ما كان."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        path = tmp_path / "Data" / "a" / "2026-09-01_101010.jpg"
+        entry = library.entries["a/2026-09-01_101010.jpg"]
+        thumb = entry.thumb_path
+        assert thumb is not None
+        stamp = thumb.stat().st_mtime + 2
+        os.utime(path, (stamp, stamp))
+
+        report = library.integrity_report()
+
+        assert report.stale_derived == ["a/2026-09-01_101010.jpg"]
+        assert report.clean is False
     finally:
         library.close()
