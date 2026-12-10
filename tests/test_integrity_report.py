@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -300,5 +301,30 @@ def test_the_rebuild_action_measures_what_was_never_measured(tmp_path: Path) -> 
         assert after.unmeasured == []
         assert after.clean is True
         assert entry.thumb_path is not None and entry.thumb_path.exists()
+    finally:
+        library.close()
+
+
+def test_a_failed_rebuild_leaves_the_old_thumbnail_in_place(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """إجراء يُصلح لا يجوز أن يترك المكتبة أسوأ مما وجدها."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        rel = "a/2026-09-01_101010.jpg"
+        entry = library.entries[rel]
+        before = entry.thumb_path
+        assert before is not None and before.exists()
+        bytes_before = before.read_bytes()
+
+        def refuse(*_args, **_kwargs):
+            raise OSError(errno.ENOSPC, "القرص ممتلئ")
+
+        monkeypatch.setattr(Library, "ensure_thumbnail", refuse)
+        assert library.rebuild_thumbnail(entry) is False
+
+        assert before.exists(), "المصغرة القديمة اختفت بسبب إجراء إصلاح"
+        assert before.read_bytes() == bytes_before
+        assert entry.thumb_path == before
     finally:
         library.close()

@@ -2710,11 +2710,34 @@ class Library:
         يُطلب من صاحب المكتبة لا من تلقاء نفسه: هو الطريق الذي يجعل صفاً «لم
         يُقس» مقيساً بلا أن يصير الفحص كاتباً. ولا يكتب البصمة هنا - الباني
         يكتبها، وهذا نداء متعمّد له.
+
+        والقديمة تُنحّى ولا تُحذف: إجراء يُصلح لا يجوز أن يترك المكتبة أسوأ
+        مما وجدها، فمصغرة فشل بناؤها تعود إلى مكانها كما كانت.
         """
         thumb = entry.thumb_path or self.thumbnail_path_for(entry.rel_path)
-        thumb.unlink(missing_ok=True)
+        backup = thumb.with_name(thumb.name + ".rebuild")
+        moved = False
+        if thumb.exists():
+            # النقل قد يفشل (مقفول أو قرص ممتلئ): عندها يُبنى فوق الملف
+            # القائم، وهو ما كان يحدث قبل هذا الإجراء.
+            with contextlib.suppress(OSError):
+                thumb.replace(backup)
+                moved = True
         entry.thumb_path = None
-        return self.ensure_thumbnail(entry) is not None
+        try:
+            built = self.ensure_thumbnail(entry) is not None
+        except Exception:
+            # فشل البناء يُبلَّغ عنه بنتيجة False ورسالة المستدعي، وليس هنا؛
+            # والمهم أن القديمة تعود، فلا يخسر شيء.
+            built = False
+        if not built:
+            if moved and backup.exists():
+                with contextlib.suppress(OSError):
+                    backup.replace(thumb)
+                entry.thumb_path = thumb
+            return False
+        backup.unlink(missing_ok=True)
+        return True
 
     @staticmethod
     def _thumb_stamp(row: sqlite3.Row) -> str:
