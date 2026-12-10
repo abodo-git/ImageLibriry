@@ -246,3 +246,39 @@ def test_a_thumbnail_older_than_its_photo_is_counted(tmp_path: Path) -> None:
         assert report.clean is False
     finally:
         library.close()
+
+
+def test_a_thumbnail_built_with_old_settings_is_counted(tmp_path: Path) -> None:
+    """عطل التدوير نفسه: المصغرة موجودة وتبدو سليمة وتصف حالة قديمة."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        rel = "a/2026-09-01_101010.jpg"
+        assert library.integrity_report().clean is True
+        # الإعداد تغيّر في الفهرس ولم تُبنَ المصغرة من جديد
+        library.conn.execute("UPDATE items SET rotate = 1 WHERE rel_path = ?", (rel,))
+        library.conn.commit()
+
+        report = library.integrity_report()
+
+        assert report.stale_settings == [rel]
+        assert report.clean is False
+        assert report.no_thumbnail == []
+    finally:
+        library.close()
+
+
+def test_an_unmeasured_thumbnail_is_not_a_clean_one(tmp_path: Path) -> None:
+    """بصمة NULL تعني «لم تُقس» لا «سليم»: أول فحص لا يعطي درجة كاملة لما لم يرَه."""
+    library = library_with_photos(tmp_path, count=1)
+    try:
+        rel = "a/2026-09-01_101010.jpg"
+        library.conn.execute("UPDATE items SET thumb_stamp = NULL WHERE rel_path = ?", (rel,))
+        library.conn.commit()
+
+        report = library.integrity_report()
+
+        assert report.unmeasured == [rel]
+        assert report.clean is False
+        assert report.stale_settings == []
+    finally:
+        library.close()

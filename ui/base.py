@@ -90,6 +90,16 @@ def integrity_sentence(report) -> str:
             f"{photo_count(len(report.stale_derived))} مصغرتها أقدم من صورتها،"
             f" أوّلها «{report.stale_derived[0]}»"
         )
+    if report.stale_settings:
+        parts.append(
+            f"{photo_count(len(report.stale_settings))} مصغرتها بُنيت بإعدادات"
+            f" غير الحالية، أوّلها «{report.stale_settings[0]}»"
+        )
+    if report.unmeasured:
+        parts.append(
+            f"{photo_count(len(report.unmeasured))} لم تُقس مصغرتها بعد"
+            f" (تُقاس عند بنائها من جديد)"
+        )
     if report.lost_folders:
         parts.append(
             f"تعذّرت قراءة {photo_count(len(report.lost_folders))} من المجلدات،"

@@ -362,6 +362,11 @@ CREATE TABLE IF NOT EXISTS items (
     date         TEXT NOT NULL,
     thumb        TEXT,
     card         TEXT,
+    -- بصمة الإعدادات التي بُنيت بها المصغرة. كاتبها الوحيد بانِي المصغرة
+    -- (ensure_thumbnail وmake_thumbnail عبر _record_thumb_stamp)؛ لا يكتبها
+    -- نقل ولا إعادة تسمية ولا فحص، وإلا صار المخزَّن والحالي شيئاً واحداً
+    -- وصار الفحص يقارن الصفّ بنفسه وينجح دائماً. NULL تعني «لم تُقس».
+    thumb_stamp  TEXT,
     crop         TEXT,
     rotate       INTEGER NOT NULL DEFAULT 0,
     angle        REAL NOT NULL DEFAULT 0,
@@ -1432,6 +1437,14 @@ class IntegrityReport:
     # إعدادات الصورة (تدوير أو قص) لأن ملف الأصل لا يتغيّر عنده؛ لذلك يُسمّى
     # الفحص بما يقيسه لا بما نتمنّى أن يقيسه.
     stale_derived: list[str] = field(default_factory=list)
+    # مصغرة بُنيت بإعدادات غير الإعدادات الحالية (تدوير أو تسوية أو قص تغيّر
+    # بعد بنائها): هذا هو عطل التدوير نفسه - المصغرة موجودة وتبدو سليمة وتصف
+    # حالة لم تعد الصورة عليها.
+    stale_settings: list[str] = field(default_factory=list)
+    # مصغرة لم تُقس قط (بصمتها NULL): ليست سليمة ولا سيئة، بل غير مقيسة. ولا
+    # تُعدّ اتفاقاً، وإلا أعطى أول فحص على مكتبة قديمة درجة كاملة للصفوف التي
+    # لم ينظر إليها.
+    unmeasured: list[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -1444,6 +1457,8 @@ class IntegrityReport:
             or self.no_thumbnail
             or self.no_card
             or self.stale_derived
+            or self.stale_settings
+            or self.unmeasured
         )
 
 
@@ -2074,6 +2089,11 @@ class Library:
             conn.execute("UPDATE items SET colour = NULL")
             self._set_meta(COLOUR_SOURCE_META, COLOUR_SOURCE_THUMB)
             conn.commit()
+        if "thumb_stamp" not in columns:
+            # تُضاف فارغة: القيمة تُكتب عند بناء المصغرة التالية، وما لم تُبنَ
+            # بعد يبقى NULL ويُعدّه الفحص «لم تُقس» لا «سليم».
+            conn.execute("ALTER TABLE items ADD COLUMN thumb_stamp TEXT")
+            conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
             rows = list(conn.execute("SELECT rel_path FROM items"))
@@ -2638,7 +2658,8 @@ class Library:
         report = IntegrityReport()
         with self._read_snapshot() as conn:
             rows = conn.execute(
-                "SELECT rel_path, status, trash_path, thumb, card FROM items"
+                "SELECT rel_path, status, trash_path, thumb, card,"
+                " thumb_stamp, rotate, angle, crop, content_hash FROM items"
                 " ORDER BY rel_path"
             ).fetchall()
         on_disk = self._walk(report.lost_folders)
@@ -2668,6 +2689,11 @@ class Library:
                 card = row["card"]
                 if not card or not (self.root / card).exists():
                     report.no_card.append(rel_path)
+                stamp = row["thumb_stamp"]
+                if not stamp:
+                    report.unmeasured.append(rel_path)
+                elif stamp != self._thumb_stamp(row):
+                    report.stale_settings.append(rel_path)
                 try:
                     if thumb_file.stat().st_mtime < on_disk[rel_path].stat().st_mtime:
                         report.stale_derived.append(rel_path)
@@ -2677,6 +2703,35 @@ class Library:
                     pass
         report.untracked = sorted(set(on_disk) - known)
         return report
+
+    @staticmethod
+    def _thumb_stamp(row: sqlite3.Row) -> str:
+        """بصمة ما بُنيت به المصغرة: المحتوى ثم التدوير ثم التسوية ثم القص.
+
+        تُحسب من الصفّ الحالي في كل مرة، لا تُقرأ من عمود مخزَّن: قراءة قيمة
+        مخزَّنة كانت ستجعل المقارنة بين الشيء ونفسه.
+        """
+        crop = row["crop"] or ""
+        angle = float(row["angle"] or 0)
+        content = row["content_hash"] or ""
+        return f"{content}|{int(row['rotate'] or 0) % 4}|{angle:.2f}|{crop}"
+
+    def _record_thumb_stamp(self, entry: Entry) -> None:
+        """يسجّل بصمة الإعدادات التي بُنيت بها المصغرة الآن.
+
+        هذا هو الكاتب الوحيد لهذا العمود، ويُستدعى من بانِي المصغرة وحده
+        (``ensure_thumbnail`` و``make_thumbnail``). أي كاتب آخر - نقل، أو
+        إعادة تسمية، أو فحص - يجعل المخزَّن والحالي شيئاً واحداً، فيصير الفحص
+        تصفيقاً لنفسه.
+        """
+        row = self.row(entry.rel_path)
+        if row is None:
+            return
+        self.conn.execute(
+            "UPDATE items SET thumb_stamp = ? WHERE rel_path = ?",
+            (self._thumb_stamp(row), entry.rel_path),
+        )
+        self.conn.commit()
 
     def scan(
         self,
@@ -4593,6 +4648,8 @@ class Library:
             output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
+            # بصمة الإعدادات تُكتب هنا، في اللحظة التي صُنعت فيها المصغرة.
+            self._record_thumb_stamp(entry)
             # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
             full = picture.crop(box)
             full.thumbnail((FIT_SIZE, FIT_SIZE))
@@ -5123,6 +5180,7 @@ class Library:
             output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
+            self._record_thumb_stamp(entry)
 
         old_thumb = entry.thumb_path
         stored = self._stored(entry)
