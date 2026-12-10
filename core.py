@@ -3252,38 +3252,56 @@ class Library:
 
         rows = list(
             self.conn.execute(
-                "SELECT rel_path, thumb FROM items WHERE folder = ? OR folder LIKE ?",
+                "SELECT rel_path, thumb, card, fit FROM items"
+                " WHERE folder = ? OR folder LIKE ?",
                 (old, old + "/%"),
             )
         )
         moves = [
-            (row["rel_path"], target_rel + row["rel_path"][len(old) :], row["thumb"])
+            [
+                row["rel_path"],
+                target_rel + row["rel_path"][len(old) :],
+                row["thumb"],
+                row["card"],
+                row["fit"],
+            ]
             for row in rows
         ]
         target.parent.mkdir(parents=True, exist_ok=True)
         source.rename(target)
-        moved_thumbs: list[tuple[Path, Path]] = []
+        moved_files: list[tuple[Path, Path]] = []
         try:
-            for _old_rel, new_rel, thumb in moves:
-                if not thumb:
-                    continue
-                old_thumb = self.root / thumb
-                new_thumb = self.thumbnail_path_for(new_rel)
-                if old_thumb.exists() and old_thumb != new_thumb:
-                    new_thumb.parent.mkdir(parents=True, exist_ok=True)
-                    old_thumb.rename(new_thumb)
-                    moved_thumbs.append((new_thumb, old_thumb))
+            for move in moves:
+                old_rel, new_rel, thumb = move[0], move[1], move[2]
+                if thumb:
+                    old_thumb = self.root / thumb
+                    new_thumb = self.thumbnail_path_for(new_rel)
+                    if old_thumb.exists() and old_thumb != new_thumb:
+                        new_thumb.parent.mkdir(parents=True, exist_ok=True)
+                        old_thumb.rename(new_thumb)
+                        moved_files.append((new_thumb, old_thumb))
+                new_card, new_fit, carried = self._carry_derived(
+                    old_rel, new_rel, move[3], move[4]
+                )
+                moved_files.extend(
+                    (carried_to, carried_from)
+                    for carried_from, carried_to in carried
+                )
+                move[3] = new_card
+                move[4] = new_fit
             with self.conn:
                 now = datetime.now().isoformat(sep=" ", timespec="seconds")
-                for old_rel, new_rel, thumb in moves:
+                for old_rel, new_rel, thumb, card, fit in moves:
                     thumb_after = self.thumbnail_path_for(new_rel) if thumb else None
                     self.conn.execute(
                         "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
-                        " updated_at = ? WHERE rel_path = ?",
+                        " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
                         (
                             new_rel,
                             folder_of(new_rel),
                             self._thumb_rel(thumb_after),
+                            card,
+                            fit,
                             now,
                             old_rel,
                         ),
@@ -3293,11 +3311,11 @@ class Library:
                         (new_rel, old_rel),
                     )
         except Exception:
-            for new_thumb, old_thumb in reversed(moved_thumbs):
+            for new_file, old_file in reversed(moved_files):
                 with contextlib.suppress(OSError):
-                    if new_thumb.exists():
-                        old_thumb.parent.mkdir(parents=True, exist_ok=True)
-                        new_thumb.rename(old_thumb)
+                    if new_file.exists():
+                        old_file.parent.mkdir(parents=True, exist_ok=True)
+                        new_file.rename(old_file)
             with contextlib.suppress(OSError):
                 if target.exists() and not source.exists():
                     target.rename(source)
@@ -3307,10 +3325,16 @@ class Library:
         return len(moves)
 
     def _renamed_paths(
-        self, old: str, target_rel: str, moves: list[tuple[str, str, str | None]]
+        self,
+        old: str,
+        target_rel: str,
+        moves: list[list[str | None]],
     ) -> None:
         """يتبع القرص في الذاكرة: نفس الكائنات بمسارات جديدة، بلا إعادة فحص."""
-        for old_rel, new_rel, thumb in moves:
+        for move in moves:
+            old_rel, new_rel, thumb, card, fit = move
+            if old_rel is None or new_rel is None:
+                continue
             entry = dict.get(self.entries, old_rel)
             if entry is None:
                 continue
@@ -3318,15 +3342,16 @@ class Library:
             entry.rel_path = new_rel
             entry.path = self.data_dir / Path(new_rel)
             entry.thumb_path = self.thumbnail_path_for(new_rel) if thumb else None
+            entry.card_thumb = (self.root / card) if card else None
+            entry.fit_view = (self.root / fit) if fit else None
             dict.__setitem__(self.entries, new_rel, entry)
+        renamed = {
+            move[0]: move[1] for move in moves if move[0] is not None and move[1] is not None
+        }
         for group in self.duplicate_groups:
             for index, rel_path in enumerate(group):
-                if rel_path in {old_rel for old_rel, _new, _thumb in moves}:
-                    group[index] = next(
-                        new_rel
-                        for old_rel, new_rel, _thumb in moves
-                        if old_rel == rel_path
-                    )
+                if rel_path in renamed:
+                    group[index] = renamed[rel_path]
         self._dirs = sorted(
             {
                 target_rel + path[len(old) :]
@@ -3412,6 +3437,56 @@ class Library:
         roots = sorted(path for path in known if "/" not in path)
         return [build(root) for root in roots]
 
+    def _carry_derived(
+        self, old_rel: str, new_rel: str, card_rel: str | None, fit_rel: str | None
+    ) -> tuple[str | None, str | None, list[tuple[Path, Path]]]:
+        """ينقل بطاقة الصورة ومصغرتها الكاملة إلى أسماء المسار الجديد.
+
+        اسمهما مشتق من اسم المصغرة، وهو مشتق من المسار: تركهما في مكانهما
+        يبقي في Thumbnails ملفات لا تخصّ صورة، ويترك الفهرس يشير إلى اسم لا
+        علاقة له بالمسار الجديد. ويعيد (البطاقة، العرض الكامل، الحركات)،
+        والحركات تُعكس كما هي إن فشلت كتابة الفهرس.
+        """
+        moves: list[tuple[Path, Path]] = []
+        new_card = card_rel
+        old_card = (self.root / card_rel) if card_rel else None
+        if old_card is not None:
+            if not old_card.exists():
+                # عمود يشير إلى ملف غير موجود: يُترك فارغاً ليُبنى من المصغرة
+                new_card = None
+            else:
+                target = card_path_of(self.thumbnail_path_for(new_rel))
+                if target is not None and target != old_card:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(old_card), str(target))
+                    moves.append((old_card, target))
+                    new_card = self._thumb_rel(target)
+        new_fit = fit_rel
+        if fit_rel is not None and not (self.root / fit_rel).exists():
+            new_fit = None
+        old_fit = self.fit_thumbnail_path_for(old_rel)
+        new_fit_path = self.fit_thumbnail_path_for(new_rel)
+        sources: list[Path] = []
+        if old_fit.parent.exists():
+            sources = [
+                old_fit,
+                *sorted(old_fit.parent.glob(f"{old_fit.stem}-*{old_fit.suffix}")),
+            ]
+        for source in sources:
+            if not source.exists():
+                continue
+            destination = new_fit_path.with_name(
+                new_fit_path.stem + source.name[len(old_fit.stem) :]
+            )
+            if destination == source:
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(destination))
+            moves.append((source, destination))
+            if fit_rel is not None and (self.root / fit_rel) == source:
+                new_fit = self._thumb_rel(destination)
+        return new_card, new_fit, moves
+
     def move_to_category(self, entry: Entry, category: str) -> Entry:
         """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث الفهرس."""
         category = category.strip("/")
@@ -3438,8 +3513,6 @@ class Library:
             return (self.root / value) if value else fallback
 
         old_thumb = stored("thumb", entry.thumb_path)
-        old_card = stored("card", entry.card_thumb)
-        old_view = stored("fit", entry.fit_view)
 
         self._delete_previews(entry)
         shutil.move(str(entry.path), str(target))
@@ -3456,37 +3529,12 @@ class Library:
         # المسار. تركهما في مكانهما كان يبقي في Thumbnails ملفات لا تخصّ صورة
         # (عشرات الكيلوبايت لكل صورة منقولة) ويترك الفهرس يشير إلى اسم لا علاقة
         # له بالمسار الجديد.
-        moves: list[tuple[Path, Path]] = []
-        new_card = old_card
-        if new_card is not None and new_card.exists():
-            candidate_card = card_path_of(self.thumbnail_path_for(new_rel_path))
-            if candidate_card is not None and candidate_card != new_card:
-                candidate_card.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(new_card), str(candidate_card))
-                moves.append((new_card, candidate_card))
-                new_card = candidate_card
-        new_view = old_view
-        old_fit = self.fit_thumbnail_path_for(entry.rel_path)
-        new_fit = self.fit_thumbnail_path_for(new_rel_path)
-        fit_files: list[Path] = []
-        if old_fit.parent.exists():
-            fit_files = [
-                old_fit,
-                *sorted(old_fit.parent.glob(f"{old_fit.stem}-*{old_fit.suffix}")),
-            ]
-        for source in fit_files:
-            if not source.exists():
-                continue
-            destination = new_fit.with_name(
-                new_fit.stem + source.name[len(old_fit.stem) :]
-            )
-            if destination == source:
-                continue
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(source), str(destination))
-            moves.append((source, destination))
-            if old_view is not None and source == old_view:
-                new_view = destination
+        new_card, new_fit, moves = self._carry_derived(
+            old_rel_path,
+            new_rel_path,
+            row["card"] if row is not None else None,
+            row["fit"] if row is not None else None,
+        )
 
         try:
             with self.conn:
@@ -3497,8 +3545,8 @@ class Library:
                         new_rel_path,
                         folder_of(new_rel_path),
                         self._thumb_rel(new_thumb),
-                        self._thumb_rel(new_card),
-                        self._thumb_rel(new_view),
+                        new_card,
+                        new_fit,
                         datetime.now().isoformat(sep=" ", timespec="seconds"),
                         old_rel_path,
                     ),
@@ -3523,8 +3571,8 @@ class Library:
         entry.path = target
         entry.rel_path = new_rel_path
         entry.thumb_path = new_thumb
-        entry.card_thumb = new_card
-        entry.fit_view = new_view
+        entry.card_thumb = (self.root / new_card) if new_card else None
+        entry.fit_view = (self.root / new_fit) if new_fit else None
         for group in self.duplicate_groups:
             if old_rel_path in group:
                 group[group.index(old_rel_path)] = new_rel_path
@@ -3827,7 +3875,17 @@ class Library:
     def trash(self, entry: Entry) -> Path:
         """ينقل ملف الصورة إلى سلة البرنامج (قابلة للاسترجاع) بدل حذفه."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        target = self.trash_dir / stamp / Path(entry.rel_path)
+        relative = Path(entry.rel_path)
+        target = self.trash_dir / stamp / relative
+        counter = 2
+        while target.exists():
+            # خانتان في السلة تحملان الاسم نفسه: الثانية كانت تستبدل الأولى
+            # بصمت، لأن shutil.move على ملف قائم يكتب فوقه بلا سؤال. والنسخة
+            # الأولى في السلة قد تكون الصورة الوحيدة الباقية من صورة.
+            target = self.trash_dir / stamp / relative.with_name(
+                f"{relative.stem}_{counter}{relative.suffix}"
+            )
+            counter += 1
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(entry.path), str(target))
         entry.status = "trashed"
@@ -4133,7 +4191,10 @@ class Library:
         with open_photo(entry.path) as handle, Image.open(handle) as image:
             with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
                 image.draft("RGB", (FIT_SIZE * 2, FIT_SIZE * 2))
-            picture = ImageOps.exif_transpose(image)
+            # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
+            # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
+            # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
+            picture = adjusted_picture(image, entry.rotate, entry.angle)
             width, height = picture.size
             if entry.crop and len(entry.crop) == 4:
                 box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
@@ -4290,7 +4351,10 @@ class Library:
             # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
             with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
                 image.draft("RGB", (THUMB_SIZE * 2, THUMB_SIZE * 2))
-            picture = ImageOps.exif_transpose(image)
+            # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
+            # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
+            # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
+            picture = adjusted_picture(image, entry.rotate, entry.angle)
             width, height = picture.size
             if entry.crop and len(entry.crop) == 4:
                 box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])

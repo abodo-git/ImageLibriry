@@ -108,3 +108,52 @@ def test_the_tree_is_built_from_the_paths_themselves(tmp_path: Path) -> None:
         assert all(node.children == [] for node in nature.children)
     finally:
         library.close()
+
+
+def test_renaming_a_category_carries_the_card_and_the_full_thumbnail(
+    tmp_path: Path,
+) -> None:
+    """البطاقة والمصغرة الكاملة اسمهما من المسار: تركهما خلفهما أرشيف لا يخصّ صورة."""
+    library = library_with_tree(tmp_path)
+    try:
+        before = by_path(library)
+        for rel, entry in before.items():
+            assert entry.card_thumb is not None and entry.card_thumb.exists(), rel
+        library.rename_category("طبيعة", "مشاهد")
+        after = by_path(library)
+        assert len(after) == len(before)
+        for rel, entry in after.items():
+            assert entry.thumb_path is not None and entry.thumb_path.exists(), rel
+            assert entry.card_thumb is not None and entry.card_thumb.exists(), rel
+            fit = library.fit_thumbnail(entry)
+            assert fit is not None and fit.exists(), rel
+            assert "مشاهد" in entry.card_thumb.parts, rel
+        leftovers = [
+            path.name
+            for path in (tmp_path / "Thumbnails" / "طبيعة").rglob("*")
+            if path.is_file()
+        ]
+        assert leftovers == [], f"ملفات بقيت في مجلد التصنيف القديم: {leftovers}"
+    finally:
+        library.close()
+
+
+def test_renaming_a_category_keeps_a_duplicate_group_together(tmp_path: Path) -> None:
+    """مجموعة تكرار داخل تصنيف أُعيدت تسميته: أعضاؤها يتبعون المسار الجديد."""
+    folder = tmp_path / "Data" / "مكرر"
+    folder.mkdir(parents=True)
+    for name in ("2026-09-01_101010.jpg", "2026-09-02_101010.jpg"):
+        Image.new("RGB", (80, 60), (10, 120, 90)).save(folder / name)
+    library = Library(root=tmp_path, scan_now=False)
+    try:
+        library.scan()
+        library.link_duplicates(
+            ["مكرر/2026-09-01_101010.jpg", "مكرر/2026-09-02_101010.jpg"]
+        )
+        library.rename_category("مكرر", "نسخ")
+        groups = library.duplicate_groups_live_paths()
+        assert groups == [
+            ["نسخ/2026-09-01_101010.jpg", "نسخ/2026-09-02_101010.jpg"]
+        ], groups
+    finally:
+        library.close()
