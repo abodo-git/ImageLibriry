@@ -1607,7 +1607,7 @@ class Library:
         # ذاكرة مسارات نتيجة البحث الأخيرة: المسح الكامل يُدفع مرة واحدة،
         # والصفحات التالية والرسم المتكرر يقرآن منها. تُبطَل بأي تغيير في
         # الفهرس لأن total_changes يزيد مع كل كتابة.
-        self._filtered_cache: tuple[tuple, int, list[str]] | None = None
+        self._filtered_cache: tuple[tuple, tuple[int, int], list[str]] | None = None
         self._dirs: list[str] = []
         self._conn: sqlite3.Connection | None = None
         # sqlite3 يرفض استخدام اتصال من خيط غير الذي أنشأه، وخيط المصغرات
@@ -2447,19 +2447,23 @@ class Library:
         colour: bytes | None = None,
     ) -> None:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
-        if colour is None:
-            # INSERT OR REPLACE يكتب الصف كاملاً: إعادة مسح المكتبة كانت
-            # ستمحو البصمة اللونية لكل صورة وتعيد حسابها من جديد.
-            existing = self.conn.execute(
-                "SELECT colour FROM items WHERE rel_path = ?", (rel_path,)
-            ).fetchone()
-            if existing is not None:
-                colour = existing["colour"]
+        # الصف القائم يُحدَّث ولا يُمحى: INSERT OR REPLACE يحذف الصف ويكتب آخر
+        # مكانه، فتضيع معه زاوية الصورة ودورانها وقصّها وتاريخ إضافتها. والصف
+        # القائم يحدث فعلاً: خيطان يضيفان الملف نفسه، أو صورة مخفية تعود، أو
+        # إعادة إدخال في سباق بين الإضافة والفحص. ما يُعاد كتابته هو ما يصف
+        # الملف الآن؛ وما يخصّ الصورة يبقى.
         self.conn.execute(
-            "INSERT OR REPLACE INTO items("
+            "INSERT INTO items("
             "rel_path, folder, name, date, thumb, crop, content_hash, size, mtime,"
             " status, time_known, added_at, updated_at, colour) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(rel_path) DO UPDATE SET "
+            "folder = excluded.folder, name = excluded.name, date = excluded.date,"
+            " thumb = excluded.thumb, content_hash = excluded.content_hash,"
+            " size = excluded.size, mtime = excluded.mtime,"
+            " status = excluded.status, time_known = excluded.time_known,"
+            " updated_at = excluded.updated_at,"
+            " colour = COALESCE(excluded.colour, colour)",
             (
                 rel_path,
                 folder_of(rel_path),
@@ -2901,6 +2905,18 @@ class Library:
         rows = self.query_page(offset, limit, category, query, exclude)
         return (rows, self.count_matching(category, query, exclude))
 
+    def _change_stamp(self) -> tuple[int, int]:
+        """بصمة تغيّر نتيجة البحث: كتابات هذا الاتصال وكتابات غيره.
+
+        ``total_changes`` يعدّ ما كتبه هذا الاتصال وحده. خيط الفحص وخيط الإفراغ
+        وخيط المصغرات يكتبون على اتصالهم، فلا يتحرّك العدّاد هنا، فكانت صفحة
+        تُعاد من الذاكرة بعد أن تغيّرت النتائج: صور صارت في السلة تبقى معروضة،
+        وصورة أضافها الفحص لا تظهر. ``data_version`` يتغيّر عند كل إيداع من
+        اتصال آخر، وثمنه 2.5 ميكروثانية.
+        """
+        row = self.conn.execute("PRAGMA data_version").fetchone()
+        return (self.conn.total_changes, int(row[0]) if row is not None else 0)
+
     def filtered_paths(
         self,
         category: str | None = None,
@@ -2914,7 +2930,7 @@ class Library:
         المسارات يجعل الصفحة الثانية والرسم المتكرر بلا مسح.
         """
         key = (category, query, tuple(exclude or ()))
-        stamp = self.conn.total_changes
+        stamp = self._change_stamp()
         cached = self._filtered_cache
         if cached is not None and cached[0] == key and cached[1] == stamp:
             return cached[2]
@@ -3413,7 +3429,17 @@ class Library:
 
         old_rel_path = entry.rel_path
         new_rel_path = target.relative_to(self.data_dir).as_posix()
-        old_thumb = entry.thumb_path
+        # ما يُنقل يُقرأ من الصف لا من الكائن الممرَّر: الشاشات تحمل نسخاً من
+        # السجل، وقد لا تكون فيها البطاقة أو المصغرة الكاملة التي يعرفها الفهرس.
+        row = self.row(old_rel_path)
+
+        def stored(column: str, fallback: Path | None) -> Path | None:
+            value = row[column] if row is not None else None
+            return (self.root / value) if value else fallback
+
+        old_thumb = stored("thumb", entry.thumb_path)
+        old_card = stored("card", entry.card_thumb)
+        old_view = stored("fit", entry.fit_view)
 
         self._delete_previews(entry)
         shutil.move(str(entry.path), str(target))
@@ -3426,15 +3452,53 @@ class Library:
                 shutil.move(str(old_thumb), str(candidate))
             new_thumb = candidate
 
+        # البطاقة والمصغرة الكاملة اسمهما مشتق من اسم المصغرة، وهو مشتق من
+        # المسار. تركهما في مكانهما كان يبقي في Thumbnails ملفات لا تخصّ صورة
+        # (عشرات الكيلوبايت لكل صورة منقولة) ويترك الفهرس يشير إلى اسم لا علاقة
+        # له بالمسار الجديد.
+        moves: list[tuple[Path, Path]] = []
+        new_card = old_card
+        if new_card is not None and new_card.exists():
+            candidate_card = card_path_of(self.thumbnail_path_for(new_rel_path))
+            if candidate_card is not None and candidate_card != new_card:
+                candidate_card.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(new_card), str(candidate_card))
+                moves.append((new_card, candidate_card))
+                new_card = candidate_card
+        new_view = old_view
+        old_fit = self.fit_thumbnail_path_for(entry.rel_path)
+        new_fit = self.fit_thumbnail_path_for(new_rel_path)
+        fit_files: list[Path] = []
+        if old_fit.parent.exists():
+            fit_files = [
+                old_fit,
+                *sorted(old_fit.parent.glob(f"{old_fit.stem}-*{old_fit.suffix}")),
+            ]
+        for source in fit_files:
+            if not source.exists():
+                continue
+            destination = new_fit.with_name(
+                new_fit.stem + source.name[len(old_fit.stem) :]
+            )
+            if destination == source:
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(destination))
+            moves.append((source, destination))
+            if old_view is not None and source == old_view:
+                new_view = destination
+
         try:
             with self.conn:
                 self.conn.execute(
                     "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
-                    " updated_at = ? WHERE rel_path = ?",
+                    " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
                     (
                         new_rel_path,
                         folder_of(new_rel_path),
                         self._thumb_rel(new_thumb),
+                        self._thumb_rel(new_card),
+                        self._thumb_rel(new_view),
                         datetime.now().isoformat(sep=" ", timespec="seconds"),
                         old_rel_path,
                     ),
@@ -3449,6 +3513,9 @@ class Library:
                 shutil.move(str(target), str(entry.path))
                 if new_thumb is not None and new_thumb.exists():
                     shutil.move(str(new_thumb), str(old_thumb))
+                for source, destination in reversed(moves):
+                    if destination.exists():
+                        shutil.move(str(destination), str(source))
             except OSError:
                 pass
             raise
@@ -3456,6 +3523,8 @@ class Library:
         entry.path = target
         entry.rel_path = new_rel_path
         entry.thumb_path = new_thumb
+        entry.card_thumb = new_card
+        entry.fit_view = new_view
         for group in self.duplicate_groups:
             if old_rel_path in group:
                 group[group.index(old_rel_path)] = new_rel_path

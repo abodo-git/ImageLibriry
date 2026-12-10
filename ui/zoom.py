@@ -36,6 +36,23 @@ def scroll_position(event) -> tuple[float, float] | None:
     return (float(x), float(y))
 
 
+def fit_inside(
+    natural: tuple[int, int], area: tuple[int, int]
+) -> tuple[int, int]:
+    """أكبر حجم للصورة داخل مساحة، بلا تكبير فوق بكسل الصورة.
+
+    شاشتان تحسبان هذا الحجم: التفاصيل لنافذة العرض، والقص لحدود الإطار. كانت
+    الصيغة مكتوبة في كل واحدة، فأي تعديل في واحدة كان يجعل الصورة تُقاس
+    بمقاسين في شاشتين من البرنامج نفسه.
+    """
+    width, height = natural
+    if width <= 0 or height <= 0:
+        # صورة تالفة أو غير موجودة: المساحة تبقى، والرسالة من المعاينة
+        return (area[0], area[1])
+    scale = min(area[0] / width, area[1] / height, 1.0)
+    return (max(1, round(width * scale)), max(1, round(height * scale)))
+
+
 class ZoomPane:
     """حالة التكبير والإزاحة، مشتركة بين شاشة القص وشاشة التفاصيل."""
 
@@ -126,6 +143,27 @@ class ZoomPane:
 
     def _zoom_by(self, factor: float, anchor: tuple[float, float] | None = None) -> None:
         self._zoom_to(self._zoom * factor, anchor)
+
+    def _wheel_zoom(
+        self,
+        event,
+        fallback_anchor: tuple[float, float],
+        remember: Callable[[tuple[float, float]], None] | None = None,
+    ) -> None:
+        """عجلة الفأرة: خطوة واحدة حول ما تحت المؤشر، أو حول نقطة بديلة.
+
+        الشاشتان تفعلان الشيء نفسه بنفس المعامل (1.15): نسختان منه كانتا
+        تفترقان عند أول تعديل، فيصير التكبير في شاشة أسرع من الأخرى بلا سبب.
+        ``remember`` يحفظ موضع المؤشر عند الشاشة التي تحتاجه.
+        """
+        delta = scroll_delta_y(event)
+        if not delta:
+            return
+        point = scroll_position(event)
+        if point is not None and remember is not None:
+            remember(point)
+        anchor = self._image_point(*point) if point is not None else fallback_anchor
+        self._zoom_by(1.15 if delta < 0 else 1 / 1.15, anchor)
 
     def _reset_zoom_view(self) -> None:
         """«ملء»: 1x في وسط النافذة."""

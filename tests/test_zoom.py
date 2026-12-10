@@ -109,3 +109,63 @@ def test_every_view_change_repaints() -> None:
     assert pane.draws == 2
     pane._reset_zoom_view()
     assert pane.draws == 3
+
+
+def test_fit_inside_keeps_the_ratio_and_never_enlarges() -> None:
+    """الحجم عند 1x: يدخل المساحة كاملة، ولا يتجاوز بكسل الصورة."""
+    from ui.zoom import fit_inside
+
+    assert fit_inside((1000, 500), (400, 400)) == (400, 200)
+    assert fit_inside((100, 50), (400, 400)) == (100, 50), "كبّر فوق الأصل"
+    assert fit_inside((0, 0), (400, 300)) == (400, 300), "صورة تالفة تُلغي المساحة"
+
+
+def wheel_event(point: tuple[float, float], delta: float):
+    import flet as ft
+
+    return ft.ScrollEvent(
+        name="scroll",
+        control=None,
+        data="",
+        local_position=ft.Offset(x=point[0], y=point[1]),
+        global_position=ft.Offset(x=point[0], y=point[1]),
+        scroll_delta=ft.Offset(x=0.0, y=delta),
+    )
+
+
+def test_the_wheel_zooms_around_the_pointer_and_remembers_it() -> None:
+    """العجلة تكبّر حول ما تحت المؤشر، والشاشة تحتفظ بالموضع لزرّ التكبير."""
+    pane = Pane()
+    point = (300.0, 60.0)
+    under = pane._image_point(*point)
+    seen: list[tuple[float, float]] = []
+
+    pane._wheel_zoom(wheel_event(point, -1.0), (0.5, 0.5), seen.append)
+
+    assert pane._zoom > 1.0
+    assert seen == [point]
+    after = pane._screen_point(*under)
+    assert abs(after[0] - point[0]) < 1e-6
+    assert abs(after[1] - point[1]) < 1e-6
+
+
+def test_a_wheel_without_a_delta_changes_nothing() -> None:
+    pane = Pane()
+    pane._wheel_zoom(wheel_event((300.0, 60.0), 0.0), (0.5, 0.5))
+    assert pane._zoom == 1.0
+    assert pane.draws == 0
+
+
+class BareWheel:
+    """حدث بلا موضع مؤشر: flet لا يسلّم حدثاً كهذا، لكن الحارس موجود."""
+
+    scroll_delta = type("Delta", (), {"y": -1.0})()
+
+
+def test_a_wheel_without_a_position_anchors_on_the_fallback() -> None:
+    """بلا موضع مؤشر يُكبَّر حول النقطة البديلة، لا حول صفر الشاشة."""
+    pane = Pane()
+    pane._wheel_zoom(BareWheel(), (0.5, 0.5))
+    assert pane._zoom > 1.0
+    width, height = pane._image_screen_size()
+    assert pane._offset == pytest.approx([-width / 2 + 200.0, -height / 2 + 150.0])

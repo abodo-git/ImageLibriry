@@ -17,7 +17,7 @@ from ui.theme import (
     CROP_MAX_WIDTH,
     MUTED,
 )
-from ui.zoom import ZoomPane, scroll_delta_y, scroll_position
+from ui.zoom import ZoomPane, fit_inside
 
 
 class CropScreen(ZoomPane, ScreenBase):
@@ -78,13 +78,9 @@ class CropScreen(ZoomPane, ScreenBase):
         page_height = getattr(self.page, "height", None) or 850
         max_width = min(CROP_MAX_WIDTH, max(320, page_width - 100))
         max_height = min(520, max(self.CROP_MIN_PREVIEW, page_height - self.CROP_RESERVED_HEIGHT))
-        scale = min(
-            max_width / preview_width,
-            max_height / preview_height,
-            1.0,
+        display_width, display_height = fit_inside(
+            (preview_width, preview_height), (max_width, max_height)
         )
-        display_width = max(1, round(preview_width * scale))
-        display_height = max(1, round(preview_height * scale))
         self._crop_dims = (display_width, display_height)
 
         # الإطار يُحفظ بإحداثيات الصورة (0..1)، لا بإحداثيات الشاشة: التكبير
@@ -347,13 +343,10 @@ class CropScreen(ZoomPane, ScreenBase):
 
     def _crop_scroll(self, event) -> None:
         """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الإطار."""
-        delta = scroll_delta_y(event)
-        if not delta:
-            return
-        point = scroll_position(event)
-        if point is not None:
-            self._crop_pointer = point
-        self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._crop_anchor())
+        self._wheel_zoom(event, self._crop_anchor(), self._remember_crop_pointer)
+
+    def _remember_crop_pointer(self, point: tuple[float, float]) -> None:
+        self._crop_pointer = point
 
     # -- الرسم -------------------------------------------------------------
 

@@ -23,7 +23,7 @@ from ui.theme import (
     MUTED,
     TEXT,
 )
-from ui.zoom import ZoomPane, scroll_delta_y, scroll_position
+from ui.zoom import ZoomPane, fit_inside
 
 
 class DetailScreen(ZoomPane, ScreenBase):
@@ -300,18 +300,6 @@ class DetailScreen(ZoomPane, ScreenBase):
             max(240, page_height - self.DETAIL_RESERVED_HEIGHT),
         )
 
-    @staticmethod
-    def _fit_inside(
-        natural: tuple[int, int], area: tuple[int, int]
-    ) -> tuple[int, int]:
-        """أكبر حجم للصورة داخل مساحة، بلا تكبير فوق بكسل الصورة."""
-        width, height = natural
-        if width <= 0 or height <= 0:
-            # صورة تالفة أو غير موجودة: المساحة تبقى، والرسالة من المعاينة
-            return (area[0], area[1])
-        scale = min(area[0] / width, area[1] / height, 1.0)
-        return (max(1, round(width * scale)), max(1, round(height * scale)))
-
     def _detail_natural_size(self, preview_src: str) -> tuple[int, int]:
         """مقاس المعاينة بالبكسل، يُقرأ من رأس الملف لا من وحدات البكسل كاملة.
 
@@ -326,7 +314,7 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     def _detail_fit_size(self, preview_src: str) -> tuple[int, int]:
         """حجم الصورة عند 1x: أكبر ما يدخل في المساحة المتاحة."""
-        return self._fit_inside(
+        return fit_inside(
             self._detail_natural_size(preview_src), self._detail_area()
         )
 
@@ -346,7 +334,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         self._detail_natural = natural
         same_photo = getattr(self, "_detail_view_entry", None) == entry.rel_path
         zoom, offset = self._zoom, list(self._offset)
-        self._reset_zoom(self._fit_inside(natural, area), area)
+        self._reset_zoom(fit_inside(natural, area), area)
         if same_photo:
             # المعاينة الكاملة تصل في الخلف وتعيد رسم الشاشة: من كبّر أثناء
             # الانتظار لا يعود إلى 1x حين تصل.
@@ -406,7 +394,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         if stack is None or natural is None:
             return
         self._viewport = (width, height)
-        self._fit_size = self._fit_inside(natural, (width, height))
+        self._fit_size = fit_inside(natural, (width, height))
         stack.width = width
         stack.height = height
         self._clamp_offset()
@@ -468,13 +456,10 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     def _detail_scroll(self, event) -> None:
         """عجلة الفأرة: تكبير حول المؤشر نفسه، لا حول مركز الصورة."""
-        delta = scroll_delta_y(event)
-        if not delta:
-            return
-        point = scroll_position(event)
-        if point is not None:
-            self._detail_pointer = point
-        self._zoom_by(1.15 if delta < 0 else 1 / 1.15, self._detail_anchor())
+        self._wheel_zoom(event, self._detail_anchor(), self._remember_detail_pointer)
+
+    def _remember_detail_pointer(self, point: tuple[float, float]) -> None:
+        self._detail_pointer = point
 
     def _detail_anchor(self) -> tuple[float, float]:
         """ما تحت المؤشر يبقى تحت المؤشر: من كبّر على وجه يريد أن يبقى الوجه مكانه."""
