@@ -8,7 +8,7 @@ from core import (
     Entry,
     photo_count,
 )
-from ui.base import ScreenBase, failed_name, failure_text
+from ui.base import ScreenBase, failed_name, failure_text, photo_label
 from ui.labels import photo_verb
 from ui.theme import (
     DANGER,
@@ -32,7 +32,7 @@ class TrashScreen(ScreenBase):
         try:
             restored = self.library.restore_from_trash(entry)
         except (OSError, ValueError) as exc:
-            self._error(failure_text("استعادة الصورة", exc, entry.name))
+            self._error(failure_text("استعادة الصورة", exc, photo_label(entry)))
             return False
         self.show_library()
         self._toast(f"تمت استعادة «{restored.name}»")
@@ -47,7 +47,7 @@ class TrashScreen(ScreenBase):
         try:
             self.library.purge(entry)
         except Exception as exc:
-            self._error(failure_text("الحذف النهائي", exc, entry.name))
+            self._error(failure_text("الحذف النهائي", exc, photo_label(entry)))
             return False
         self.library.mark_destructive_seen()
         self.show_library()

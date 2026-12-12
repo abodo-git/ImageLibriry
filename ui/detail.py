@@ -15,7 +15,7 @@ from core import (
     picture_source,
 )
 from ui import colour_list
-from ui.base import ScreenBase, failure_text
+from ui.base import ScreenBase, failure_text, photo_label
 from ui.theme import (
     BORDER,
     CARD,
@@ -241,7 +241,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             # السقوط إلى الأصل يعني عرضاً بلا دوران ولا تسوية وبلا سبب: من رفع
             # صورة مائلة يراها مائلة كما كانت ويظن أن تعديله لم يُحفظ.
             preview_note = (
-                failure_text("تجهيز المعاينة", exc, entry.name)
+                failure_text("تجهيز المعاينة", exc, photo_label(entry))
                 + " المعروضة نسخة الأصل كما حُفظت، بلا دوران أو تسوية؛"
                 " والتصدير يطبّق التعديلات على أي حال."
             )
@@ -509,7 +509,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                 path = self.library.preview_path(entry)
             except Exception as exc:
                 message = (
-                    failure_text("تجهيز المعاينة", exc, entry.name)
+                    failure_text("تجهيز المعاينة", exc, photo_label(entry))
                     + " المعروضة نسخة الأصل كما حُفظت، بلا دوران أو تسوية؛"
                     " والتصدير يطبّق التعديلات على أي حال."
                 )
@@ -542,7 +542,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         try:
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
-            self._error(failure_text("التصدير", exc, entry.name))
+            self._error(failure_text("التصدير", exc, photo_label(entry)))
             return
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
@@ -577,7 +577,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             except Exception as exc:
                 # بلا هذا: الحوار يُغلق، والاستثناء لا يقرأه أحد، والاسم الجديد
                 # يبقى في الشاشة حتى أول تحديث ثم يعود قديماً بلا تفسير.
-                self._error(failure_text("إعادة تسمية الصورة", exc, entry.name))
+                self._error(failure_text("إعادة تسمية الصورة", exc, photo_label(entry)))
                 return
             self.show_detail(entry)
             self._toast(f"سُمّيت الصورة «{name}»")
@@ -647,7 +647,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             try:
                 self.library.purge(entry)
             except Exception as exc:
-                self._error(failure_text("الحذف النهائي", exc, entry.name))
+                self._error(failure_text("الحذف النهائي", exc, photo_label(entry)))
                 return False
             self.show_library()
             self._toast(f"حُذفت «{entry.name}» نهائياً")
@@ -655,7 +655,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         try:
             self.library.trash(entry)
         except Exception as exc:
-            self._error(failure_text("النقل إلى السلة", exc, entry.name))
+            self._error(failure_text("النقل إلى السلة", exc, photo_label(entry)))
             return False
         self.show_library()
         self._toast_undo(
@@ -679,7 +679,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         try:
             self.library.move_to_category(entry, target)
         except Exception as exc:
-            self._error(failure_text("النقل إلى تصنيف", exc, entry.name))
+            self._error(failure_text("النقل إلى تصنيف", exc, photo_label(entry)))
             return False
         self.show_detail(entry)
         # الهدف بالاسم: "التصنيف الجديد" لا تقول أين ذهبت الصورة، وقد يكون

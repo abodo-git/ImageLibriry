@@ -1640,7 +1640,8 @@ def test_exporting_a_photo_that_vanished_names_it_and_the_way_out(
 
         instance._export(entry, None)
         said = page.dialogs[-1].content.value
-        assert entry.name in said
+        # اسم الملف لا الاسم المعروض، كما في سجل الفشل
+        assert Path(entry.rel_path).name in said
         assert "اختفى الملف أو المجلد" in said
         assert "أعد التحديث" in said
         assert str(path) not in said, "المسار الخام داخل جملة عربية"

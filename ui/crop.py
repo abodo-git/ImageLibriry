@@ -11,7 +11,7 @@ from core import (
     open_photo,
     progress_count,
 )
-from ui.base import ScreenBase, failure_text
+from ui.base import ScreenBase, failure_text, photo_label
 from ui.theme import (
     ACCENT,
     CROP_MAX_WIDTH,
@@ -77,7 +77,7 @@ class CropScreen(ZoomPane, ScreenBase):
             # صورة اختفت أو تعذّر فكّها: كانت النقرة تُغلق شاشة التفاصيل ثم لا
             # تفتح شيئاً ولا تقول شيئاً - أسوأ من رسالة فشل لأنها تبدو عطلاً في
             # البرنامج. يُقال السبب ويبقى المستخدم حيث كان.
-            self._error(failure_text("فتح القص", exc, entry.name))
+            self._error(failure_text("فتح القص", exc, photo_label(entry)))
             return
 
         # نترك هامشاً للعنوان والأزرار حتى تظل الصورة كاملة داخل النافذة
@@ -642,7 +642,7 @@ class CropScreen(ZoomPane, ScreenBase):
         try:
             self.library.make_thumbnail(entry, (left, top, right, bottom))
         except Exception as exc:
-            self._error(failure_text("إنشاء المصغرة", exc, entry.name))
+            self._error(failure_text("إنشاء المصغرة", exc, photo_label(entry)))
             return False
         return True
 
@@ -654,7 +654,7 @@ class CropScreen(ZoomPane, ScreenBase):
         try:
             self.library.set_angle(entry, angle)
         except Exception as exc:
-            self._error(failure_text("تسوية الصورة", exc, entry.name))
+            self._error(failure_text("تسوية الصورة", exc, photo_label(entry)))
             return
         self.show_crop(entry, return_to_detail=self.return_to_detail)
 
@@ -667,7 +667,7 @@ class CropScreen(ZoomPane, ScreenBase):
         try:
             self.library.rotate_entry(entry, steps)
         except Exception as exc:
-            self._error(failure_text("تدوير الصورة", exc, entry.name))
+            self._error(failure_text("تدوير الصورة", exc, photo_label(entry)))
             return
         self.show_crop(entry, return_to_detail=self.return_to_detail)
 

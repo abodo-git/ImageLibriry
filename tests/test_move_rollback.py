@@ -160,7 +160,8 @@ def test_a_failed_move_in_the_dialog_says_why(tmp_path: Path) -> None:
         assert screen._apply_move(entry, "b") is False
         assert said["error"], "لم يُقل للمستخدم شيئاً"
         assert "لا صلاحية" in said["error"][0]
-        assert entry.name in said["error"][0]
+        # اسم الملف لا الاسم المعروض: سطر الفشل يقول ما يُبحث عنه على القرص
+        assert Path(entry.rel_path).name in said["error"][0]
         assert said["toast"] == [], "قيل «نُقلت» ولم تُنقل"
     finally:
         library.close()

@@ -108,3 +108,31 @@ def test_every_hand_built_error_message_leaves_a_line() -> None:
             if "failure_log.record" not in window:
                 offenders.append(f"{path.name}:{index + 1}")
     assert not offenders, "فشل على الشاشة بلا سطر في السجل: " + ", ".join(offenders)
+
+
+def test_a_failure_line_names_the_file_not_the_card_title() -> None:
+    """السطر يجب أن يقول الملف الذي تعذّر، لا الاسم المعروض في الشبكة.
+
+    مسار المصغرة كان يمرّر اسم الملف، وبقية المسارات تمرّر ``entry.name`` وهو
+    عنوان البطاقة («صورة 2026-09-01») - فيقرأ من يفتح السجل سطرين بأسلوبين
+    ولا يجد أياً منهما بالبحث على القرص.
+    """
+    import re
+
+    root = Path(__file__).resolve().parent.parent
+    sources = [root / "main.py", *sorted((root / "ui").glob("*.py"))]
+    offenders: list[str] = []
+    for path in sources:
+        for index, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+            if "failure_text(" in line and re.search(r"\bentry\.name\b", line):
+                offenders.append(f"{path.name}:{index + 1}")
+    assert not offenders, "اسم معروض في سطر فشل: " + ", ".join(offenders)
+
+
+def test_the_helper_returns_the_file_name(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from ui.base import photo_label
+
+    entry = SimpleNamespace(rel_path="رحلاتي/2026-09-01_101010.jpg", name="صورة 2026-09-01")
+    assert photo_label(entry) == "2026-09-01_101010.jpg"

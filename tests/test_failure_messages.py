@@ -84,7 +84,8 @@ def test_the_failure_names_the_photo(tmp_path: Path) -> None:
         assert texts, "لم تُعرض أي رسالة عن الفشل"
         shown = texts[-1]
         assert "إنشاء المصغرة" in shown
-        assert entry.name in shown
+        # اسم الملف لا الاسم المعروض: الرسالة والسجل يقولا الشيء نفسه
+        assert Path(entry.rel_path).name in shown
         assert "القرص ممتلئ" in shown
         assert "فرّغ مساحة" in shown
     finally:
