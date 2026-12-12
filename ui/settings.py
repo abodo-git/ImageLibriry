@@ -298,6 +298,10 @@ class SettingsScreen(ScreenBase):
                     entry = self.library.entries.get(rel_path)
                     if entry is None:
                         continue
+                    # صفّ واحد يفشل لا يوقف الباقي: زر واحد يعيد بناء مئة
+                    # صورة، وفشل واحدة (قرص ممتلئ، ملف مقفول) لا يجوز أن
+                    # يترك التسعة والتسعين. والعدد يُقال، والفحص بعده يعدّ
+                    # ما بقي.
                     with contextlib.suppress(Exception):
                         if self.library.rebuild_thumbnail(entry):
                             built += 1
@@ -416,6 +420,8 @@ class SettingsScreen(ScreenBase):
         if clipboard is None:
             clipboard = ft.Clipboard()
             self._clipboard = clipboard
+            # تسجيل خدمة الحافظة قد يفشل (نسخة بلا خدمات)، والنسخ نفسه
+            # يُجرَّب بعده ويقول نتيجته في الحالة.
             with contextlib.suppress(Exception):
                 self.page.services.append(clipboard)
 
@@ -427,12 +433,16 @@ class SettingsScreen(ScreenBase):
                 status.value = "حدّد المسار في المربع وانسخه بيدك."
             self.page.update()
 
+        # تشغيل مهمة النسخ: لو تعذّر فالمسار معروض في المربع ليُنسخ بيده،
+        # وهذا البديل مكتوب في الحالة.
         with contextlib.suppress(Exception):
             self.page.run_task(copy)
 
     def _open_log_folder(self, _event: ft.ControlEvent | None = None) -> None:
         _status, path_field, *_rest = self._selftest_controls
         folder = str(Path(path_field.value or "").parent)
+        # فتح المجلد في مستكشف النظام: قد يفشل (مسار لم يعد)، والمسار نفسه
+        # معروض وقابل للنسخ، فلا شيء يُفعل بالفشل.
         with contextlib.suppress(Exception):
             if sys.platform == "win32":
                 os.startfile(folder)  # noqa: S606 - فتح مجلد المستخدم
