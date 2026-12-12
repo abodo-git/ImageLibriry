@@ -827,6 +827,11 @@ class LibraryScreen(ScreenBase):
                 ],
                 expand=True,
                 spacing=4,
+                # نافذة قصيرة كانت تقصّ آخر صفّين (التكرارات والسلة) بلا
+                # وسيلة للوصول إليهما: القائمة تتمدد والصفوف الثابتة تُدفع
+                # خارج الإطار. بالتمرير يبقى كل شيء قابلاً للوصول، ويُرى
+                # القصّ في الرسم عند 150% بصفّ «السلة» نصفه تحت شريط الحالة.
+                scroll=ft.ScrollMode.AUTO,
             ),
         )
         self._sidebar_cache = (signature, sidebar, texts)
