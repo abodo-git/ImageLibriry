@@ -101,6 +101,8 @@ class CaptureFlow:
     def _log(self, method: str, *args: Any, **kwargs: Any) -> None:
         if self.recorder is None:
             return
+        # السجل لا يُسقط الالتقاط: سطر تشخيصي تعذّر (أو دالة غابت من الكاتب)
+        # لا يُلغي التقاطاً يعمله المستخدم، و``Recorder`` نفسه يكتب فشله.
         with contextlib.suppress(Exception):
             getattr(self.recorder, method)(*args, **kwargs)
 
@@ -117,6 +119,8 @@ class CaptureFlow:
                 self._finish(reason, "unsupported")
                 return
             self._layout = layout
+            # إخفاء النافذة قبل التصوير: لو تعذّر (نافذة أُغلقت) مضى الالتقاط،
+            # وفشل الإخفاء لا يُبلَّغ لأنه لا يعطّل عملاً مطلوباً.
             with contextlib.suppress(Exception):
                 if window is not None:
                     window.visible = False
@@ -276,11 +280,15 @@ class CaptureFlow:
     def _pick_result(self, rel_path: str) -> None:
         if self.view is not None:
             self.view.close()
+        # فتح الصورة بعد النقر على نتيجة: النافذة أُغلقت بالفعل، ورفع الخطأ
+        # من هنا يُسقط الالتقاط كلّه بعد أن أُنجز.
         with contextlib.suppress(Exception):
             self.on_pick(rel_path)
 
     def _forget_crop(self) -> None:
         if self._crop_path:
+            # ملف مؤقت: لو تعذّر حذفه (مقفول من عملية أخرى) فلا شيء يُفعل به،
+            # وهو في مجلد مؤقت ينظّفه النظام.
             with contextlib.suppress(OSError):
                 Path(self._crop_path).unlink(missing_ok=True)
             self._crop_path = ""
@@ -298,6 +306,8 @@ class CaptureFlow:
             return
         self._restored = True
         window = getattr(self.page, "window", None)
+        # إظهار النافذة بعد الالتقاط: لو أُغلقت فلا نافذة تُظهر، ولا يجوز أن
+        # يمنع ذلك إغلاق الالتقاط وتحرير حالته.
         with contextlib.suppress(Exception):
             if window is not None and self._hidden:
                 window.visible = True
@@ -316,8 +326,12 @@ class CaptureFlow:
                 "step", "capture_closed", ok=True, detail=f"reason={reason} log={self.log_path}"
             )
             if self.recorder is not None:
+                # إغلاق ملف السجل: فشله لا يغيّر نتيجة الالتقاط، وما كُتب فيه
+                # كُتب بالفعل.
                 with contextlib.suppress(Exception):
                     self.recorder.close()
             if note:
+                # رسالة عابرة: النافذة قد تكون أُغلقت، ورسالة لا تُعرض ليست
+                # سبباً لإسقاط الإغلاق.
                 with contextlib.suppress(Exception):
                     self.toast(note, True)
