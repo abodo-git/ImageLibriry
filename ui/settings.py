@@ -20,6 +20,7 @@ from pathlib import Path
 
 import flet as ft
 
+import failure_log
 import selftest
 from core import (
     COLOUR_GRID,
@@ -797,6 +798,10 @@ class SettingsScreen(ScreenBase):
 
         self.show_library()
         if not library.data_available:
+            # رفض يصل إلى الشاشة بلا استثناء: يُكتب ليُعرف أنه حدث.
+            failure_log.record(
+                "فتح المكتبة في مجلد", None, str(root), "لا يحتوي على مجلد Data"
+            )
             self._toast(f"المجلد المختار لا يحتوي على مجلد Data.{note}", error=True)
             self.open_library_dialog()
             return

@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 import flet as ft
 
 import capture
+import failure_log
 import recorder
 from core import (
     CategoryNode,
@@ -1489,6 +1490,8 @@ class LibraryScreen(ScreenBase):
                 view.set_colour(index, rgb)
             return
         if message:
+            # سبب من طبقة الالتقاط: جملة عربية بلا استثناء، وسطرها هنا.
+            failure_log.record("التقاط لون", None, detail=message)
             self._toast(message, error=True)
 
     def _on_capture_pick(self, rel_path: str) -> None:
@@ -1643,6 +1646,11 @@ class LibraryScreen(ScreenBase):
             self._refresh_list()
             if not report.done:
                 if report.failure:
+                    # رسالة مبنيّة هنا لا تمرّ بـ``failure_text``، فتُكتب في
+                    # السجل من هنا وإلا كان فشل على الشاشة بلا سطر.
+                    failure_log.record(
+                        "تدوير الصور", None, report.failure_name, report.failure
+                    )
                     self._error(f"تعذّر تدوير {_failed_name(report)}: {report.failure}")
                 return
             if report.cancelled:
@@ -1868,6 +1876,10 @@ class LibraryScreen(ScreenBase):
                 self._refresh_list()
                 if not report.done:
                     if report.failure:
+                        # كما في التدوير: جملة مبنيّة هنا، وسطرها يُكتب هنا.
+                        failure_log.record(
+                            "حذف الصور", None, report.failure_name, report.failure
+                        )
                         self._error(f"تعذّر حذف {_failed_name(report)}: {report.failure}")
                     return
                 if report.cancelled:

@@ -82,3 +82,29 @@ def test_the_path_can_be_redirected_from_the_environment(
     target = tmp_path / "elsewhere" / "failures.log"
     monkeypatch.setenv(failure_log.ENV_VAR, str(target))
     assert failure_log.log_path() == target
+
+
+def test_every_hand_built_error_message_leaves_a_line() -> None:
+    """رسالة فشل تُبنى في الشاشة ولا تمرّ بـ``failure_text`` تُكتب في السجل هنا.
+
+    بلا هذا، فشل يصل إلى عينه بلا سطر: السجل يبقى نظيفاً والعطل واقع.
+    """
+    import re
+
+    root = Path(__file__).resolve().parent.parent
+    sources = [root / "main.py", *sorted((root / "ui").glob("*.py"))]
+    offenders: list[str] = []
+    for path in sources:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            # رسالة خطأ مبنيّة في مكانها: لا ``_toast`` نجاح، ولا جملة فيها
+            # ``failure_text`` لأن سطرها كُتب هناك.
+            is_error = re.search(r'self\._error\(\s*f"', line) or (
+                re.search(r'self\._toast\(\s*f"', line) and "error=True" in line
+            )
+            if not is_error or "failure_text(" in line:
+                continue
+            window = "\n".join(lines[max(0, index - 6):index])
+            if "failure_log.record" not in window:
+                offenders.append(f"{path.name}:{index + 1}")
+    assert not offenders, "فشل على الشاشة بلا سطر في السجل: " + ", ".join(offenders)
