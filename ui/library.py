@@ -53,6 +53,10 @@ from ui.theme import (
     TEXT,
 )
 
+# تحته تصير أزرار الترويسة الثانوية أيقونات: خمسة أسماء مع العنوان لا تتسع
+# في أقل نافذة يسمح بها البرنامج (920).
+HEADER_NARROW_WIDTH = 1080
+
 # ارتفاع شرح البطاقة: سطران (الاسم والتاريخ) مع الحشو والفراغ بينهما.
 # ثابت لأن خلية الشبكة ثابتة الارتفاع، والمصغرة هي التي تتمدد لتملأ الباقي،
 # فلا يدفع الشرحُ الحدَّ السفلي للبطاقة ولا يُقص سطره الثاني.
@@ -293,8 +297,11 @@ class LibraryScreen(ScreenBase):
         # كما هي، وفقدان إعادة الترتيب عند التغيير لا يُسقط الشاشة.
         with contextlib.suppress(Exception):
             self.page.on_resize = self._on_page_resize
+        # الترويسة في حاوية مستقلة: تغيير الحجم يعيد بناءها وحدها، بلا
+        # إعادة بناء الشاشة كلها فيفقد التمرير موضعه.
+        self.header_host = ft.Container(content=self._build_header())
         self.root.content = self._page_shell(
-            self._build_header(),
+            self.header_host,
             self._alerts_area,
             ft.Row(
                 [
@@ -574,7 +581,88 @@ class LibraryScreen(ScreenBase):
             content=content,
         )
 
+    def _header_narrow(self) -> bool:
+        """هل النافذة أضيق من أن تحمل العنوان وأسماء الأزرار الثانوية معاً؟
+
+        قيس في نافذة 920x640، وهي الحد الأدنى المعلن في ui/base.py: الأزرار
+        الخمسة أخذت 736 من 832 بكسل، فنال العنوان 96 من 270 يحتاجها، فرُسم
+        خارج حاوية الترويسة وقُطع عند حافة النافذة: "مور" بدل "مكتبة الصور".
+        """
+        width = getattr(self.page, "width", None) or 1200
+        return width < HEADER_NARROW_WIDTH
+
     def _build_header(self) -> ft.Control:
+        narrow = self._header_narrow()
+        self._header_narrow_state = narrow
+        # العنوان محبوس في صندوقه: بلا ذلك يُرسم خارج الترويسة عند الضيق،
+        # والقصّ بعلامة أصدق من نصّ يخرج عن إطاره بلا علامة.
+        title = ft.Column(
+            [
+                ft.Text(
+                    "مكتبة الصور",
+                    size=26,
+                    weight=ft.FontWeight.BOLD,
+                    color="#FFFFFF",
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                ft.Text(
+                    "نظّم صورك في تصنيفات وابحث عنها بسرعة",
+                    size=13,
+                    color="#CBD5E1",
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ],
+            spacing=2,
+            tight=True,
+            expand=True,
+        )
+        # النوع المشترك: الفرعان يعطيان زرّين مختلفين لنفس الموضع
+        capture: ft.Control
+        colours: ft.Control
+        select: ft.Control
+        if narrow:
+            # الاسم ينتقل إلى التلميح: الإجراء يبقى معروفاً، والمزاحمة تنتهي.
+            capture = ft.IconButton(
+                ft.Icons.SCREENSHOT_MONITOR,
+                tooltip="التقاط: ابحث عن صورة تراها على الشاشة",
+                icon_color="#FFFFFF",
+                on_click=self._on_capture,
+            )
+            colours = ft.IconButton(
+                ft.Icons.PALETTE,
+                tooltip="مقارنة الألوان: قارن لونين أو أكثر بأرقام",
+                icon_color="#FFFFFF",
+                on_click=self._on_colour_tool,
+            )
+            select = ft.IconButton(
+                ft.Icons.CHECKLIST,
+                tooltip="تحديد: اختر عدة صور لتدويرها أو تصديرها أو حذفها",
+                icon_color="#FFFFFF",
+                on_click=self._on_toggle_select_mode,
+            )
+        else:
+            capture = ft.TextButton(
+                "التقاط",
+                icon=ft.Icons.SCREENSHOT_MONITOR,
+                tooltip="ابحث عن صورة تراها على الشاشة",
+                on_click=self._on_capture,
+                style=ft.ButtonStyle(color="#FFFFFF"),
+            )
+            colours = ft.TextButton(
+                "مقارنة الألوان",
+                icon=ft.Icons.PALETTE,
+                tooltip="قارن لونين أو أكثر بأرقام",
+                on_click=self._on_colour_tool,
+                style=ft.ButtonStyle(color="#FFFFFF"),
+            )
+            select = ft.TextButton(
+                "تحديد",
+                icon=ft.Icons.CHECKLIST,
+                on_click=self._on_toggle_select_mode,
+                style=ft.ButtonStyle(color="#FFFFFF"),
+            )
         return ft.Container(
             border_radius=20,
             padding=ft.Padding.symmetric(horizontal=24, vertical=20),
@@ -585,44 +673,10 @@ class LibraryScreen(ScreenBase):
             ),
             content=ft.Row(
                 [
-                    ft.Column(
-                        [
-                            ft.Text(
-                                "مكتبة الصور",
-                                size=26,
-                                weight=ft.FontWeight.BOLD,
-                                color="#FFFFFF",
-                            ),
-                            ft.Text(
-                                "نظّم صورك في تصنيفات وابحث عنها بسرعة",
-                                size=13,
-                                color="#CBD5E1",
-                            ),
-                        ],
-                        spacing=2,
-                        tight=True,
-                    ),
-                    ft.Container(expand=True),
-                    ft.TextButton(
-                        "التقاط",
-                        icon=ft.Icons.SCREENSHOT_MONITOR,
-                        tooltip="ابحث عن صورة تراها على الشاشة",
-                        on_click=self._on_capture,
-                        style=ft.ButtonStyle(color="#FFFFFF"),
-                    ),
-                    ft.TextButton(
-                        "مقارنة الألوان",
-                        icon=ft.Icons.PALETTE,
-                        tooltip="قارن لونين أو أكثر بأرقام",
-                        on_click=self._on_colour_tool,
-                        style=ft.ButtonStyle(color="#FFFFFF"),
-                    ),
-                    ft.TextButton(
-                        "تحديد",
-                        icon=ft.Icons.CHECKLIST,
-                        on_click=self._on_toggle_select_mode,
-                        style=ft.ButtonStyle(color="#FFFFFF"),
-                    ),
+                    title,
+                    capture,
+                    colours,
+                    select,
                     ft.OutlinedButton(
                         "إضافة مجلد",
                         icon=ft.Icons.FOLDER_OPEN_OUTLINED,
@@ -1399,6 +1453,7 @@ class LibraryScreen(ScreenBase):
 
     def _on_page_resize(self, _event=None) -> None:
         """عرض النافذة يتغيّر: الصفوف تُحسب من العرض، فتُعاد لا تُترك مقطوعة."""
+        self._rebuild_header_if_narrow_changed()
         if self._thumb_fit() != THUMB_FIT_JUSTIFIED:
             return
         now = time.monotonic()
@@ -1407,6 +1462,17 @@ class LibraryScreen(ScreenBase):
         self._resize_at = now
         if getattr(self, "current", None) is None:
             self._refresh_list()
+
+    def _rebuild_header_if_narrow_changed(self) -> None:
+        """الترويسة وحدها تُعاد عند عبور حدّ الضيق، لا الشاشة كلها."""
+        if getattr(self, "_header_narrow_state", None) == self._header_narrow():
+            return
+        host = getattr(self, "header_host", None)
+        if host is None:  # pragma: no cover - شاشة لم تُبنَ بعد
+            return
+        host.content = self._build_header()
+        with contextlib.suppress(Exception):  # pragma: no cover - صفحة بلا حدث
+            self.page.update()
 
     def _sync_list_area(self) -> None:
         if self.no_thumb_only and self._total:

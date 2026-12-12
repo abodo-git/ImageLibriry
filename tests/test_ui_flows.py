@@ -1308,6 +1308,87 @@ def test_the_header_offers_a_folder_import(app) -> None:
     assert "إضافة مجلد" in labels
 
 
+def walk_controls(control) -> list[object]:
+    found: list[object] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        for attribute in ("content", "controls"):
+            child = getattr(node, attribute, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
+def test_the_header_title_cannot_draw_outside_its_box_at_the_minimum_width(app) -> None:
+    """الحد الأدنى المعلن 920x640: كان العنوان يُرسم خارج الترويسة ويُقطع.
+
+    قيس في نافذة حقيقية 920x640: "مكتبة الصور" ظهر "مور" عند حافة النافذة،
+    والعنوان الفرعي فقد نصفه. اسم البرنامج المقطوع يُقرأ كعطل في الشاشة،
+    فالعنوان محبوس في صندوقه يُقصّ بعلامة بدل أن يخرج عنه.
+    """
+    instance, page, library = app
+    page.width, page.height = 920, 640
+    header = instance._build_header()
+    texts = [c for c in walk_controls(header) if isinstance(c, ft.Text)]
+    title = [t for t in texts if t.value == "مكتبة الصور"]
+    assert title, "العنوان يجب أن يبقى في الترويسة"
+    assert title[0].max_lines == 1, "سطر واحد: سطران يدفعان الترويسة إلى الارتفاع"
+    assert title[0].overflow == ft.TextOverflow.ELLIPSIS, "بلا علامة القصّ لا يُعرف أنه مقصوص"
+    subtitle = [t for t in texts if t.value.startswith("نظّم صورك")]
+    assert subtitle, "العنوان الفرعي يجب أن يبقى"
+    assert subtitle[0].max_lines == 1
+    assert subtitle[0].overflow == ft.TextOverflow.ELLIPSIS
+
+
+def test_the_narrow_header_keeps_the_secondary_actions_as_icons(app) -> None:
+    """عند 920 لا تتسع أسماء الأزرار الخمسة مع العنوان: الأيقونة تحملها.
+
+    الاسم لا يُحذف، ينتقل إلى التلميح، فيبقى الإجراء معروفاً بلا أن يزاحم
+    العنوان على العرض.
+    """
+    instance, page, library = app
+    page.width = 920
+    narrow = instance._build_header()
+    labels = [c.content for c in walk_controls(narrow) if isinstance(c, ft.TextButton)]
+    for label in ("مقارنة الألوان", "التقاط", "تحديد"):
+        assert label not in labels, f"«{label}» يزاحم العنوان عند 920"
+    tips = [c.tooltip for c in walk_controls(narrow) if isinstance(c, ft.IconButton)]
+    for label in ("مقارنة الألوان", "التقاط", "تحديد"):
+        assert any(tip and tip.startswith(label) for tip in tips), (
+            f"«{label}» اختفى بلا تلميح: إجراء مفقود لا إجراء مضغوط"
+        )
+
+    page.width = 1200
+    wide = instance._build_header()
+    wide_labels = [c.content for c in walk_controls(wide) if isinstance(c, ft.TextButton)]
+    assert "مقارنة الألوان" in wide_labels, "العرض الواسع يحمل الاسم كاملاً"
+
+
+def test_resizing_to_the_minimum_rebuilds_the_header(app) -> None:
+    """تغيير الحجم لا يعيد بناء الترويسة وحده: الشبكة تحفظ موضعها.
+
+    بلا هذا تبقى الترويسة مبنيّة لعرض النافذة السابق، فيعود القصّ عند 920
+    رغم أن البناء عند 920 سليم.
+    """
+    instance, page, library = app
+    page.width, page.height = 1280, 720
+    instance.show_library()
+    assert instance._header_narrow_state is False
+    page.width, page.height = 920, 640
+    instance._on_page_resize()
+    assert instance._header_narrow_state is True
+    labels = [
+        c.content
+        for c in walk_controls(instance.header_host)
+        if isinstance(c, ft.TextButton)
+    ]
+    assert "مقارنة الألوان" not in labels, "الترويسة لم تُعد بناء بعد التصغير"
+
+
 def test_importing_a_folder_says_what_it_added_and_what_it_skipped(
     tmp_path: Path,
 ) -> None:
