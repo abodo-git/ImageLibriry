@@ -1323,6 +1323,39 @@ def walk_controls(control) -> list[object]:
     return found
 
 
+def test_the_count_line_gets_its_own_line_at_the_minimum_width(app) -> None:
+    """عند 920 كان العدّ يُرسم فوق الشريط الجانبي، ثم صار يُقصّ إلى «8 …».
+
+    قيس بالبكسل: آخر رقم من العدّ وقع عند 682 وحدّ لوحة الشريط 628، فمرّ النصّ
+    فوق الأبيض. وإسكاته بجعله هو المتمدد أعطاه 45 بكسل فقط فصار «8 …»: عدّ لا
+    يُقرأ. فالسطر الواحد عند الضيق ليس حلاً بأي من الشكلين.
+    """
+    instance, page, library = app
+    page.width, page.height = 920, 640
+    instance.show_library()
+    count = instance.count_text
+    assert count.max_lines == 1, "سطران يدفعان صفّ الفلاتر إلى ارتفاعين"
+    assert count.overflow == ft.TextOverflow.ELLIPSIS, "بلا علامة القصّ لا يُعرف أنه مقصوص"
+    narrow = instance.filter_host.content
+    assert isinstance(narrow, ft.Column), "عند 920 العدّ والمفاتيح سطران"
+    first_row = narrow.controls[0]
+    assert isinstance(first_row, ft.Row) and len(first_row.controls) == 1, (
+        "العدّ في سطره وحده: صفّ يشاركه المفاتيح يعيد القصّ"
+    )
+    assert getattr(first_row.controls[0], "content", None) is count
+
+    page.width = 1200
+    instance.show_library()
+    wide = instance.filter_host.content
+    assert isinstance(wide, ft.Row), "العرض الواسع يحمل العدّ والمفاتيح في سطر"
+    # بالقيمة لا بالهوية: Flet ينسخ عنصر التحكّم عند ربطه بثانٍ، والهوية
+    # تختلف بين بناءين. المهم أن العدّ هو أول ما في السطر، لا من نسخه.
+    assert any(
+        getattr(getattr(child, "content", None), "value", None) == count.value
+        for child in wide.controls
+    )
+
+
 def test_the_header_title_cannot_draw_outside_its_box_at_the_minimum_width(app) -> None:
     """الحد الأدنى المعلن 920x640: كان العنوان يُرسم خارج الترويسة ويُقطع.
 

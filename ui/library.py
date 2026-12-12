@@ -273,7 +273,12 @@ class LibraryScreen(ScreenBase):
                 on_scroll=self._on_grid_scroll,
                 scroll_interval=120,
             )
-        self.count_text = ft.Text("", size=13, color=MUTED)
+        # سطر واحد بعلامة قصّ: العدّ في صندوق يتمدد، فلا يدفع الصفّ أوسع من
+        # عموده ويرسم فوق الشريط الجانبي (قيس عند 920: آخر رقم من العدّ كان
+        # يُرسم داخل لوحة الشريط).
+        self.count_text = ft.Text(
+            "", size=13, color=MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
+        )
         self.list_area = ft.Column(expand=True, spacing=0)
 
         summary = self.library.summary_counts()
@@ -300,6 +305,9 @@ class LibraryScreen(ScreenBase):
         # الترويسة في حاوية مستقلة: تغيير الحجم يعيد بناءها وحدها، بلا
         # إعادة بناء الشاشة كلها فيفقد التمرير موضعه.
         self.header_host = ft.Container(content=self._build_header())
+        # صفّ العدّ والمفاتيح في حاوية مستقلة: عند الضيق يصير سطرين، وإعادة
+        # بناء الشاشة كلها لتغيير سطر تفقد التمرير موضعه.
+        self.filter_host = ft.Container(content=self._build_filter_area())
         self.root.content = self._page_shell(
             self.header_host,
             self._alerts_area,
@@ -309,26 +317,7 @@ class LibraryScreen(ScreenBase):
                     ft.Column(
                         [
                             ft.Row([self.search_field]),
-                            ft.Row(
-                                [
-                                    self.count_text,
-                                    ft.Container(expand=True),
-                                    ft.Switch(
-                                        label=self._no_thumb_label(),
-                                        value=self.no_thumb_only,
-                                        active_color=PRIMARY,
-                                        on_change=self._on_toggle_no_thumb,
-                                    ),
-                                    self._thumb_fit_control(),
-                                    ft.Switch(
-                                        label="إخفاء المكرر",
-                                        value=self.hide_duplicates,
-                                        active_color=PRIMARY,
-                                        on_change=self._on_toggle_duplicates,
-                                    ),
-                                ],
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
+                            self.filter_host,
                             self.list_area,
                         ],
                         expand=True,
@@ -590,6 +579,44 @@ class LibraryScreen(ScreenBase):
         """
         width = getattr(self.page, "width", None) or 1200
         return width < HEADER_NARROW_WIDTH
+
+    def _build_filter_area(self) -> ft.Control:
+        """العدّ والمفاتيح: سطر واحد في العرض الواسع، وسطران عند الضيق.
+
+        قيس عند 920: سطر واحد بالمفاتيح الثلاثة يترك للعدّ 45 بكسل، فيُقصّ
+        إلى «8 …» — عدّ لا يُقرأ. وسطر واحد بفاصل متمدد يفيض عن العمود فيُرسم
+        فوق الشريط الجانبي. السطران يحلّان الأمرين: العدّ يأخذ عرضه، والمفاتيح
+        تحته.
+        """
+        count = ft.Container(content=self.count_text)
+        switches = [
+            ft.Switch(
+                label=self._no_thumb_label(),
+                value=self.no_thumb_only,
+                active_color=PRIMARY,
+                on_change=self._on_toggle_no_thumb,
+            ),
+            self._thumb_fit_control(),
+            ft.Switch(
+                label="إخفاء المكرر",
+                value=self.hide_duplicates,
+                active_color=PRIMARY,
+                on_change=self._on_toggle_duplicates,
+            ),
+        ]
+        if self._header_narrow():
+            return ft.Column(
+                [
+                    ft.Row([count]),
+                    ft.Row(switches, wrap=True, spacing=8, run_spacing=4),
+                ],
+                spacing=6,
+                tight=True,
+            )
+        return ft.Row(
+            [count, ft.Container(expand=True), *switches],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
     def _build_header(self) -> ft.Control:
         narrow = self._header_narrow()
@@ -1453,7 +1480,7 @@ class LibraryScreen(ScreenBase):
 
     def _on_page_resize(self, _event=None) -> None:
         """عرض النافذة يتغيّر: الصفوف تُحسب من العرض، فتُعاد لا تُترك مقطوعة."""
-        self._rebuild_header_if_narrow_changed()
+        self._rebuild_narrow_parts()
         if self._thumb_fit() != THUMB_FIT_JUSTIFIED:
             return
         now = time.monotonic()
@@ -1463,14 +1490,17 @@ class LibraryScreen(ScreenBase):
         if getattr(self, "current", None) is None:
             self._refresh_list()
 
-    def _rebuild_header_if_narrow_changed(self) -> None:
-        """الترويسة وحدها تُعاد عند عبور حدّ الضيق، لا الشاشة كلها."""
+    def _rebuild_narrow_parts(self) -> None:
+        """الترويسة وصفّ العدّ يُعادان عند عبور حدّ الضيق، لا الشاشة كلها."""
         if getattr(self, "_header_narrow_state", None) == self._header_narrow():
             return
-        host = getattr(self, "header_host", None)
-        if host is None:  # pragma: no cover - شاشة لم تُبنَ بعد
+        header = getattr(self, "header_host", None)
+        if header is None:  # pragma: no cover - شاشة لم تُبنَ بعد
             return
-        host.content = self._build_header()
+        header.content = self._build_header()
+        filters = getattr(self, "filter_host", None)
+        if filters is not None:
+            filters.content = self._build_filter_area()
         with contextlib.suppress(Exception):  # pragma: no cover - صفحة بلا حدث
             self.page.update()
 
