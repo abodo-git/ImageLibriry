@@ -110,6 +110,8 @@ class ThumbWorker:
             self._event.set()
             return
         self.failed += 1
+        # تسجيل الفشل في الفهرس: لو تعذّر (فهرس مغلق أو مشغول) فالشاشة قالت
+        # السبب بالفعل، وإسقاط العامل لا يُصلح سجلاً.
         with contextlib.suppress(Exception):
             self.library.record_thumb_failure(rel_path, raw)
         if self.on_failed is not None:

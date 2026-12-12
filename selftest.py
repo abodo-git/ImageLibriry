@@ -48,6 +48,8 @@ def default_log_path() -> Path:
 
 def ram_bytes() -> int:
     """ذاكرة الجهاز بالبايت، بلا حزمة إضافية: ويندوز بنظام، ولينكس بملف."""
+    # ذاكرة الجهاز تُقرأ بأفضل جهد: لو غابت الوظيفة أو الملف كُتب «غير
+    # معروف» في السجل، ولا تُسقط الجولة.
     with contextlib.suppress(Exception):
         if sys.platform == "win32":
 
@@ -94,6 +96,8 @@ def step_scan(library: Any) -> tuple[int, str]:
             if Path(name).suffix.lower() not in core.IMAGE_EXTENSIONS:
                 continue
             files += 1
+            # حجم ملف في العيّنة: ملف اختفى في أثناء المشي لا يُحسب، والعدد
+            # يُقال في السطر نفسه.
             with contextlib.suppress(OSError):
                 total_bytes += os.stat(os.path.join(dirpath, name)).st_size
     return files, f"bytes={total_bytes}"
@@ -106,6 +110,8 @@ def step_thumbnails(library: Any) -> tuple[int, str]:
     total_bytes = 0
     for entry in entries:
         path = library.thumbnail_path_for(entry.rel_path)
+        # قراءة مصغرة في العيّنة: ملف اختفى أو أُقفل لا يُحسب، وعدد ما قُرئ
+        # يُقال.
         with contextlib.suppress(OSError):
             total_bytes += len(path.read_bytes())
             read += 1
@@ -215,6 +221,7 @@ class SelfTest:
             self._handle = None
 
     def _close(self) -> None:
+        # إغلاق ملف السجل: فشله لا يغيّر ما كُتب فيه، والجولة تنتهي.
         with contextlib.suppress(Exception):
             if self._handle is not None:
                 self._handle.close()
@@ -222,6 +229,8 @@ class SelfTest:
 
     # ---- الخطوات ---------------------------------------------------------
     def _stop_requested(self) -> bool:
+        # سؤال «هل أُوقف؟» لا يُسقط الجولة: لو رفع المستدعي خطأً فالجواب لا،
+        # والبديل إيقاف بلا طلب.
         with contextlib.suppress(Exception):
             return bool(self.should_stop is not None and self.should_stop())
         return False
@@ -258,11 +267,13 @@ class SelfTest:
         return "\n".join(lines)
 
     def _photos(self) -> int:
+        # عدد الصور في الترويسة: لو تعذّر يُكتب 0، ولا تُسقط الجولة.
         with contextlib.suppress(Exception):
             return int(self.library.count())
         return 0
 
     def _monitors(self) -> str:
+        # شاشات الجهاز في الترويسة: لو تعذّرت تُكتب «غير معروفة».
         with contextlib.suppress(Exception):
             layout = capture.monitors()
             parts = [

@@ -75,10 +75,14 @@ class DedupeScanner:
                 self.results[key] = result
                 self.done += 1
                 if self.on_progress is not None:
+                    # تقدّم المسح تحسين: الواجهة قد تكون أُغلقت، والمسح يكمل
+                    # لأن نتيجته تُكتب في الفهرس لا في الشاشة.
                     with contextlib.suppress(Exception):
                         self.on_progress(self.done, self.total)
         finally:
             self.library.close_thread_connection()
         if self.on_done is not None:
+            # تسليم النتائج: لو أُغلقت الواجهة فلا مستقبل، والنتائج في
+            # ``self.results`` لمن يقرأها.
             with contextlib.suppress(Exception):
                 self.on_done(self.results)

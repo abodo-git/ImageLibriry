@@ -481,10 +481,14 @@ def set_dpi_awareness() -> str:
         loader = getattr(ctypes, "WinDLL", None)
         if loader is None:
             return "unavailable"
+        # محاولة إعلان إدراك الدقة: فشلها يعني أن النظام لا يعرف الوظيفة
+        # (ويندوز أقدم)، والمسار التالي يجرّب البديل ثم يعلن «رفض».
         with contextlib.suppress(Exception):
             if loader("shcore").SetProcessDpiAwareness(1) == 0:
                 AWARENESS_MODE = "system-aware"
                 return AWARENESS_MODE
+        # البديل القديم كما فوق: فشل المحاولتين يُقال بحالة «رفض» بعدهما،
+        # فلا يضيع الخبر.
         with contextlib.suppress(Exception):
             if loader("user32").SetProcessDPIAware():
                 AWARENESS_MODE = "system-aware-legacy"
