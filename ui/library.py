@@ -288,6 +288,8 @@ class LibraryScreen(ScreenBase):
         # الشريط يُبنى مرة ويُستبدل محتواه عند الطي أو الإخفاء: إعادة بناء الصفحة
         # كاملة لكل سهم تُعيد رسم الشبكة وتفقد موضع التمرير.
         self.sidebar_host = ft.Container(content=self._build_sidebar(summary))
+        # ربط حدث تغيير الحجم: لو رفضته النسخة (صفحة بلا حدث) فالشبكة تُرسم
+        # كما هي، وفقدان إعادة الترتيب عند التغيير لا يُسقط الشاشة.
         with contextlib.suppress(Exception):
             self.page.on_resize = self._on_page_resize
         self.root.content = self._page_shell(
@@ -845,6 +847,8 @@ class LibraryScreen(ScreenBase):
         """يُخفي القسم كله أو يُظهره، ويُحفظ الاختيار فلا يعود مع كل إقلاع."""
         value = not self._categories_section_open()
         self._categories_open_state = value
+        # حفظ طيّ القسم تحسين: لو تعذّر (قرص أو صلاحية) بقي الطيّ صحيحاً في
+        # هذه الجلسة، وفشل حفظ تفضيل لا يستحق رسالة على الشاشة.
         with contextlib.suppress(OSError):
             save_setting(self.CATEGORIES_SECTION_KEY, value)
         self._refresh_sidebar()
@@ -860,6 +864,8 @@ class LibraryScreen(ScreenBase):
 
     def _sync_fit_wanted(self) -> None:
         """يخبر عامل المصغرات إن كان الوضع الحالي يحتاج المصغرة الكاملة."""
+        # إبلاغ عامل المصغرات بالوضع: قد يكون غائباً (شاشة بلا عامل)، والوضع
+        # يُبلَّغ في النداء التالي، فلا شيء يضيع.
         with contextlib.suppress(Exception):
             self.thumbs.fit_wanted = self._thumb_fit() != THUMB_FIT_COVER
 
@@ -868,6 +874,8 @@ class LibraryScreen(ScreenBase):
         if value not in THUMB_FITS or value == self._thumb_fit():
             return
         self._thumb_fit_value = value
+        # كما في طيّ التصنيفات: التبديل وقع على الشاشة، وحفظ تفضيله لا يجوز
+        # أن يُفشل التبديل نفسه.
         with contextlib.suppress(OSError):
             save_setting(self.THUMB_FIT_KEY, value)
         self.show_library(restore=False)
@@ -1487,6 +1495,8 @@ class LibraryScreen(ScreenBase):
         """اختار نتيجة من الطبقة: نبحث عن اسمها في القائمة."""
         name = Path(rel_path).name
         self.query = name
+        # مربع البحث قد لا يكون مبنيّاً بعد؛ الاستعلام نفسه مضبوط، والشاشة
+        # تُرسم بعده فتقرأه.
         with contextlib.suppress(Exception):
             self.search_field.value = name
         self.show_library(restore=False)
