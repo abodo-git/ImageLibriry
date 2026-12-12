@@ -12,6 +12,7 @@ from typing import Any
 
 import flet as ft
 
+import failure_log
 from core import (
     Entry,
     Library,
@@ -127,6 +128,10 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
     ("[Errno 28] No space left on device")، بلا اسم الصورة وبلا مخرج. كل رسالة
     فشل في التطبيق تمر من هنا، والسبب المعروف يأتي معه طريقه للخروج.
     """
+    # سطر في سجل الفشل قبل أي شيء: الشاشة تقول ما يعمله، والسجل يحمل النوع
+    # والنصّ الخام لمن يقرأه بعد شهور - وهو ما يجعل الجملة العامة قابلة
+    # للتشخيص. و``record`` لا يرفع أبداً، فنداؤه هنا آمن.
+    failure_log.record(action, error, name)
     reason = describe_io_error(error)
     code = getattr(error, "errno", None)
     if code == errno.ENOSPC:

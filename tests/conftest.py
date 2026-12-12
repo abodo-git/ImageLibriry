@@ -13,6 +13,13 @@ from __future__ import annotations
 import os
 import tempfile
 
+# وسجل الفشل مثله: بلا توجيه يكتب كل اختبار ينادي ``failure_text`` في سجل
+# صاحب المكتبة الحقيقي.
+os.environ.setdefault(
+    "IMAGELIBRARY_FAILURE_LOG",
+    os.path.join(tempfile.mkdtemp(prefix="imagelib-tests-"), "failures.log"),
+)
+
 if os.name == "nt":  # pragma: no cover - على ويندوز المجلد من APPDATA
     os.environ.setdefault("APPDATA", tempfile.mkdtemp(prefix="imagelib-tests-"))
 else:
