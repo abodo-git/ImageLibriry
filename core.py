@@ -179,6 +179,7 @@ def save_window_size(width: object, height: object, *, path: Path | None = None)
         return
     if pair[0] < WINDOW_MIN[0] or pair[1] < WINDOW_MIN[1]:
         return
+    # المقاس تفضيل: فشل حفظه لا يُسقط برنامجاً، وهو شرط الدالة المكتوب أعلاه.
     with contextlib.suppress(Exception):
         save_setting("window_size", list(pair), path=path)
 
@@ -2033,6 +2034,8 @@ class Library:
         """يغلق كل اتصال مفتوح: ويندوز لا ينقل ملفاً مفتوحاً."""
         with self._conns_lock:
             for conn in self._conns:
+                # اتصال أُغلق من خيط آخر أو رفض الإغلاق: لا شيء يُفعل به،
+                # والمهم ألا يبقى اتصال مفتوح (ويندوز لا ينقل ملفاً مفتوحاً).
                 with contextlib.suppress(sqlite3.Error):
                     conn.close()
             self._conns.clear()
@@ -2323,6 +2326,8 @@ class Library:
         with self._conns_lock:
             conns, self._conns = list(self._conns), []
         for conn in conns:
+            # إغلاق عند الخروج: اتصال أُغلق سابقاً ليس فشلاً، والمهم أن تُغلق
+            # البقية.
             with contextlib.suppress(sqlite3.Error):
                 conn.close()
         self._conn = None
@@ -2336,6 +2341,8 @@ class Library:
         with self._conns_lock:
             if conn in self._conns:
                 self._conns.remove(conn)
+        # اتصال هذا الخيط قد يكون أُغلق مع مكتبة أُغلقت: لا شيء يُفعل به،
+        # والخيط يخرج على أي حال.
         with contextlib.suppress(sqlite3.Error):
             conn.close()
         self._local = threading.local()
@@ -2513,6 +2520,8 @@ class Library:
             self._set_meta("legacy_imported", stamp)
             self._set_meta("legacy_items", str(imported))
 
+        # نقل library.json بعد ترحيله: لو تعذّر (مقفول) فالبيانات في الفهرس
+        # بالفعل، وإعادة الترحيل محميّة بعلامة في الفهرس نفسه.
         with contextlib.suppress(OSError):
             legacy.replace(legacy.with_name("library.json.migrated"))
         self.notices.append(
@@ -2800,6 +2809,8 @@ class Library:
             built = False
         if not built:
             if moved and backup.exists():
+                # استعادة القديمة بعد فشل البناء: لو تعذّرت (مقفولة) فبقية
+                # المصغرة باقية في مكانها ويعدّها الفحص، ولا شيء آخر يُفعل.
                 with contextlib.suppress(OSError):
                     backup.replace(thumb)
                 entry.thumb_path = thumb
@@ -3623,10 +3634,13 @@ class Library:
                     )
         except Exception:
             for new_file, old_file in reversed(moved_files):
+                # تراجع بعد فشل النقل: كل ملف يُعاد بأفضل جهد، وفشل إعادة
+                # ملف لا يمنع إعادة الباقي ولا يحجب الخطأ الأصلي الذي يُرفع.
                 with contextlib.suppress(OSError):
                     if new_file.exists():
                         old_file.parent.mkdir(parents=True, exist_ok=True)
                         new_file.rename(old_file)
+            # كما فوق: تراجع بأفضل جهد، والخطأ الأصلي يُرفع بعده.
             with contextlib.suppress(OSError):
                 if target.exists() and not source.exists():
                     target.rename(source)
@@ -4767,6 +4781,8 @@ class Library:
             # كتابتها باسم ثابت هنا كانت تُبقي Flet يعرض النسخة القديمة بعد
             # الدوران أو التسوية - وهو العطل نفسه الذي أُصلح للبطاقة.
             self._drop_fit(entry)
+            # المصغرة الكاملة زيادة للعرض بنسبة الصورة: لو تعذّرت كتابتها
+            # فالتفاصيل تعرض المربّعة، ولا يجوز أن يُفشل ذلك بناء المصغرة.
             with contextlib.suppress(OSError):
                 self._write_fit_view(
                     entry, full, self.fit_thumbnail_path_for(entry.rel_path)
