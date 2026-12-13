@@ -191,6 +191,8 @@ def test_opening_crop_on_a_vanished_photo_says_why(tmp_path: Path) -> None:
         entry.path.unlink()
         instance.show_crop(entry, return_to_detail=False)
         assert said, "لم يُقل للمستخدم شيئاً"
-        assert "اختفى" in said[0] or "تعذّر" in said[0], said[0]
+        # «تعذر» بلا شدّة: هي الكلمة التي يكتبها failure_text فعلاً، و«تعذّر»
+        # في هذا الشرط لم تكن تُطابق شيئاً قط.
+        assert "اختفى" in said[0] or "تعذر" in said[0], said[0]
     finally:
         library.close()

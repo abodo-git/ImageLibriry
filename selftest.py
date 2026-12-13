@@ -208,9 +208,14 @@ class SelfTest:
             if self.truncated:
                 return
             payload = text if text.endswith("\n") else text + "\n"
-            if self._size + len(payload.encode("utf-8")) > MAX_LOG_BYTES:
+            # السقف يحجز مكان سطر الإيقاف: مقارنة الحمولة وحدها تترك الملف
+            # يتجاوز السقف بمقدار السطر الذي يُكتب بعده. قيس على ويندوز:
+            # 1201 بايت مقابل سقف 1200، والسبب أن ترويسة السجل صارت أطول.
+            marker = TRUNCATED_LINE.encode("utf-8")
+            if self._size + len(payload.encode("utf-8")) > MAX_LOG_BYTES - len(marker):
                 self.truncated = True
                 self._handle.write(TRUNCATED_LINE)
+                self._size += len(marker)
                 self._handle.flush()
                 return
             self._handle.write(payload)
