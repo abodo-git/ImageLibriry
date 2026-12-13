@@ -2678,16 +2678,7 @@ class LibraryScreen(ScreenBase):
         count.value = "جارٍ سرد ملفات Data …"
         name.value = ""
 
-        def progress(done: int, total: int, label: str) -> None:
-            def draw() -> None:
-                bar.value = (done / total) if total else None
-                count.value = progress_count(done, total) if total else "جارٍ الفحص …"
-                name.value = label
-                name.tooltip = label or None
-                with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
-                    self.page.update()
-
-            self.on_ui_thread(draw)
+        progress = self.progress_reporter(bar, count, name)
 
         def work() -> None:
             added = self.library.scan(should_stop=stop.is_set, progress=progress)

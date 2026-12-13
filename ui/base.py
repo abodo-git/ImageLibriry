@@ -6,6 +6,7 @@ import contextlib
 import errno
 import sqlite3
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -164,6 +165,10 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
         way_out = ""
     where = f" «{isolate_ltr(name)}»" if name else ""
     return f"تعذر {action}{where}: {reason}.{way_out}"
+
+
+# فاصل تحديث شريط التقدّم: قراءة حديثة بلا طابور يتخلّف عن العمل.
+PROGRESS_INTERVAL_MS = 100
 
 
 class ScreenBase:
@@ -352,16 +357,37 @@ class ScreenBase:
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.page.update()
 
-    def progress_reporter(self, bar: ft.ProgressBar, count: ft.Text, name: ft.Text):
+    def progress_reporter(
+        self,
+        bar: ft.ProgressBar,
+        count: ft.Text,
+        name: ft.Text,
+        interval_ms: int = PROGRESS_INTERVAL_MS,
+    ):
         """يبلّغ عن التقدّم من خيط العمل إلى الشاشة، عبر حلقة الأحداث.
 
         ``page.update`` من خيط العمل لا تُكمل: قيس على الإفراغ — الحوار يظهر،
         والعدد لا يتحرك، ولا خطأ ولا استثناء في الخيط، والعمل نفسه يمشي كاملاً
         إذا نُودي على خيط الواجهة. فكل الكتابة هنا تمر بـ on_ui_thread، كما في
         تقدّم التحديث والتحقق.
+
+        والإبلاغ مقيَّد بفاصل: بلا الفاصل يُطابَر كل ملف بتحديث كامل، فتتكدّس
+        ألفا تحديث في الطابور وتُعرض بعد انتهاء العمل — شاشة تقول ٦٥٩ من ٢٠٠٠
+        عن فحصٍ انتهى منذ ثوانٍ، وزرّ إيقاف لا يوقف شيئاً لأن ما يراه قد وقع.
+        الشاشة الآن تقرأ الحاضر: تتخلّف عن العمل بفاصل واحد على الأكثر، والصورة
+        الأخيرة تُرسم دائماً كي ينتهي الحوار على العدد النهائي.
         """
+        lock = threading.Lock()
+        last_drawn = [0.0]
 
         def report(done: int, total: int, label: str) -> None:
+            now = time.monotonic() * 1000.0
+            finished = bool(total) and done >= total
+            with lock:
+                if not finished and now - last_drawn[0] < interval_ms:
+                    return
+                last_drawn[0] = now
+
             def draw() -> None:
                 bar.value = (done / total) if total else None
                 count.value = progress_count(done, total)
