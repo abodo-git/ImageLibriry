@@ -376,7 +376,12 @@ class ScreenBase:
             return
         action()
 
-    def _picker_unavailable(self, what: str, alternative: str | None = None) -> None:
+    def _picker_unavailable(
+        self,
+        what: str,
+        alternative: str | None = None,
+        where: str | None = None,
+    ) -> None:
         """يقول في مكانه إن نافذة الاختيار لا تفتح، وما البديل الذي يعمل.
 
         الرسالة العابرة تختفي قبل أن تُقرأ، والزرّ الذي لا يفعل شيئاً يُقرأ
@@ -400,6 +405,12 @@ class ScreenBase:
                 color=MUTED,
             )
         )
+        if where:
+            # المسار نفسه يُكتب ويُنسخ من الحوار: «مجلد Data» وحدها لا تقول
+            # أين، ومن يقرأ الرسالة يحتاج أن يجد المجلد لا أن يبحث عنه.
+            lines.append(
+                ft.Text(where, size=12, color=TEXT, selectable=True)
+            )
         self.page.show_dialog(
             ft.AlertDialog(
                 title=ft.Text("منتقي الملفات لا يفتح"),

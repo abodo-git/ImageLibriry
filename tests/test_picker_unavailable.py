@@ -77,6 +77,7 @@ def test_add_photos_says_the_chooser_did_not_open_and_names_a_working_way(
         message = last_dialog_text(page)
         assert "لا توفّر نافذة اختيار" in message, message
         assert "تحديث المكتبة" in message, message
+        assert str(library.data_dir) in message, message  # المسار نفسه، لا اسمه
     finally:
         app.thumbs.stop()
         library.close()

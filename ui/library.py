@@ -2750,7 +2750,8 @@ class LibraryScreen(ScreenBase):
             self._picker_unavailable(
                 "الصور",
                 "انسخ الصور إلى مجلد Data داخل مكتبتك ثم اضغط «تحديث المكتبة»،"
-                " فيقرأها كما يقرأ أي صورة موضوعة هناك.",
+                " فيقرأها كما يقرأ أي صورة موضوعة هناك. وهذا المجلد:",
+                where=str(self.library.data_dir),
             )
             return
 
