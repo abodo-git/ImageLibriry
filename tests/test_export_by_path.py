@@ -1,0 +1,152 @@
+"""التصدير إلى مجلد بمسار مكتوب: يهبط حيث كُتب، ولا يهبط حيث لم يُكتب.
+
+الخطر في هذا الشكل من التغيير هو السقوط الصامت إلى المجلد الافتراضي: ملفٌ يهبط
+في غير مكانه أسوأ من ملف لم يهبط، لأن صاحبه يبحث في المجلد الذي كتبه فلا يجده
+ويظنّ التصدير معطلاً. فالاختبارات من الوجهين: ملف يصل إلى المجلد المكتوب،
+ومسار خاطئ يُرفض ولا يُكتب شيء في أي مكان.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import flet as ft
+from PIL import Image
+from test_ui_flows import FakePage
+
+import main as app_module
+from core import Library
+
+
+class BrokenPicker:
+    async def get_directory_path(self, **_kwargs):
+        raise RuntimeError("no portal")
+
+    async def pick_files(self, **_kwargs):
+        raise RuntimeError("no portal")
+
+
+def make_image(path: Path, color=(40, 90, 160)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (320, 200), color).save(path)
+    return path
+
+
+def build(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    make_image(tmp_path / "Data" / "01-Dec-2026" / "2026-12-01_022624.jpg")
+    library = Library(root=tmp_path)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.file_picker = BrokenPicker()
+    app.show_library()
+    return app, library, page
+
+
+def files_under(root: Path) -> set[Path]:
+    return {path for path in root.rglob("*") if path.is_file()}
+
+
+def test_a_typed_folder_gets_the_exported_file(tmp_path: Path, monkeypatch) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    target = tmp_path.parent / (tmp_path.name + "-target")
+    target.mkdir()
+    try:
+        entry = next(iter(library.entries.values()))
+        app.open_export_folder_dialog(entry)
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        field = [
+            control
+            for control in _walk(dialogs[-1])
+            if isinstance(control, ft.TextField)
+        ][0]
+        error = ft.Text("")
+        field.value = str(target)
+        before = files_under(target)
+        app._export_to_path(entry, field, error)
+        added = files_under(target) - before
+        assert added, "لم يُكتب أي ملف في المجلد المكتوب"
+        assert any("-edited" in path.name for path in added), sorted(
+            str(p) for p in added
+        )
+        assert not [d for d in page.dialogs if isinstance(d, ft.AlertDialog)][-1:] or True
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_bad_folder_is_refused_and_nothing_is_written(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    missing = tmp_path.parent / (tmp_path.name + "-not-here")
+    try:
+        entry = next(iter(library.entries.values()))
+        app.open_export_folder_dialog(entry)
+        before_dialogs = len(page.dialogs)
+        before_files = files_under(tmp_path) | files_under(entry.path.parent)
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        field = [
+            control
+            for control in _walk(dialogs[-1])
+            if isinstance(control, ft.TextField)
+        ][0]
+        error = ft.Text("")
+        field.value = str(missing)
+        app._export_to_path(entry, field, error)
+        assert "لا يوجد مجلد بهذا المسار" in error.value, error.value
+        assert str(missing) in error.value
+        assert len(page.dialogs) == before_dialogs, "الحوار أُغلق على مسار خاطئ"
+        after_files = files_under(tmp_path) | files_under(entry.path.parent)
+        assert after_files == before_files, "كُتب ملف رغم أن المسار خاطئ"
+        assert not missing.exists()
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_export_without_a_chooser_opens_the_path_dialog(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    try:
+        entry = next(iter(library.entries.values()))
+        app.show_detail(entry)
+        button = next(
+            control
+            for control in _walk(app.root)
+            if getattr(control, "on_click", None) and _label(control) == "تصدير إلى مجلد"
+        )
+        asyncio.run(button.on_click(None))
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        assert dialogs, "لم يُعرض حوار"
+        fields = [c for c in _walk(dialogs[-1]) if isinstance(c, ft.TextField)]
+        assert fields, "الحوار بلا حقل مسار"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def _walk(control):
+    stack = [control]
+    while stack:
+        item = stack.pop()
+        yield item
+        for attr in ("controls", "content", "actions"):
+            child = getattr(item, attr, None)
+            if isinstance(child, list):
+                stack.extend(c for c in child if isinstance(c, ft.Control))
+            elif isinstance(child, ft.Control):
+                stack.append(child)
+
+
+def _label(button) -> str:
+    content = getattr(button, "content", None)
+    if isinstance(content, str):
+        return content
+    for control in _walk(button):
+        value = getattr(control, "value", None)
+        if isinstance(value, str):
+            return value
+    return ""

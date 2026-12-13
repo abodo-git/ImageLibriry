@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import threading
 import time
@@ -28,6 +27,7 @@ from core import (
     isolate_rtl,
     load_setting,
     parse_timestamp,
+    path_example,
     photo_count,
     picture_source,
     progress_count,
@@ -218,15 +218,6 @@ class _BlurMedia:
         self.stack.update()
 
 
-
-def path_example(platform: str | None = None) -> str:
-    """مثال مسار على النظام الذي يعمل عليه البرنامج، بلا شرطة مائلة معكوسة.
-
-    مثال ويندوز يُعطى لمستخدم لينكس تعليمات كاذبة، والمثال هنا يتبع النظام.
-    """
-    if (platform or os.name) == "nt":
-        return r"C:\Users\me\Pictures\photo.jpg"
-    return "/home/me/Pictures/photo.jpg"
 
 
 class LibraryScreen(ScreenBase):

@@ -11,6 +11,8 @@ import core
 from core import (
     Entry,
     format_date_ltr,
+    isolate_ltr,
+    path_example,
     photo_count,
     picture_source,
 )
@@ -81,13 +83,9 @@ class DetailScreen(ZoomPane, ScreenBase):
                     dialog_title="اختر مجلد التصدير"
                 )
             except Exception:  # pragma: no cover - يعتمد على البيئة
-                # «تصدير» بلا مجلد يحفظ بجوار الصورة، وهو الطريق نفسه بلا
-                # نافذة اختيار.
-                self._picker_unavailable(
-                    "المجلد",
-                    "«تصدير» يحفظ النسخة بجوار الصورة في مجلدها، ويعمل بلا"
-                    " نافذة اختيار.",
-                )
+                # لا نافذة اختيار: لا نقف عند الرسالة، بل نفتح حقلاً لمسار
+                # المجلد، بنفس الطريق الذي أثبته حوار مجلد المكتبة.
+                self.open_export_folder_dialog(entry)
                 return
             if not folder:
                 return
@@ -583,6 +581,65 @@ class DetailScreen(ZoomPane, ScreenBase):
         """يعيد رسم الشاشة بعد أن صارت المعاينة جاهزة (ومنها تُقرأ من القرص)."""
         if self.current is entry:
             self.show_detail(entry)
+
+    def open_export_folder_dialog(self, entry: Entry) -> None:
+        """التصدير إلى مجلد بمسار مكتوب، حين لا تفتح نافذة اختيار.
+
+        ولا سقوط إلى المجلد الافتراضي عند مسار خاطئ: ملفٌ يهبط حيث لم يطلبه
+        أحد أسوأ من ملف لم يهبط، لأن صاحبه يبحث في المجلد الذي كتبه فلا يجده
+        ويظنّ التصدير معطلاً.
+        """
+        note = ft.Text(
+            "لم تُفتح نافذة اختيار المجلدات: هذه البيئة لا توفّر نافذة اختيار. "
+            "اكتب مسار المجلد هنا، هكذا:",
+            size=12,
+            color=MUTED,
+        )
+        field = ft.TextField(label="مسار المجلد", autofocus=True)
+        example = ft.Text(
+            isolate_ltr(path_example()),
+            size=11,
+            color=MUTED,
+            no_wrap=True,
+            max_lines=1,
+        )
+        error = ft.Text("", size=12, color=DANGER)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("تصدير إلى مجلد"),
+                content=ft.Column(
+                    [note, field, example, error], tight=True, spacing=8, width=420
+                ),
+                actions=[
+                    ft.FilledButton(
+                        "صدّر إلى هذا المجلد",
+                        icon=ft.Icons.SAVE_ALT,
+                        on_click=lambda _event: self._export_to_path(entry, field, error),
+                        style=self._button_style(),
+                    ),
+                    ft.TextButton(
+                        "إغلاق", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                ],
+            )
+        )
+
+    def _export_to_path(
+        self, entry: Entry, field: ft.TextField, error: ft.Text
+    ) -> None:
+        """يصدّر إلى المسار المكتوب، أو يرفض في مكانه بلا كتابة أي ملف."""
+        raw = (field.value or "").strip()
+        if not raw:
+            error.value = "اكتب مسار مجلد أولاً"
+            self.page.update()
+            return
+        folder = Path(raw.strip('"')).expanduser()
+        if not folder.is_dir():
+            error.value = f"لا يوجد مجلد بهذا المسار: {folder}"
+            self.page.update()
+            return
+        self.page.pop_dialog()
+        self._export(entry, folder)
 
     def _export(self, entry: Entry, folder: Path | None) -> None:
         """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار."""

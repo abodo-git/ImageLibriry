@@ -651,6 +651,16 @@ def duration_count(seconds: float) -> str:
     )
 
 
+def path_example(platform: str | None = None) -> str:
+    """مثال مسار على النظام الذي يعمل عليه البرنامج، بلا شرطة مائلة معكوسة.
+
+    مثال ويندوز يُعطى لمستخدم لينكس تعليمات كاذبة، والمثال هنا يتبع النظام.
+    """
+    if (platform or os.name) == "nt":
+        return r"C:\Users\me\Pictures\photo.jpg"
+    return "/home/me/Pictures/photo.jpg"
+
+
 def progress_count(done: int, total: int) -> str:
     """عدّ التقدّم «14 من 40» معزولاً كي لا يظهر الرقمان معكوسين."""
     return isolate_rtl(f"{done} من {total}")
