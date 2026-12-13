@@ -162,20 +162,6 @@ class ImageLibraryApp(
         if auto_scan:
             self._start_background_scan()
 
-    def _on_key_down(self, event: ft.KeyDownEvent) -> None:
-        """Enter وSpace يُنشّطان العنصر الذي يحمل التركيز، كما يفعل النقر.
-
-        الفعل يُسجَّل عند وصول التركيز (on_focus) ويُنسى عند مغادرته، فلا
-        يُنشَّط عنصر قديم بعد أن انتقل التركيز إلى مكان لا فعل له، ولا يعمل
-        المفتاح داخل حقل نص: الحقل يستهلك المفتاح، والفعل هنا `None`.
-        """
-        if event.key not in ("Enter", "NumpadEnter", " ", "Space", "Spacebar"):
-            return
-        action = getattr(self, "_focus_action", None)
-        if action is None:
-            return
-        action()
-
     def _open_library(self) -> Library:
         """يفتح المكتبة المحفوظة، وإن تعذّر فتحها يفتح مكتبة مجلد البرنامج.
 

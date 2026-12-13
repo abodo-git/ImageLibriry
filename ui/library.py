@@ -875,7 +875,11 @@ class LibraryScreen(ScreenBase):
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Divider(height=1, color=BORDER),
-                    ft.ListView(expand=True, controls=tiles, spacing=2),
+                    ft.KeyboardListener(
+                        expand=True,
+                        on_key_down=self._on_key_down,
+                        content=ft.ListView(expand=True, controls=tiles, spacing=2),
+                    ),
                     ft.Divider(height=1, color=BORDER),
                     ft.Container(
                         border_radius=10,
@@ -1567,6 +1571,18 @@ class LibraryScreen(ScreenBase):
         with contextlib.suppress(Exception):  # pragma: no cover - صفحة بلا حدث
             self.page.update()
 
+    def _grid_control(self) -> ft.Control:
+        """الشبكة داخل مستمع مفاتيح، والمستمع حولها لا حول الجذر.
+
+        التركيز يقع على بطاقة داخل الشبكة، فيمرّ المفتاح من فوقها إلى هذا
+        المستمع. ووُضع هنا لأن الشبكة وحدها محدودة الارتفاع: مستمع حول الجذر
+        يسلب الصفحة ارتفاعها المحدود، فينطبق الشريط الجانبي على عرضه ولا يُرسم
+        منه بكسل واحد (docs/measuring-ui.md).
+        """
+        return ft.KeyboardListener(
+            content=self.grid, expand=True, on_key_down=self._on_key_down
+        )
+
     def _sync_list_area(self) -> None:
         if self.no_thumb_only and self._total:
             # الفلتر يقول كم صورة، وهذا يقول كيف تخرج منها.
@@ -1588,15 +1604,19 @@ class LibraryScreen(ScreenBase):
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                self.grid,
+                self._grid_control(),
             ]
             return
         if self._loaded == 0:
             self.list_area.controls = [self._empty_state()]
         elif self.select_mode:
-            self.list_area.controls = [self._selection_bar(), self.grid, self._footer()]
+            self.list_area.controls = [
+                self._selection_bar(),
+                self._grid_control(),
+                self._footer(),
+            ]
         else:
-            self.list_area.controls = [self.grid, self._footer()]
+            self.list_area.controls = [self._grid_control(), self._footer()]
 
     # -- التحديد المتعدد ---------------------------------------------------
 
@@ -2503,6 +2523,9 @@ class LibraryScreen(ScreenBase):
 
         return ft.TextButton(
             content=card,
+            # هوية البطاقة على الزر: أي مسار تحمله معروف من الزر نفسه، لا من
+            # ترتيب الشبكة ولا من قبضة قد تُبنى من جديد.
+            data=entry.rel_path,
             # المقاس يبقى على الزر أيضاً: الصف المبرَّر يقيس بطاقاته، والزر هو
             # ما يُبنى في الشبكة الآن.
             width=card.width,

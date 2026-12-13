@@ -357,6 +357,24 @@ class ScreenBase:
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.page.update()
 
+    def _on_key_down(self, event: ft.KeyDownEvent) -> None:
+        """Enter وSpace يُنشّطان العنصر الذي يحمل التركيز، كما يفعل النقر.
+
+        الفعل يُسجَّل عند وصول التركيز (on_focus) ويُنسى عند مغادرته، فلا
+        يُنشَّط عنصر قديم بعد أن انتقل التركيز إلى مكان لا فعل له، ولا يعمل
+        المفتاح داخل حقل نص: الحقل يستهلك المفتاح، والفعل هنا `None`.
+
+        المستمع الذي ينادي هذه الدالة حول الشبكة وحول قائمة التصنيفات، لا حول
+        الجذر: مستمع حول الجذر يسلخ عن الصفحة ارتفاعها المحدود فيختفي الشريط
+        الجانبي (docs/measuring-ui.md).
+        """
+        if event.key not in ("Enter", "NumpadEnter", " ", "Space", "Spacebar"):
+            return
+        action = getattr(self, "_focus_action", None)
+        if action is None:
+            return
+        action()
+
     def progress_reporter(
         self,
         bar: ft.ProgressBar,
