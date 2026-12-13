@@ -35,6 +35,12 @@ class DetailScreen(ZoomPane, ScreenBase):
     # قيس على إطار 1240x913: البطاقة مع الشريط تستهلك نحو 500 بكسل.
     DETAIL_RESERVED_HEIGHT = 520
 
+    # أرضية المعاينة: أقل ارتفاع تُرى فيه الصورة أكبر من مربّعها في الشبكة.
+    # عند 920x640 كان الباقي بعد البطاقة 98 بكسل، فصارت الصورة نحو 150x100
+    # داخل شريط عريض - والصورة تُفتح لتُرى. حين لا يكفي الارتفاع تُمرَّر
+    # الشاشة، فلا يخرج زر ولا سطر، وحين يكفي لا يتغيّر شيء.
+    DETAIL_MIN_PREVIEW = 240
+
     # حشوة إطار المعاينة. المساحة المقيسة هي مساحة الإطار كاملاً، والصورة
     # تُوضع داخل الحشوة، فتُطرح مرتين من القياس.
     DETAIL_PADDING = 8
@@ -283,6 +289,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             *note,
             self._detail_zoom_row(),
             info,
+            scroll=self._detail_scrolls(),
         )
         self._draw_detail(refresh=False)
         self.page.update()
@@ -297,8 +304,17 @@ class DetailScreen(ZoomPane, ScreenBase):
         page_height = getattr(self.page, "height", None) or 850
         return (
             max(320, page_width - 100),
-            max(240, page_height - self.DETAIL_RESERVED_HEIGHT),
+            max(self.DETAIL_MIN_PREVIEW, page_height - self.DETAIL_RESERVED_HEIGHT),
         )
+
+    def _detail_scrolls(self) -> bool:
+        """هل تحتاج الشاشة تمريراً كي تحتفظ المعاينة بأرضيتها؟
+
+        الشاشة بلا تمرير تعطي المعاينة ما تبقّى بعد البطاقة، فتنكمش الصامتة
+        إلى شريط. القرار هنا لأن الارتفاع وحده يعرفه، والاختبار يقيس أثره.
+        """
+        page_height = getattr(self.page, "height", None) or 850
+        return page_height < self.DETAIL_RESERVED_HEIGHT + self.DETAIL_MIN_PREVIEW
 
     def _detail_natural_size(self, preview_src: str) -> tuple[int, int]:
         """مقاس المعاينة بالبكسل، يُقرأ من رأس الملف لا من وحدات البكسل كاملة.
@@ -367,6 +383,17 @@ class DetailScreen(ZoomPane, ScreenBase):
             on_pan_end=self._detail_pan_end,
             on_scroll=self._detail_scroll,
         )
+        if self._detail_scrolls():
+            # عمود يُمرَّر لا يمنح أرضية لطفل متمدد: الارتفاع يُثبَّت صراحة
+            return ft.Container(
+                height=area[1],
+                bgcolor="#0B1220",
+                border_radius=18,
+                padding=self.DETAIL_PADDING,
+                alignment=ft.Alignment.CENTER,
+                on_size_change=self._detail_area_changed,
+                content=gesture,
+            )
         return ft.Container(
             expand=True,
             bgcolor="#0B1220",
@@ -393,10 +420,25 @@ class DetailScreen(ZoomPane, ScreenBase):
         natural = getattr(self, "_detail_natural", None)
         if stack is None or natural is None:
             return
+        old_fit = getattr(self, "_fit_size", None) or (0, 0)
         self._viewport = (width, height)
         self._fit_size = fit_inside(natural, (width, height))
         stack.width = width
         stack.height = height
+        if self._zoom == 1.0:
+            # الوسط يُعاد حسابه لا يُقيَّد فقط: التخمين الأول جرى على عرض النافذة
+            # قبل القياس، فبقيت الصورة ملتصقة بحافة واحدة بعد أن تغيّر العرض.
+            self._offset = self._centred_offset()
+        else:
+            # من كبّر يبقى على منطقته: الموضع يُقاس بنسبة تغيّر الحجم
+            self._offset = [
+                self._offset[0] * (self._fit_size[0] / old_fit[0])
+                if old_fit[0]
+                else 0.0,
+                self._offset[1] * (self._fit_size[1] / old_fit[1])
+                if old_fit[1]
+                else 0.0,
+            ]
         self._clamp_offset()
         self._draw_detail()
         stack.update()
