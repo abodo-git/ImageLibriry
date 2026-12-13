@@ -109,3 +109,41 @@ def test_several_paths_are_added_together(tmp_path: Path, monkeypatch) -> None:
     finally:
         app.thumbs.stop()
         library.close()
+
+
+def test_the_example_is_one_unbreakable_run_of_the_right_platform() -> None:
+    """المثال مسار واحد بلا فراغ، ولا يُلفّ، ويتبع نظام التشغيل."""
+    from ui.library import path_example
+
+    posix = path_example("posix")
+    windows = path_example("nt")
+    assert posix.startswith("/"), posix
+    assert windows.startswith("C:\\"), windows
+    for example in (posix, windows):
+        assert " " not in example and "\n" not in example, example
+
+
+def test_the_example_is_outside_the_field_and_cannot_wrap(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """السطر تحت الحقل، وبلا التفاف: المثال لا يختفي عند أول حرف ولا ينكسر."""
+    app, library, page = build(tmp_path, monkeypatch)
+    try:
+        app.open_add_by_path_dialog()
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        content = dialogs[-1].content
+        fields = [c for c in content.controls if isinstance(c, ft.TextField)]
+        assert fields, "الحوار بلا حقل"
+        assert not (fields[0].hint_text or ""), "المثال ما زال داخل الحقل"
+        examples = [
+            c
+            for c in content.controls
+            if isinstance(c, ft.Text) and "Pictures" in (c.value or "")
+        ]
+        assert examples, "لا سطر مثال تحت الحقل"
+        example = examples[0]
+        assert example.no_wrap is True
+        assert example.max_lines == 1
+    finally:
+        app.thumbs.stop()
+        library.close()

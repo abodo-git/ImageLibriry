@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import threading
 import time
@@ -215,6 +216,17 @@ class _BlurMedia:
 
     def update(self) -> None:
         self.stack.update()
+
+
+
+def path_example(platform: str | None = None) -> str:
+    """مثال مسار على النظام الذي يعمل عليه البرنامج، بلا شرطة مائلة معكوسة.
+
+    مثال ويندوز يُعطى لمستخدم لينكس تعليمات كاذبة، والمثال هنا يتبع النظام.
+    """
+    if (platform or os.name) == "nt":
+        return r"C:\Users\me\Pictures\photo.jpg"
+    return "/home/me/Pictures/photo.jpg"
 
 
 class LibraryScreen(ScreenBase):
@@ -2789,9 +2801,18 @@ class LibraryScreen(ScreenBase):
         أمام عمل يدوي: هذه نافذة تكتب فيها المسار أو المسارات، وتضيفها كما
         تضيفها النافذة، بنموذج الصورة الواحدة أو بدفعة.
         """
+        # المثال سطر مستقل تحت الحقل لا نصّ داخل الحقل: النصّ داخل الحقل
+        # يختفي عند أول حرف، فيبقى صندوق فارغ بلا مثال. وهو معزول LTR وبلا
+        # التفاف، فلا ينكسر المسار إلى نصفين ويُقرأ كمسار فيه فاصل سطر.
+        example = ft.Text(
+            isolate_ltr(path_example()),
+            size=11,
+            color=MUTED,
+            no_wrap=True,
+            max_lines=1,
+        )
         field = ft.TextField(
             label="مسار الصورة، أو مساراتها سطراً لكل صورة",
-            hint_text="مثال: C:\\Users\\me\\Pictures\\photo.jpg",
             multiline=True,
             min_lines=2,
             max_lines=5,
@@ -2799,7 +2820,7 @@ class LibraryScreen(ScreenBase):
         )
         note = ft.Text(
             "لم تُفتح نافذة اختيار الصور: هذه البيئة لا توفّر نافذة اختيار. "
-            "اكتب مسار الصورة هنا، أو عدة مسارات كل واحد في سطر.",
+            "اكتب مسار الصورة هنا، أو عدة مسارات كل واحد في سطر، هكذا:",
             size=12,
             color=MUTED,
         )
@@ -2808,7 +2829,7 @@ class LibraryScreen(ScreenBase):
             ft.AlertDialog(
                 title=ft.Text("إضافة صور بمساراتها"),
                 content=ft.Column(
-                    [note, field, error],
+                    [note, field, example, error],
                     tight=True,
                     spacing=8,
                     width=420,
