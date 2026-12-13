@@ -313,6 +313,11 @@ def test_cropping_changes_the_card_the_grid_holds(
     try:
         entry = library.all_entries()[0]
         library.ensure_thumbnail(entry)
+        # العامل الخلفي كاتبٌ ثانٍ لنفس الصف: يبني مصغرة وبطاقة في الخلفية.
+        # هذا الاختبار عن إعادة بناء الشبكة بعد القص، لا عن العامل، وسباق
+        # الاثنين هو ما جعله يسقط مرة على ويندوز ويمرّ في تشغيل آخر على
+        # الشيفرة نفسها. أوقفه هنا ليبقى كاتب واحد.
+        instance.thumbs.stop()
         instance.show_library()
 
         before_source = instance._card_slots[entry.rel_path][1].image.src
@@ -337,7 +342,11 @@ def test_cropping_changes_the_card_the_grid_holds(
         instance.show_library()
 
         after_source = instance._card_slots[entry.rel_path][1].image.src
-        assert after_source != before_source
+        assert after_source != before_source, (
+            "الشبكة أعادت البطاقة القديمة بعد القص:"
+            f" before={before_source} after={after_source}"
+            f" entry={entry.card_thumb} exists={Path(after_source).exists()}"
+        )
         assert Path(after_source).exists()
         assert entry.card_path is not None
         assert str(entry.card_path) == after_source

@@ -651,6 +651,13 @@ def duration_count(seconds: float) -> str:
     )
 
 
+def folder_example(platform: str | None = None) -> str:
+    """مثال مسار مجلد، لا ملف: حقل المجلد لا يُملأ بمسار صورة."""
+    if (platform or os.name) == "nt":
+        return r"C:\Users\me\Pictures"
+    return "/home/me/Pictures"
+
+
 def path_example(platform: str | None = None) -> str:
     """مثال مسار على النظام الذي يعمل عليه البرنامج، بلا شرطة مائلة معكوسة.
 

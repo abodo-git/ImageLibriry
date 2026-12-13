@@ -10,9 +10,9 @@ from PIL import Image
 import core
 from core import (
     Entry,
+    folder_example,
     format_date_ltr,
     isolate_ltr,
-    path_example,
     photo_count,
     picture_source,
 )
@@ -597,7 +597,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
         field = ft.TextField(label="مسار المجلد", autofocus=True)
         example = ft.Text(
-            isolate_ltr(path_example()),
+            isolate_ltr(folder_example()),
             size=11,
             color=MUTED,
             no_wrap=True,
