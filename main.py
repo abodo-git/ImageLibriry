@@ -148,14 +148,12 @@ class ImageLibraryApp(
         # الفحص الأول على مكتبة فارغة: الشاشة تقول ذلك بدل «لا توجد صور بعد»
         self.scanning = auto_scan
         self.root = ft.Container(expand=True, bgcolor=BG)
-        # لوحة المفاتيح: زرّ flet يحمل التركيز ولا يُنشّطه Enter ولا Space في هذا
-        # البناء، فيبقى المستخدم يرى الحلقة ولا يقع شيء عند الضغط. المستمع هنا
-        # يلتقط المفتاحين ويعمل فعلَ العنصر الذي يحمل التركيز، فيصير التنقّل
-        # باللوحة عملاً كاملاً: Tab إلى البطاقة أو التصنيف، ثم Enter أو Space.
-        self._keyboard = ft.KeyboardListener(
-            content=self.root, on_key_down=self._on_key_down
-        )
-        self.page.add(self._keyboard)
+        # المستمع الذي لفّ الجذر أُزيل: التركيز يصل إلى البطاقات والتصنيفات
+        # (Tab) والحلقة تُرسم، لكن KeyboardListener حول الجذر يجعل الشريط
+        # الجانبي ابناً لصندوق بلا ارتفاع محكوم فينطبق على عرضه ولا يُرسم منه
+        # بكسل: الشريط كله اختفى من الشاشة. الشريط الظاهر أهم من مفتاح يعمل،
+        # والطريق إلى Enter/Space يحتاج غير هذا العنصر.
+        self.page.add(self.root)
         self.show_library()
         if not self.library.data_available:
             # بلا مجلد بيانات لا شيء يعمل: نعرض الطريقين فوراً بدل تحذير بلا زر.
