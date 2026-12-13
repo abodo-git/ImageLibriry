@@ -252,6 +252,9 @@ class LibraryScreen(ScreenBase):
             # من حدود الحقل نفسها (_input_border) فلا تحتاج زينة ثانية.
             autofocus=True,
             on_submit=lambda _event: self._apply_search(),
+            # حقل الكتابة ينسى فعل التركيز السابق: Enter هنا يُنفّذ البحث،
+            # وSpace يكتب فراغاً، فلا يعمل زرّ من موضع آخر تحت الكتابة.
+            on_focus=lambda _event: setattr(self, "_focus_action", None),
         )
 
         if not hasattr(self, "aspects"):
@@ -1039,18 +1042,75 @@ class LibraryScreen(ScreenBase):
         has_children: bool = False,
         expanded: bool = False,
     ) -> ft.Container:
-        """بطاقة تصنيف في الشجرة: النقر عليها يُرشّح، والسهم وحده يفتح ويطوي.
+        """بطاقة تصنيف في الشجرة: النقر على الاسم يُرشّح، والسهم وحده يفتح ويطوي.
 
         المسافة البادئة تُبنى بعنصر فارغ في أول الصف لا بحشوة: الصف يُرسم من
         اليمين إلى اليسار، والحشوة اليمنى تعني جهة مختلفة في كل اتجاه.
+
+        والاسم زرّ لا حاوية: الحاوية لا تحمل عقدة تركيز في Flutter، فكان Tab
+        يتجاوز الشجرة كلها. والسهم وقائمة التصنيف خارج الزر حتى لا يبتلع أحدهما
+        نقرة الآخر.
         """
         selected = self.active_category == category
         count_text = ft.Text(str(count), size=11, color=MUTED)
-        parts: list[ft.Control] = []
+        tile = ft.Container(
+            border_radius=10,
+            bgcolor="#EFF6FF" if selected else None,
+            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        )
+        resting = tile.border
+
+        def activate() -> None:
+            self._select_category(category)
+
+        action = activate
+
+        def ring(on: bool) -> None:
+            self._focus_action = action if on else (
+                None if self._focus_action is action else self._focus_action
+            )
+
+            def draw() -> None:
+                tile.border = ft.Border.all(2, PRIMARY) if on else resting
+                with contextlib.suppress(Exception):
+                    tile.update()
+
+            self.on_ui_thread(draw)
+
+        name_button = ft.TextButton(
+            content=ft.Row(
+                [
+                    ft.Icon(icon, size=17, color=PRIMARY if selected else "#94A3B8"),
+                    ft.Text(
+                        label,
+                        size=13,
+                        expand=True,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        color=PRIMARY if selected else TEXT,
+                        weight=ft.FontWeight.W_600 if selected else None,
+                    ),
+                    count_text,
+                ],
+                spacing=4,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            expand=True,
+            on_click=lambda _event, value=category: self._select_category(value),
+            on_focus=lambda _event: ring(True),
+            on_blur=lambda _event: ring(False),
+            style=ft.ButtonStyle(
+                padding=ft.Padding.symmetric(horizontal=2, vertical=0),
+                bgcolor=ft.Colors.TRANSPARENT,
+                overlay_color=ft.Colors.TRANSPARENT,
+                shape=ft.RoundedRectangleBorder(radius=8),
+            ),
+        )
+        row: list[ft.Control] = []
         if category is not None:
-            parts.append(ft.Container(width=depth * 14))
+            row.append(ft.Container(width=depth * 14))
             if has_children:
-                parts.append(
+                row.append(
                     ft.IconButton(
                         ft.Icons.EXPAND_MORE if expanded else ft.Icons.CHEVRON_LEFT,
                         icon_size=16,
@@ -1059,31 +1119,15 @@ class LibraryScreen(ScreenBase):
                     )
                 )
             else:
-                parts.append(ft.Container(width=28))
-        parts.extend(
-            [
-                ft.Icon(icon, size=17, color=PRIMARY if selected else "#94A3B8"),
-                ft.Text(
-                    label,
-                    size=13,
-                    expand=True,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    color=PRIMARY if selected else TEXT,
-                    weight=ft.FontWeight.W_600 if selected else None,
-                ),
-            ]
-        )
+                row.append(ft.Container(width=28))
+        row.append(name_button)
         if category is not None:
-            parts.append(self._category_menu(category))
-        parts.append(count_text)
-        return ft.Container(
-            border_radius=10,
-            bgcolor="#EFF6FF" if selected else None,
-            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
-            on_click=lambda _event, value=category: self._select_category(value),
-            content=ft.Row(parts, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            row.append(self._category_menu(category))
+        tile.content = ft.Row(
+            row, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER
         )
+        return tile
+
 
     def _category_menu(self, category: str) -> ft.Control:
         """إعادة تسمية أو حذف: الفعلان على التصنيف نفسه، من مكانه."""
@@ -1205,11 +1249,19 @@ class LibraryScreen(ScreenBase):
         )
 
     def _count_text_of(self, tile: ft.Container) -> ft.Text:
-        """نص العدد في آخر صف بطاقة التصنيف، ليُحدَّث بلا إعادة بناء البطاقة."""
+        """نص العدد في آخر زر الاسم داخل بطاقة التصنيف، ليُحدَّث بلا إعادة بناء.
+
+        العدد صار داخل زر الاسم (الاسم زرّ ليصل إليه Tab)، فآخر عنصر في الصف
+        هو قائمة التصنيف لا النص؛ والموضع الذي يُحدَّث هو آخر عنصر في صف الزر.
+        """
         row = tile.content
         assert isinstance(row, ft.Row), "بطاقة التصنيف بلا صف"
-        last = row.controls[-1]
-        assert isinstance(last, ft.Text), "آخر عنصر في بطاقة التصنيف ليس نصاً"
+        button = next((c for c in row.controls if isinstance(c, ft.TextButton)), None)
+        assert button is not None, "بطاقة التصنيف بلا زر اسم"
+        inner = button.content
+        assert isinstance(inner, ft.Row), "زر الاسم بلا صف"
+        last = inner.controls[-1]
+        assert isinstance(last, ft.Text), "آخر عنصر في زر الاسم ليس نصاً"
         return last
 
     def _select_category(self, category: str | None) -> None:
@@ -2365,29 +2417,32 @@ class LibraryScreen(ScreenBase):
             media.expand = False
             media.width = width
             media.height = height
-            return ft.Container(
-                width=width,
-                height=height,
-                bgcolor=CARD,
-                border_radius=12,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                border=ft.Border.all(1, BORDER),
-                on_click=lambda _event, item=entry: self._on_card_click(item),
-                content=media,
+            return self._focusable_card(
+                entry,
+                ft.Container(
+                    width=width,
+                    height=height,
+                    bgcolor=CARD,
+                    border_radius=12,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                    border=ft.Border.all(1, BORDER),
+                    content=media,
+                ),
             )
 
-        return ft.Container(
-            bgcolor=CARD,
-            border_radius=16,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            border=ft.Border.all(1, BORDER),
-            shadow=ft.BoxShadow(
-                blur_radius=10,
-                color="#0F172A14",
-                offset=ft.Offset(0, 3),
-            ),
-            on_click=lambda _event, item=entry: self._on_card_click(item),
-            content=ft.Column(
+        return self._focusable_card(
+            entry,
+            ft.Container(
+                bgcolor=CARD,
+                border_radius=16,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                border=ft.Border.all(1, BORDER),
+                shadow=ft.BoxShadow(
+                    blur_radius=10,
+                    color="#0F172A14",
+                    offset=ft.Offset(0, 3),
+                ),
+                content=ft.Column(
                 [
                     media,
                     ft.Container(
@@ -2417,6 +2472,49 @@ class LibraryScreen(ScreenBase):
                     ),
                 ],
                 spacing=0,
+                ),
+            ),
+        )
+
+    def _focusable_card(self, entry: Entry, card: ft.Container) -> ft.Control:
+        """البطاقة زرّ: Container لا يحمل عقدة تركيز، فكان Tab يتجاوز الشبكة.
+
+        الزر (TextButton) يحمل التركيز ويُنشّطه Space وEnter، وحلقة التركيز
+        إطار سميك على البطاقة نفسها لا لون تحويم، فلا يُخلط بينهما.
+        """
+        resting = card.border
+
+        def activate() -> None:
+            self._on_card_click(entry)
+
+        action = activate
+
+        def ring(on: bool) -> None:
+            self._focus_action = action if on else (
+                None if self._focus_action is action else self._focus_action
+            )
+
+            def draw() -> None:
+                card.border = ft.Border.all(2, PRIMARY) if on else resting
+                with contextlib.suppress(Exception):
+                    card.update()
+
+            self.on_ui_thread(draw)
+
+        return ft.TextButton(
+            content=card,
+            # المقاس يبقى على الزر أيضاً: الصف المبرَّر يقيس بطاقاته، والزر هو
+            # ما يُبنى في الشبكة الآن.
+            width=card.width,
+            height=card.height,
+            on_click=lambda _event, item=entry: self._on_card_click(item),
+            on_focus=lambda _event: ring(True),
+            on_blur=lambda _event: ring(False),
+            style=ft.ButtonStyle(
+                padding=ft.Padding.all(0),
+                bgcolor=ft.Colors.TRANSPARENT,
+                overlay_color=ft.Colors.TRANSPARENT,
+                shape=ft.RoundedRectangleBorder(radius=16),
             ),
         )
 

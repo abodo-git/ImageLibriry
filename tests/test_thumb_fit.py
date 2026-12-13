@@ -186,7 +186,8 @@ def test_a_justified_tile_carries_its_own_size(tmp_path: Path, monkeypatch) -> N
         entry = library.all_entries()[0]
         card = instance._card(entry, justified=True, size=(300.0, 180.0))
         assert card.width == 300.0 and card.height == 180.0
-        media = card.content
+        # البطاقة صارت زراً يحمل التركيز، ومحتواه هو حاوية البطاقة.
+        media = card.content.content
         assert media.width == 300.0 and media.height == 180.0, (
             "المساحة بلا مقاس، فالصورة لا تُرسم"
         )

@@ -1274,7 +1274,9 @@ def test_a_card_keeps_room_for_both_caption_lines(app) -> None:
     instance, page, library = app
     entry = library.all_entries()[0]
     card = instance._card(entry)
-    column = card.content
+    # البطاقة صارت زراً يحمل التركيز، ومحتواه هو البطاقة نفسها.
+    assert isinstance(card, ft.TextButton), "البطاقة ليست زراً، فلا تصل إليها لوحة المفاتيح"
+    column = card.content.content
     assert isinstance(column, ft.Column)
     media, caption = column.controls[0], column.controls[1]
 

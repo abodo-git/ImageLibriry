@@ -191,6 +191,7 @@ class ScreenBase:
     _start_bulk_add: Any
     open_library_dialog: Any
     _refresh_after_background: Any
+    _focus_action: Any
     _search_timer: Any
     _start_background_scan: Any
     _total: Any

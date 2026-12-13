@@ -148,7 +148,14 @@ class ImageLibraryApp(
         # الفحص الأول على مكتبة فارغة: الشاشة تقول ذلك بدل «لا توجد صور بعد»
         self.scanning = auto_scan
         self.root = ft.Container(expand=True, bgcolor=BG)
-        self.page.add(self.root)
+        # لوحة المفاتيح: زرّ flet يحمل التركيز ولا يُنشّطه Enter ولا Space في هذا
+        # البناء، فيبقى المستخدم يرى الحلقة ولا يقع شيء عند الضغط. المستمع هنا
+        # يلتقط المفتاحين ويعمل فعلَ العنصر الذي يحمل التركيز، فيصير التنقّل
+        # باللوحة عملاً كاملاً: Tab إلى البطاقة أو التصنيف، ثم Enter أو Space.
+        self._keyboard = ft.KeyboardListener(
+            content=self.root, on_key_down=self._on_key_down
+        )
+        self.page.add(self._keyboard)
         self.show_library()
         if not self.library.data_available:
             # بلا مجلد بيانات لا شيء يعمل: نعرض الطريقين فوراً بدل تحذير بلا زر.
@@ -156,6 +163,20 @@ class ImageLibraryApp(
         self._start_colour_backfill()
         if auto_scan:
             self._start_background_scan()
+
+    def _on_key_down(self, event: ft.KeyDownEvent) -> None:
+        """Enter وSpace يُنشّطان العنصر الذي يحمل التركيز، كما يفعل النقر.
+
+        الفعل يُسجَّل عند وصول التركيز (on_focus) ويُنسى عند مغادرته، فلا
+        يُنشَّط عنصر قديم بعد أن انتقل التركيز إلى مكان لا فعل له، ولا يعمل
+        المفتاح داخل حقل نص: الحقل يستهلك المفتاح، والفعل هنا `None`.
+        """
+        if event.key not in ("Enter", "NumpadEnter", " ", "Space", "Spacebar"):
+            return
+        action = getattr(self, "_focus_action", None)
+        if action is None:
+            return
+        action()
 
     def _open_library(self) -> Library:
         """يفتح المكتبة المحفوظة، وإن تعذّر فتحها يفتح مكتبة مجلد البرنامج.
