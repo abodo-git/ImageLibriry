@@ -17,20 +17,30 @@ import flet as ft
 from core import ImportReport, photo_count, progress_count
 from ui.base import ScreenBase, failed_name, failure_text, rtl_progress_bar
 from ui.labels import files_label
-from ui.theme import ACCENT, MUTED, TEXT
+from ui.theme import ACCENT, DANGER, MUTED, TEXT
 
 
 class BulkImportScreen(ScreenBase):
     """حوار استيراد مجلد، وشريط تقدّم، وإلغاء."""
 
     def open_import_dialog(self, _event=None) -> None:
+        # سطر داخل الحوار يظهر حين لا يفتح المنتقي. رسالة في نافذة أخرى تحت
+        # هذا الحوار المفتوح لا يراها أحد، فيبدو الزر كأنه لا يفعل شيئاً.
+        self._import_pick_note = ft.Text("", size=12, color=DANGER)
         self.page.show_dialog(
             ft.AlertDialog(
                 title=ft.Text("استيراد مجلد"),
-                content=ft.Text(
-                    "اختر مجلداً، وسيُستورد كل ما فيه من صور، مع مجلداته الفرعية، "
-                    "داخل تصنيف يحمل اسم المجلد. الصور الموجودة بالفعل تُتخطّى.",
-                    size=12,
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            "اختر مجلداً، وسيُستورد كل ما فيه من صور، مع مجلداته الفرعية، "
+                            "داخل تصنيف يحمل اسم المجلد. الصور الموجودة بالفعل تُتخطّى.",
+                            size=12,
+                        ),
+                        self._import_pick_note,
+                    ],
+                    tight=True,
+                    spacing=10,
                 ),
                 actions=[
                     ft.FilledButton(
@@ -53,12 +63,24 @@ class BulkImportScreen(ScreenBase):
                 dialog_title="اختر مجلد الصور"
             )
         except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(failure_text("فتح منتقي المجلدات", exc))
+            # النصّ الخام في سجل الفشل (failure_text يكتبه)، والجملة القصيرة
+            # في الحوار نفسه: ضغط لا يترك أثراً يُقرأ كزر معطّل.
+            failure_text("فتح منتقي المجلدات", exc)
+            self._say_picker_failed()
             return
         if not folder:
             return
         self.page.pop_dialog()
         self._start_import(Path(folder))
+
+    def _say_picker_failed(self) -> None:
+        """يقول داخل الحوار إن المنتقي لم يفتح، بدل ضغط يبدو بلا أثر."""
+        note = getattr(self, "_import_pick_note", None)
+        if note is None:
+            return
+        note.value = "تعذّر فتح منتقي المجلدات. جرّب مرة أخرى."
+        with contextlib.suppress(Exception):
+            note.update()
 
     def _start_bulk_add(self, paths: list[Path]) -> None:
         """عدة صور مختارة معاً: نسخ في الخيط، وتقدّم، وملخّص واحد.
