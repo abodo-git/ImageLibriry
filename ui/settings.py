@@ -141,6 +141,30 @@ class SettingsScreen(ScreenBase):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )
+        note = getattr(self, "_picker_note", None)
+        if note:
+            lines.insert(0, ft.Text(note, size=12, color="#991B1B"))
+            self._picker_note = None
+        path_field = ft.TextField(
+            label="أو اكتب مسار مجلد المكتبة",
+            hint_text=str(self.library.root),
+            dense=True,
+            expand=True,
+        )
+        lines.append(
+            ft.Row(
+                [
+                    path_field,
+                    ft.TextButton(
+                        "استخدم هذا المسار",
+                        icon=ft.Icons.CHECK,
+                        on_click=lambda _event: self._use_library_path(path_field),
+                    ),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
         lines.extend(self._colour_section())
         lines.extend(self._integrity_section())
         lines.extend(self._selftest_section())
@@ -743,13 +767,38 @@ class SettingsScreen(ScreenBase):
             folder = await self.file_picker.get_directory_path(
                 dialog_title="اختر مجلد المكتبة"
             )
-        except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(failure_text("فتح منتقي المجلدات", exc))
+        except Exception:  # pragma: no cover - يعتمد على البيئة
+            # لا نافذة اختيار هنا: يعود الحوار نفسه ومعه حقل المسار، ورسالة
+            # تقول ما جرى وما الطريق البديل.
+            self._picker_note = (
+                "لم تُفتح نافذة اختيار المجلدات: هذه البيئة لا توفّر نافذة "
+                "اختيار. اكتب مسار المجلد في الحقل أعلاه واضغط «استخدم هذا المسار»."
+            )
+            self.open_library_dialog()
             return
         if not folder:
             return
         self.page.pop_dialog()
         self._reload_library(resolve_library_root(Path(folder)))
+
+    def _use_library_path(self, field: ft.TextField) -> None:
+        """مسار مكتوب بيد المستخدم بدل نافذة الاختيار.
+
+        لا يُقبل مسار لا وجود له: الرسالة تبقى في الحقل نفسه، والحوار لا
+        يتحرك، فلا يبدو الضغط كأنه نجح ثم فتح مكتبة في مكان آخر.
+        """
+        text = (field.value or "").strip()
+        if not text:
+            field.error = "اكتب مسار مجلد أولاً"
+            self.page.update()
+            return
+        path = Path(text).expanduser()
+        if not path.is_dir():
+            field.error = "لا يوجد مجلد بهذا المسار"
+            self.page.update()
+            return
+        self.page.pop_dialog()
+        self._reload_library(resolve_library_root(path))
 
     def _reload_library(self, root: Path) -> None:
         """يفتح مكتبة في مجلد آخر ويحفظ الاختيار، أو يعيد فحص نفس المجلد."""

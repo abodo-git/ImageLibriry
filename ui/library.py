@@ -2744,8 +2744,14 @@ class LibraryScreen(ScreenBase):
                 file_type=ft.FilePickerFileType.IMAGE,
                 allow_multiple=True,
             )
-        except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-            self._error(failure_text("فتح منتقي الملفات", exc))
+        except Exception:  # pragma: no cover - يعتمد على البيئة
+            # الطريق البديل موجود ويفعل الشيء نفسه: مجلد Data هو ما يقرأه
+            # التحديث، فنسخ الصور إليه ثم «تحديث المكتبة» يضيفها.
+            self._picker_unavailable(
+                "الصور",
+                "انسخ الصور إلى مجلد Data داخل مكتبتك ثم اضغط «تحديث المكتبة»،"
+                " فيقرأها كما يقرأ أي صورة موضوعة هناك.",
+            )
             return
 
         if not files:

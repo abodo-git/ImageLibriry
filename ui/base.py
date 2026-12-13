@@ -197,6 +197,7 @@ class ScreenBase:
     open_library_dialog: Any
     _refresh_after_background: Any
     _focus_action: Any
+    _picker_note: str | None
     _search_timer: Any
     _start_background_scan: Any
     _total: Any
@@ -374,6 +375,42 @@ class ScreenBase:
         if action is None:
             return
         action()
+
+    def _picker_unavailable(self, what: str, alternative: str | None = None) -> None:
+        """يقول في مكانه إن نافذة الاختيار لا تفتح، وما البديل الذي يعمل.
+
+        الرسالة العابرة تختفي قبل أن تُقرأ، والزرّ الذي لا يفعل شيئاً يُقرأ
+        كعطل. والسبب يُقال كما هو: هذه البيئة لا توفّر نافذة اختيار، بلا اسم
+        تقني لا يعني القارئ شيئاً. والبديل يُذكر فقط إن كان يعمل بلا نافذة،
+        وإلا قيل إن هذا الإجراء يحتاج نافذة اختيار لا تفتح هنا.
+        """
+        lines: list[ft.Control] = [
+            ft.Text(
+                f"لم تُفتح نافذة اختيار {what}: هذه البيئة لا توفّر نافذة "
+                "اختيار ملفات أو مجلدات.",
+                size=13,
+                color=TEXT,
+            )
+        ]
+        lines.append(
+            ft.Text(
+                alternative
+                or "وهذا الإجراء يحتاج نافذة اختيار، فلا طريق إليه هنا الآن.",
+                size=12,
+                color=MUTED,
+            )
+        )
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("منتقي الملفات لا يفتح"),
+                content=ft.Column(lines, tight=True, spacing=8, width=380),
+                actions=[
+                    ft.TextButton(
+                        "حسناً", on_click=lambda _event: self.page.pop_dialog()
+                    )
+                ],
+            )
+        )
 
     def progress_reporter(
         self,

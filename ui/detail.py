@@ -80,8 +80,14 @@ class DetailScreen(ZoomPane, ScreenBase):
                 folder = await self.file_picker.get_directory_path(
                     dialog_title="اختر مجلد التصدير"
                 )
-            except Exception as exc:  # pragma: no cover - يعتمد على البيئة
-                self._error(failure_text("فتح منتقي المجلدات", exc))
+            except Exception:  # pragma: no cover - يعتمد على البيئة
+                # «تصدير» بلا مجلد يحفظ بجوار الصورة، وهو الطريق نفسه بلا
+                # نافذة اختيار.
+                self._picker_unavailable(
+                    "المجلد",
+                    "«تصدير» يحفظ النسخة بجوار الصورة في مجلدها، ويعمل بلا"
+                    " نافذة اختيار.",
+                )
                 return
             if not folder:
                 return
