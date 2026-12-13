@@ -44,6 +44,10 @@ def build(tmp_path: Path, monkeypatch):
     return app, library, page
 
 
+def edited_files(root: Path) -> set[Path]:
+    return {path for path in root.rglob("*-edited*") if path.is_file()}
+
+
 def files_under(root: Path) -> set[Path]:
     return {path for path in root.rglob("*") if path.is_file()}
 
@@ -85,7 +89,9 @@ def test_a_bad_folder_is_refused_and_nothing_is_written(
         entry = next(iter(library.entries.values()))
         app.open_export_folder_dialog(entry)
         before_dialogs = len(page.dialogs)
-        before_files = files_under(tmp_path) | files_under(entry.path.parent)
+        # ما يكتبه التصدير وحده يُقاس: اسم الملف يحمل "-edited". ومجلد
+        # المصغرات يكتب فيه العامل الخلفي من نفسه، فلا يُحسب تصديراً.
+        before_files = edited_files(tmp_path)
         dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
         field = [
             control
@@ -98,8 +104,8 @@ def test_a_bad_folder_is_refused_and_nothing_is_written(
         assert "لا يوجد مجلد بهذا المسار" in error.value, error.value
         assert str(missing) in error.value
         assert len(page.dialogs) == before_dialogs, "الحوار أُغلق على مسار خاطئ"
-        after_files = files_under(tmp_path) | files_under(entry.path.parent)
-        assert after_files == before_files, "كُتب ملف رغم أن المسار خاطئ"
+        after_files = edited_files(tmp_path)
+        assert after_files == before_files, "كُتب ملف مصدَّر رغم أن المسار خاطئ"
         assert not missing.exists()
     finally:
         app.thumbs.stop()
