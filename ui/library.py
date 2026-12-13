@@ -247,6 +247,11 @@ class LibraryScreen(ScreenBase):
             border=self._input_border(14),
             content_padding=ft.Padding.symmetric(horizontal=16, vertical=14),
             on_change=self._on_search,
+            # لوحة المفاتيح: الحقل أول موقف، فمن يفتح المكتبة يكتب فوراً بلا
+            # نقرة، وEnter ينفّذ البحث بدل انتظار المؤقّت. حلقة التركيز تأتي
+            # من حدود الحقل نفسها (_input_border) فلا تحتاج زينة ثانية.
+            autofocus=True,
+            on_submit=lambda _event: self._apply_search(),
         )
 
         if not hasattr(self, "aspects"):
