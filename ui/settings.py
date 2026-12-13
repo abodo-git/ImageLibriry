@@ -196,6 +196,10 @@ class SettingsScreen(ScreenBase):
             ft.AlertDialog(
                 modal=first_run,
                 title=ft.Text("مجلد المكتبة"),
+                # المحتوى أطول من نافذة 640: صفّ «افحص المكتبة» كان يُرسم مقطوعاً
+                # تحت صفّ الأزرار، وقسما «اختبار الأداء» وسطر مكان الحفظ لم
+                # يُرسمَا. التمرير يُبقي صفّ الأزرار ثابتاً ويوصل إلى آخر سطر.
+                scrollable=True,
                 content=ft.Column(lines, tight=True, spacing=10),
                 actions=actions,
             )
