@@ -23,3 +23,6 @@ ImageLib/
 
 .ruff_cache/
 .mypy_cache/
+
+# Version written by the build (see version.py)
+version_build.py

@@ -51,6 +51,8 @@ from typing import BinaryIO, NamedTuple, cast
 
 from PIL import Image, ImageOps
 
+import version
+
 try:  # سلة محذوفات النظام إن كانت الحزمة مثبّتة
     from send2trash import send2trash as _send2trash
 except Exception:  # pragma: no cover - يعتمد على البيئة
@@ -82,8 +84,8 @@ def _app_dir() -> Path:
 BASE_DIR = _app_dir()
 
 SETTINGS_APP_NAME = "ImageLibriry"
-# نسخة البرنامج كما تُبنى: تُقرأ في سجل اختبار الأداء.
-APP_VERSION = "0.1.46"
+# نسخة البرنامج من مصدرها الواحد (version.py) لا رقم مكتوب بيد هنا.
+APP_VERSION = version.VERSION
 
 def settings_file() -> Path:
     """ملف إعدادات المستخدم، خارج المكتبة عمداً.

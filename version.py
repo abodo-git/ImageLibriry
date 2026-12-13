@@ -2,6 +2,26 @@
 
 تُحدَّث مع كل إصدار يُنشر، وتظهر للمستخدم حتى يُعرف من الشاشة وحدها أي نسخة
 هي يعمل عليها — سؤال كلّفنا جولة كاملة في ليلة عيوب ويندوز.
+
+والمصدر واحد: الوسم. البناء يكتب رقم النسخة في وحدة ``version_build`` قبل
+PyInstaller، فتحمل الحزمة رقم الوسم الذي بُنيت منه. وما ليس وسمًا لا يدّعي رقم
+إصدار: البناء بلا وسم يحمل ``dev-<sha>``، والتشغيل من الشجرة بلا شيء يحمل
+``0.0.0-dev``. وكان قبل اليوم رقمان مكتوبان بيد في مكانين (0.1.39 و0.1.46)،
+فبُني منهما سجلّ يقول رقمًا ليس رقم النشرة.
 """
 
-VERSION = "0.1.39"
+from __future__ import annotations
+
+import os
+
+
+def _resolve() -> str:
+    try:
+        # يولّده سير البناء: رقم الوسم، أو dev-<sha> لبناء بلا وسم.
+        from version_build import VERSION as built
+    except ImportError:
+        built = ""
+    return (built or os.environ.get("IMAGE_LIBRARY_VERSION") or "").strip() or "0.0.0-dev"
+
+
+VERSION = _resolve()

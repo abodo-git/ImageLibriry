@@ -54,6 +54,20 @@ jobs:
           enable-cache: false
       - name: Install dependencies
         run: uv sync
+      - name: Write the version the binary will carry
+        shell: bash
+        # المصدر الواحد للنسخة هو الوسم. وما ليس وسمًا لا يدّعي رقم إصدار:
+        # dev-<sha> لبناء من فرع، حتى لا يحمل ملفٌ رقم نشرةٍ لم تُنشر.
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="dev-$(git rev-parse --short HEAD)"
+          fi
+          printf 'VERSION = "%s"\n' "$VERSION" > version_build.py
+          echo "the binary will carry version $VERSION"
       - name: Install PyInstaller
         run: uv pip install pyinstaller
       - name: Build the exe
