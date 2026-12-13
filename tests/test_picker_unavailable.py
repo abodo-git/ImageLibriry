@@ -45,6 +45,19 @@ def build(tmp_path: Path, monkeypatch):
     return app, library, page
 
 
+def walk(control):
+    stack = [control]
+    while stack:
+        item = stack.pop()
+        yield item
+        for attr in ("controls", "content", "actions"):
+            child = getattr(item, attr, None)
+            if isinstance(child, list):
+                stack.extend(c for c in child if isinstance(c, ft.Control))
+            elif isinstance(child, ft.Control):
+                stack.append(child)
+
+
 def texts(control) -> list[str]:
     found: list[str] = []
     stack = [control]
@@ -68,7 +81,7 @@ def last_dialog_text(page) -> str:
     return " | ".join(texts(dialogs[-1]))
 
 
-def test_add_photos_says_the_chooser_did_not_open_and_names_a_working_way(
+def test_add_photos_opens_a_path_field_instead_of_a_dead_end(
     tmp_path: Path, monkeypatch
 ) -> None:
     app, library, page = build(tmp_path, monkeypatch)
@@ -76,8 +89,9 @@ def test_add_photos_says_the_chooser_did_not_open_and_names_a_working_way(
         asyncio.run(app._on_add(None))
         message = last_dialog_text(page)
         assert "لا توفّر نافذة اختيار" in message, message
-        assert "تحديث المكتبة" in message, message
-        assert str(library.data_dir) in message, message  # المسار نفسه، لا اسمه
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        fields = [c for c in walk(dialogs[-1]) if isinstance(c, ft.TextField)]
+        assert fields, "الحوار بلا حقل مسار: رسالة بلا طريق"
     finally:
         app.thumbs.stop()
         library.close()

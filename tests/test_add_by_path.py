@@ -1,0 +1,111 @@
+"""إضافة صور بمساراتها: الحقل يقبل، والمسار الخاطئ يُرفض في مكانه.
+
+نافذة الاختيار ليست في كل بيئة، والرسالة وحدها تترك المستخدم أمام عمل يدوي.
+هذه الاختبارات تقيس الطريق البديل نفسه: صورة تُضاف، ومسار غائب لا يُغلق الحوار.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import flet as ft
+from PIL import Image
+from test_ui_flows import FakePage
+
+import main as app_module
+from core import Library
+
+
+def make_image(path: Path, color=(40, 90, 160)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (320, 200), color).save(path)
+    return path
+
+
+def build(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    make_image(tmp_path / "Data" / "01-Dec-2026" / "2026-12-01_022624.jpg")
+    library = Library(root=tmp_path)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.show_library()
+    return app, library, page
+
+
+def dialog_parts(app):
+    """حقل المسار وسطر الخطأ من الحوار المفتوح."""
+    dialogs = [d for d in app.page.dialogs if isinstance(d, ft.AlertDialog)]
+    assert dialogs, "لم يُعرض حوار"
+    stack = [dialogs[-1]]
+    field = None
+    error = None
+    while stack:
+        item = stack.pop()
+        if isinstance(item, ft.TextField):
+            field = item
+        if isinstance(item, ft.Text) and item.value == "":
+            error = item
+        for attr in ("controls", "content", "actions"):
+            child = getattr(item, attr, None)
+            if isinstance(child, list):
+                stack.extend(c for c in child if isinstance(c, ft.Control))
+            elif isinstance(child, ft.Control):
+                stack.append(child)
+    assert field is not None, "الحوار بلا حقل مسار"
+    return field, error
+
+
+def test_a_typed_path_opens_the_add_form_for_that_photo(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    outside = tmp_path.parent / (tmp_path.name + "-incoming")
+    photo = make_image(outside / "2026-12-09_101010.jpg", (90, 40, 160))
+    try:
+        app.open_add_by_path_dialog()
+        field, error = dialog_parts(app)
+        field.value = str(photo)
+        app._add_by_path(field, error)
+        # نموذج الإضافة شاشة لا حوار: الدليل أنه أخذ هذه الصورة بعينها.
+        assert app.pending_source == photo, app.pending_source
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_path_that_does_not_exist_is_refused_without_closing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    try:
+        app.open_add_by_path_dialog()
+        before = len(page.dialogs)
+        field, error = dialog_parts(app)
+        field.value = str(tmp_path / "لا-يوجد.jpg")
+        app._add_by_path(field, error)
+        assert error is not None
+        assert "لا يوجد ملف بهذا المسار" in error.value, error.value
+        assert len(page.dialogs) == before, "الحوار أُغلق على مسار غير موجود"
+        assert not library.entries or "لا-يوجد.jpg" not in str(library.entries)
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_several_paths_are_added_together(tmp_path: Path, monkeypatch) -> None:
+    app, library, page = build(tmp_path, monkeypatch)
+    outside = tmp_path.parent / (tmp_path.name + "-batch")
+    first = make_image(outside / "2026-12-10_101010.jpg", (10, 200, 60))
+    second = make_image(outside / "2026-12-11_101010.jpg", (200, 60, 10))
+    try:
+        app.open_add_by_path_dialog()
+        field, error = dialog_parts(app)
+        field.value = f"{first}\n{second}"
+        app._add_by_path(field, error)
+        # الاستيراد ينسخ الصور إلى Data، فالمقارنة بالأسماء لا بمساراتها الأصلية.
+        added = {entry.path.name for entry in library.entries.values()}
+        assert first.name in added, sorted(added)
+        assert second.name in added, sorted(added)
+    finally:
+        app.thumbs.stop()
+        library.close()

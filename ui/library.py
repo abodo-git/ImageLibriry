@@ -2745,14 +2745,9 @@ class LibraryScreen(ScreenBase):
                 allow_multiple=True,
             )
         except Exception:  # pragma: no cover - يعتمد على البيئة
-            # الطريق البديل موجود ويفعل الشيء نفسه: مجلد Data هو ما يقرأه
-            # التحديث، فنسخ الصور إليه ثم «تحديث المكتبة» يضيفها.
-            self._picker_unavailable(
-                "الصور",
-                "انسخ الصور إلى مجلد Data داخل مكتبتك ثم اضغط «تحديث المكتبة»،"
-                " فيقرأها كما يقرأ أي صورة موضوعة هناك. وهذا المجلد:",
-                where=str(self.library.data_dir),
-            )
+            # لا نافذة اختيار هنا: لا نقف عند الرسالة، بل نعطي الطريق الذي
+            # يعمل بلا نافذة - كتابة مسار الصورة أو مساراتها.
+            self.open_add_by_path_dialog()
             return
 
         if not files:
@@ -2761,16 +2756,20 @@ class LibraryScreen(ScreenBase):
         # اختيار متعدد: كل ملف يأخذ ما تعطيه إضافة الصورة الواحدة، بلا نموذج
         # اسم لكل واحد منها. والاختيار المفرد يبقى على النموذج كما كان.
         chosen = [Path(item.path) for item in files if item.path]
+        if not chosen:
+            self._error("لم يصل مسار الملف. هذه الميزة تعمل في نسخة سطح المكتب.")
+            return
+        self._add_paths(chosen)
+
+    def _add_paths(self, chosen: list[Path]) -> None:
+        """يضيف صوراً بمساراتها: واحدة بنموذجها، وأكثر من واحدة دفعة واحدة.
+
+        الوصفة واحدة للمصدرين: نافذة الاختيار، والمسار المكتوب بيد المستخدم.
+        """
         if len(chosen) > 1:
             self._start_bulk_add(chosen)
             return
-
-        picked = files[0]
-        if not picked.path:
-            self._error("لم يصل مسار الملف. هذه الميزة تعمل في نسخة سطح المكتب.")
-            return
-
-        source = Path(picked.path)
+        source = chosen[0]
         existing = self.library.entry_for_path(source)
         if existing is not None:
             # الصورة مسجّلة بالفعل: لا نمرّرها على نموذج الإضافة حتى لا يطمس
@@ -2782,3 +2781,69 @@ class LibraryScreen(ScreenBase):
         if date is None:
             date = datetime.fromtimestamp(source.stat().st_mtime)
         self.show_add_form(source, date)
+
+    def open_add_by_path_dialog(self) -> None:
+        """إضافة صور بمساراتها، بلا نافذة اختيار.
+
+        نافذة الاختيار ليست موجودة في كل بيئة، والرسالة وحدها تترك المستخدم
+        أمام عمل يدوي: هذه نافذة تكتب فيها المسار أو المسارات، وتضيفها كما
+        تضيفها النافذة، بنموذج الصورة الواحدة أو بدفعة.
+        """
+        field = ft.TextField(
+            label="مسار الصورة، أو مساراتها سطراً لكل صورة",
+            hint_text="مثال: C:\\Users\\me\\Pictures\\photo.jpg",
+            multiline=True,
+            min_lines=2,
+            max_lines=5,
+            autofocus=True,
+        )
+        note = ft.Text(
+            "لم تُفتح نافذة اختيار الصور: هذه البيئة لا توفّر نافذة اختيار. "
+            "اكتب مسار الصورة هنا، أو عدة مسارات كل واحد في سطر.",
+            size=12,
+            color=MUTED,
+        )
+        error = ft.Text("", size=12, color=DANGER)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("إضافة صور بمساراتها"),
+                content=ft.Column(
+                    [note, field, error],
+                    tight=True,
+                    spacing=8,
+                    width=420,
+                ),
+                actions=[
+                    ft.FilledButton(
+                        "أضف",
+                        icon=ft.Icons.ADD,
+                        on_click=lambda _event: self._add_by_path(field, error),
+                        style=self._button_style(),
+                    ),
+                    ft.TextButton(
+                        "إغلاق", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                ],
+            )
+        )
+
+    def _add_by_path(self, field: ft.TextField, error: ft.Text) -> None:
+        """يقرأ المسارات المكتوبة، ويضيفها إن وُجدت كلها، وإلا قال أيها غائب."""
+        raw = (field.value or "").strip()
+        if not raw:
+            error.value = "اكتب مسار صورة أولاً"
+            self.page.update()
+            return
+        paths = [
+            Path(part.strip().strip('"')).expanduser()
+            for part in raw.splitlines()
+            if part.strip()
+        ]
+        missing = [path for path in paths if not path.is_file()]
+        if missing:
+            # الرسالة في الحوار نفسه: إغلاقه على مسار خاطئ يمحو ما كُتب.
+            error.value = f"لا يوجد ملف بهذا المسار: {missing[0]}"
+            self.page.update()
+            return
+        self.page.pop_dialog()
+        self._add_paths(paths)
