@@ -2140,6 +2140,15 @@ class LibraryScreen(ScreenBase):
                 " أو راجع التكرار من الشريط الجانبي."
             )
             show_add = False
+        elif matched and self.no_thumb_only:
+            # المفتاح نفسه هو ما أخفى الصور: نسبتها إلى التصنيف تجعل المستخدم
+            # يبحث عن سبب غير موجود، و«الكل» مختار بالفعل.
+            title = "كل ما هنا له مصغرة"
+            subtitle = (
+                "«بلا مصغرة (لا صور)» يخفيها الآن، فلم يبقَ ما يُعرض."
+                " أطفئه لتراها."
+            )
+            show_add = False
         elif not matched and self.active_category is not None:
             title = "لا توجد صور في هذا التصنيف"
             subtitle = "أضف صورة إلى هذا التصنيف أو اختر تصنيفاً آخر."
