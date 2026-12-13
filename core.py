@@ -2849,7 +2849,7 @@ class Library:
         content = row["content_hash"] or ""
         return f"{content}|{int(row['rotate'] or 0) % 4}|{angle:.2f}|{crop}"
 
-    def _record_thumb_stamp(self, entry: Entry) -> None:
+    def _record_thumb_stamp(self, entry: Entry) -> str | None:
         """يسجّل بصمة الإعدادات التي بُنيت بها المصغرة الآن.
 
         هذا هو الكاتب الوحيد لهذا العمود، ويُستدعى من بانِي المصغرة وحده
@@ -2859,12 +2859,14 @@ class Library:
         """
         row = self.row(entry.rel_path)
         if row is None:
-            return
+            return None
+        stamp = self._thumb_stamp(row)
         self.conn.execute(
             "UPDATE items SET thumb_stamp = ? WHERE rel_path = ?",
-            (self._thumb_stamp(row), entry.rel_path),
+            (stamp, entry.rel_path),
         )
         self.conn.commit()
+        return stamp
 
     def scan(
         self,
@@ -4674,6 +4676,8 @@ class Library:
         entry: Entry,
         thumb: Path,
         picture: Image.Image | None = None,
+        *,
+        stamp: str | None = None,
     ) -> Path | None:
         """يشتق مصغرة البطاقة، باسم يحمل بصمة محتواها.
 
@@ -4696,6 +4700,17 @@ class Library:
         card_picture.save(buffer, "JPEG", quality=82, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
+        # الحارس: البطاقة مشتقة من مصغرةٍ ما، ويجب أن تكون تلك المصغرة هي
+        # الحالية لحظة الكتابة. العامل الخلفي يبني بطاقة من مصغرة قديمة بينما
+        # يقصّ المستخدم صورته، فتصل الكتابة المتأخرة وتضع بطاقة القص القديم في
+        # الصفّ - صورة خاطئة تُعرض كأنها صحيحة، ولا شيء فيها يبدو غريباً.
+        # القارئ الوحيد لهذا الحارس هو من يعرف البصمة التي بنى بها.
+        if stamp is not None:
+            row = self.row(entry.rel_path)
+            current = self._thumb_stamp(row) if row is not None else None
+            if current != stamp:
+                # لا ملف يُكتب ولا صفّ يُلمس: الرفض قبل أي أثر.
+                return None
         card = thumb.with_name(card_file_name(thumb.name, digest))
         card.parent.mkdir(parents=True, exist_ok=True)
         if not card.exists():
@@ -4745,7 +4760,11 @@ class Library:
         if thumb is not None and thumb.exists():
             if entry.card_thumb is None or not entry.card_thumb.exists():
                 try:
-                    self._write_card(entry, thumb)
+                    # البصمة الحالية تُمرَّر مع الطلب: لو تغيّرت المصغرة بين
+                    # القراءة والكتابة رُفضت البطاقة بدل أن تُكتب قديمة.
+                    row = self.row(entry.rel_path)
+                    stamp = self._thumb_stamp(row) if row is not None else None
+                    self._write_card(entry, thumb, stamp=stamp)
                 except OSError:
                     # المصغرة موجودة والبطاقة مشتقة منها: فشل كتابتها لا يمنع
                     # عرض المصغرة، وتُبنى في المرة التالية.
@@ -4785,7 +4804,7 @@ class Library:
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
             # بصمة الإعدادات تُكتب هنا، في اللحظة التي صُنعت فيها المصغرة.
-            self._record_thumb_stamp(entry)
+            thumb_stamp = self._record_thumb_stamp(entry)
             # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
             full = picture.crop(box)
             full.thumbnail((FIT_SIZE, FIT_SIZE))
@@ -4809,7 +4828,7 @@ class Library:
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output
-        self._write_card(entry, output, cropped)
+        self._write_card(entry, output, cropped, stamp=thumb_stamp)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
         self._fill_colour_from(entry.rel_path, output)
         # نجحت المصغرة: لا سبب لبقاء الصورة في قائمة الفشل
@@ -5318,11 +5337,11 @@ class Library:
             output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
-            self._record_thumb_stamp(entry)
+            thumb_stamp = self._record_thumb_stamp(entry)
 
         old_thumb = entry.thumb_path
         stored = self._stored(entry)
-        self._write_card(entry, output, cropped)
+        self._write_card(entry, output, cropped, stamp=thumb_stamp)
         entry.thumb_path = output
         entry.crop = list(pixels)
         entry.rotate = rotation
