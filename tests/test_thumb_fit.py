@@ -233,3 +233,47 @@ def test_the_card_asks_the_worker_for_the_full_thumbnail(
         )
     finally:
         finish(instance, library)
+
+
+class _ClientEvent:
+    """الحدث كما يصل من العميل: الاختيار في data وعلى الزر نفسه."""
+
+    def __init__(self, control, data=None) -> None:
+        self.control = control
+        if data is not None:
+            self.data = data
+
+
+@pytest.mark.parametrize("shape", ["data_and_control", "data_only", "selected_only"])
+def test_a_press_on_the_fit_control_changes_the_mode(
+    tmp_path: Path, monkeypatch, shape: str
+) -> None:
+    """الزر يجب أن يستجيب للحدث الذي يرسله العميل فعلاً.
+
+    flet يرسل الاختيار في data ويطبّقه على الزر قبل وصول الحدث؛ وقراءة
+    selected وحدها جعلت الزر لا يفعل شيئاً على الشاشة بينما كل الاختبارات
+    تمر، لأن أحداً لم يمرّر حدثاً حقيقياً إلى المعالج.
+    """
+    settings = tmp_path / "settings.json"
+    monkeypatch.setattr(core, "settings_file", lambda: settings)
+    library = library_with_shapes(tmp_path)
+    instance = open_app(library)
+    try:
+        control = instance._thumb_fit_control()
+        control.selected = [library_module.THUMB_FIT_COVER]
+        if shape == "data_and_control":
+            event = _ClientEvent(control, data=[library_module.THUMB_FIT_COVER])
+        elif shape == "data_only":
+            event = _ClientEvent(None, data=[library_module.THUMB_FIT_COVER])
+        else:
+            event = _ClientEvent(None)
+            event.selected = [library_module.THUMB_FIT_COVER]
+        instance._on_thumb_fit_change(event)
+        assert instance._thumb_fit() == library_module.THUMB_FIT_COVER, (
+            "الضغط على «مقصوص» لم يغيّر الوضع"
+        )
+        assert core.load_setting("thumbnail_fit") == library_module.THUMB_FIT_COVER, (
+            "الوضع تغيّر على الشاشة ولم يُحفظ"
+        )
+    finally:
+        finish(instance, library)

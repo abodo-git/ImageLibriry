@@ -983,10 +983,16 @@ class LibraryScreen(ScreenBase):
         )
 
     def _on_thumb_fit_change(self, event) -> None:
-        # flet يرسل المختار قائمة؛ والقائمة الفارغة تعني الوضع الأول لا لا شيء.
-        selected = getattr(event, "selected", None) or []
-        if isinstance(selected, str):
-            selected = [selected]
+        # flet لا يضع الاختيار في event.selected لهذا الزر: يرسله في data
+        # ويطبّقه على الزر قبل وصول الحدث. قراءة selected وحدها جعلت الزر
+        # لا يفعل شيئاً على الشاشة، فالمصدر الآن الزر ثم data ثم selected.
+        # والقائمة الفارغة تعني الوضع الأول لا لا شيء.
+        raw = getattr(getattr(event, "control", None), "selected", None)
+        if not raw:
+            raw = getattr(event, "data", None)
+        if not raw:
+            raw = getattr(event, "selected", None)
+        selected = [raw] if isinstance(raw, str) else list(raw or [])
         chosen = next(iter(selected), THUMB_FIT_BLUR)
         self._set_thumb_fit(chosen if chosen in THUMB_FITS else THUMB_FIT_BLUR)
 
