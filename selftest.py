@@ -195,7 +195,12 @@ class SelfTest:
     def _open(self, path: Path) -> None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._handle = open(path, "w", encoding="utf-8")  # noqa: SIM115 - يُغلق في _close
+            # newline="" يمنع تحويل \n إلى \r\n على ويندوز: السقف يُقاس
+            # بالبايتات المكتوبة، والتحويل يجعل الملف أطول من الحساب ببايت لكل
+            # سطر. قيس: 1201 مقابل سقف 1200، والفرق سطر واحد.
+            self._handle = open(  # noqa: SIM115 - يُغلق في _close
+                path, "w", encoding="utf-8", newline=""
+            )
             self._size = 0
         except Exception:  # noqa: BLE001 - فشل الكتابة يُسجَّل ولا يُرفع
             self._handle = None

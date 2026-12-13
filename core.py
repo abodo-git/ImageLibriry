@@ -1548,7 +1548,6 @@ def describe_io_error(error: BaseException) -> str:
     # (``failure_record``).
     if isinstance(error, UserFacingError):
         return str(error)
-    print("UNKNOWN_IO_ERROR", type(error).__name__, repr(error)[:300], flush=True)
     return "خطأ غير متوقع لم يعرفه البرنامج"
 
 
