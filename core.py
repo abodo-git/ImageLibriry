@@ -5467,6 +5467,13 @@ class Library:
                 "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
                 (new_rel_path, rel_path),
             )
+            if new_rel_path != rel_path:
+                # عادت باسم آخر لأن الاسم صار مشغولاً: سجلّا الفشل مفتاحهما
+                # المسار، فبقاؤهما على القديم يحرم الملف الجديد الذي أخذ ذلك
+                # الاسم من مصغرته (``next_missing_thumbs`` يستثني كل مسار له
+                # سجل). وهو العيب نفسه في الاتجاه المعاكس، قيس في اختبار
+                # الاسترجاع: بقي السجلّ على a/p.jpg وعادت الصورة a/p_2.jpg.
+                self._carry_failure_records(rel_path, new_rel_path)
         for group in self.duplicate_groups:
             if rel_path in group:
                 group[group.index(rel_path)] = new_rel_path
