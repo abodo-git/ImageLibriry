@@ -17,6 +17,7 @@ from core import (
     group_count,
     photo_count,
     progress_count,
+    run_batch,
 )
 from hashing import DedupeScanner
 from ui.base import ScreenBase
@@ -245,13 +246,25 @@ class DedupeScreen(ScreenBase):
                         break
                     keeper = keepers[group]
                     progress(done, self._name_of(keeper))
-                    try:
-                        moved += self.library.dedupe_group(list(group), keeper)
-                    except GroupRefused as refused_group:
-                        # مجموعة رفضت الآن ما قُبل قبل قليل: تُسمّى وتُقال
-                        refused.append(self._refused_text(refused_group))
-                    except ValueError as exc:
-                        refused.append(str(exc))
+                    counted: list[int] = []
+
+                    def move_one(
+                        item: tuple[str, ...],
+                        keeper: str = keeper,
+                        counted: list[int] = counted,
+                    ) -> None:
+                        counted.append(self.library.dedupe_group(list(item), keeper))
+
+                    # العقد في ``run_batch``: مجموعة رفضت أو تعذّرت لا تُسقط
+                    # بقية المجموعات، وتُسمّى وتُقال في نهاية الشاشة.
+                    run = run_batch([group], move_one)
+                    moved += sum(counted)
+                    for failure in run.failures:
+                        if isinstance(failure.error, GroupRefused):
+                            # مجموعة رفضت الآن ما قُبل قبل قليل: تُسمّى وتُقال
+                            refused.append(self._refused_text(failure.error))
+                        else:
+                            refused.append(failure.reason)
                     done += 1
                     progress(done, self._name_of(keeper))
                 self.on_ui_thread(

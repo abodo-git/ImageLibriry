@@ -32,6 +32,7 @@ from core import (
     picture_source,
     progress_count,
     result_count,
+    run_batch,
     save_setting,
 )
 from ui.base import ScreenBase, failure_text
@@ -1982,14 +1983,9 @@ class LibraryScreen(ScreenBase):
     def _move_selection_to(self, target: str) -> str:
         """ينقل المحدد ويعيد سطر نتيجة واحداً: كم نُقل، وكم تعذّر ولماذا."""
         entries = [entry for entry in self.selected.values() if entry.status == "ok"]
-        moved = 0
-        failures: list[tuple[str, str]] = []
-        for entry in entries:
-            try:
-                self.library.move_to_category(entry, target)
-                moved += 1
-            except (OSError, ValueError) as error:
-                failures.append((entry.name, describe_io_error(error)))
+        run = run_batch(entries, lambda entry: self.library.move_to_category(entry, target))
+        moved = run.done
+        failures = [(failure.item.name, failure.reason) for failure in run.failures]
         self._exit_select_mode()
         self.show_library(restore=False)
         line = f"نُقلت {photo_count(moved)} إلى «{target or 'الجذر'}»"
@@ -2128,18 +2124,9 @@ class LibraryScreen(ScreenBase):
         بلا كلمة. التراجع الصامت أسوأ من رسالة فشل، لأن المستخدم يظن أن كل شيء
         عاد.
         """
-        restored = 0
-        failures: list[str] = []
-        for entry in entries:
-            try:
-                self.library.restore_from_trash(entry)
-                restored += 1
-            except Exception as error:  # noqa: BLE001 - صورة واحدة لا تُسقط التراجع
-                # سببٌ متوقّع أو غير متوقّع: يُقال ويُتجاوز. قيس أن قفلاً عابراً
-                # في الفهرس على الصورة الثانية أوقف التراجع: استُعيدت واحدة من
-                # ثلاث، وبقيت اثنتان في السلة بلا كلمة لأن الاستثناء خرج من
-                # هنا ولم يقرأه أحد.
-                failures.append(f"«{entry.name}»: {describe_io_error(error)}")
+        run = run_batch(entries, self.library.restore_from_trash)
+        restored = run.done
+        failures = [f"«{failure.item.name}»: {failure.reason}" for failure in run.failures]
         self._refresh_list()
         if not failures:
             self._toast(f"{photo_verb('استُعيد')} {photo_count(restored)}")

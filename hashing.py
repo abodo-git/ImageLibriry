@@ -11,7 +11,7 @@ import contextlib
 import threading
 from collections.abc import Callable
 
-from core import GroupVerdict, Library
+from core import GroupVerdict, Library, run_batch
 
 Result = GroupVerdict
 
@@ -59,6 +59,10 @@ class DedupeScanner:
             self._thread.join(timeout)
             self._thread = None
 
+    def _verify_one(self, group: list[str]) -> None:
+        """يتحقق من مجموعة واحدة ويكتب حكمها في ``results``."""
+        self.results[tuple(group)] = self.library.verify_duplicate_group(list(group))
+
     def _run(self, groups: list[list[str]]) -> None:
         try:
             for group in groups:
@@ -68,11 +72,11 @@ class DedupeScanner:
                     self.stopped = True
                     break
                 key = tuple(group)
-                try:
-                    result = self.library.verify_duplicate_group(list(group))
-                except Exception:  # pragma: no cover - الفهرس أُغلق
-                    result = GroupVerdict(ok=False, unreadable=list(group))
-                self.results[key] = result
+                # العقد في ``run_batch``: مجموعة تُقرأ فيفشل قراءتها لا تُسقط
+                # المسح كله، وتُحكم عليها بأن صورها لم تُقرأ.
+                run = run_batch([group], self._verify_one)
+                for _failure in run.failures:
+                    self.results[key] = GroupVerdict(ok=False, unreadable=list(group))
                 self.done += 1
                 if self.on_progress is not None:
                     # تقدّم المسح تحسين: الواجهة قد تكون أُغلقت، والمسح يكمل

@@ -16,7 +16,14 @@ import threading
 from collections import deque
 from collections.abc import Callable
 
-from core import Entry, Library, failure_record, is_transient_index_error
+from core import (
+    Entry,
+    Library,
+    ThumbNotMade,
+    failure_record,
+    is_transient_index_error,
+    run_batch,
+)
 
 
 class ThumbWorker:
@@ -143,6 +150,29 @@ class ThumbWorker:
                 self._queued.add(rel_path)
                 self._queue.append(rel_path)
             return bool(self._queue)
+    def _process_one(self, rel_path: str) -> None:
+        entry = self.entry_for(rel_path)
+        if entry is None:
+            # لم تعد في المكتبة: نُقلت أو ذُهب بها إلى السلة. ليست فشلاً.
+            return
+        if self.library.ensure_thumbnail(entry) is None:
+            if self.entry_for(rel_path) is None:
+                # الصورة لم تعد في المكتبة في أثناء البناء: ليست فشلاً.
+                return
+            raise ThumbNotMade("لم تُصنع المصغرة")
+        if self.fit_wanted:
+            # المصغرة الكاملة زيادة للعرض بنسبة الصورة، لا المصغرة نفسها:
+            # فشلها يترك التفاصيل تعرض المربّعة بدلها، وهو نقص لا عطل.
+            # وتسجيلها فشلاً أسوأ من الابتلاع، لأن السجل يمنع إعادة المحاولة
+            # إلى الأبد، والطلب التالي يعيدها.
+            with contextlib.suppress(Exception):
+                self.library.ensure_fit_thumbnail(entry)
+        self.made += 1
+        if self.on_ready is not None:
+            # الواجهة قد تكون أُغلقت في منتصف الدفعة
+            with contextlib.suppress(Exception):  # pragma: no cover
+                self.on_ready(entry)
+
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -156,35 +186,11 @@ class ThumbWorker:
                 if rel_path is None:
                     continue
             try:
-                entry = self.entry_for(rel_path)
-                if entry is None:
-                    continue
-                try:
-                    if self.library.ensure_thumbnail(entry) is None:
-                        if self.entry_for(rel_path) is None:
-                            # الصورة لم تعد في المكتبة: نُقلت أو ذُهب بها إلى
-                            # السلة في أثناء البناء. ليست فشلاً، فلا تُسجَّل.
-                            continue
-                        self._report_failure(rel_path, None, "لم تُصنع المصغرة")
-                    else:
-                        if self.fit_wanted:
-                            # المصغرة الكاملة زيادة للعرض بنسبة الصورة، لا
-                            # المصغرة نفسها: فشلها يترك التفاصيل تعرض المربّعة
-                            # بدلها، وهو نقص لا عطل. وتسجيلها فشلاً أسوأ من
-                            # الابتلاع، لأن السجل يمنع إعادة المحاولة إلى
-                            # الأبد، والطلب التالي يعيدها.
-                            with contextlib.suppress(Exception):
-                                self.library.ensure_fit_thumbnail(entry)
-                        self.made += 1
-                        if self.on_ready is not None:
-                            # الواجهة قد تكون أُغلقت في منتصف الدفعة
-                            with contextlib.suppress(Exception):  # pragma: no cover
-                                self.on_ready(entry)
-                except Exception as exc:
-                    # أي فشل في صورة واحدة يُسجَّل ويُتجاوز: عامل واحد يخدم
-                    # المكتبة كلها، فاستثناء غير متوقع (صورة قنبلة فك ضغط،
-                    # أو خطأ من مكتبة الصور) يوقفه عن كل الصور بعده للأبد.
-                    self._report_failure(rel_path, exc)
+                # العقد في ``run_batch``: عنصر يفشل يُسمّى ويُقال سببه ويُتجاوز،
+                # فلا يُسقط صورةً واحدة عاملَ المصغرات عن كل الصور بعدها.
+                run = run_batch([rel_path], self._process_one)
+                for failure in run.failures:
+                    self._report_failure(rel_path, failure.error)
             finally:
                 with self._lock:
                     self._queued.discard(rel_path)

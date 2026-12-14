@@ -221,7 +221,8 @@ def test_one_bad_photo_does_not_stop_the_whole_export(
         assert report.failed == 1
         assert seen["n"] == 3, "لم تُجرَّب الصورة الثالثة بعد الفشل"
         assert report.failure and report.failure_name
-        assert "DecompressionBombError" in report.failure
+        # السبب بالعربية لا باسم الاستثناء الإنجليزي: العقد في run_batch
+        assert "خطأ" in report.failure, report.failure
         written = sorted(p.name for p in library.edited_dir.iterdir())
         assert written == [
             "2026-09-20_101010-edited.jpg",

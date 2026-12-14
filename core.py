@@ -43,11 +43,11 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, NamedTuple, cast
+from typing import Any, BinaryIO, NamedTuple, cast
 
 from PIL import Image, ImageOps
 
@@ -899,6 +899,87 @@ def open_photo(path: Path) -> BinaryIO:
     msvcrt = importlib.import_module("msvcrt")
     fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
     return os.fdopen(fd, "rb")
+
+
+class ThumbNotMade(RuntimeError):
+    """لم تُصنع المصغرة، ولا استثناء من النظام يفسّر ذلك.
+
+    يُرفع داخل دفعة المصغرات ليمرّ بالعقد نفسه: يُسمّى ويُقال سببه، ويكمل
+    الباقي.
+    """
+
+
+@dataclass
+class ItemFailure[ItemT]:
+    """عنصر فشل في دفعة: العنصر نفسه، والاستثناء، وسببه بالعربية."""
+
+    item: ItemT
+    error: BaseException
+    reason: str
+
+
+@dataclass
+class BatchRun:
+    """ما وقع لدفعة: كم تمّ، وهل أُوقفت، وما فشل ومن أي شيء."""
+
+    done: int = 0
+    cancelled: bool = False
+    failures: list[ItemFailure[Any]] = field(default_factory=list)
+
+
+def run_batch[ItemT](
+    items: Iterable[ItemT],
+    action: Callable[[ItemT], object],
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    progress: Callable[[int, ItemT], None] | None = None,
+) -> BatchRun:
+    """يشغّل إجراءً على كل عنصر، وفشل عنصر واحد لا يوقف الباقي.
+
+    العقد مكتوب مرة واحدة هنا: كل استثناء يُلتقط ويُسمّى عنصره ويُقال سببه
+    بالعربية (``describe_io_error`` يعرف errno وأخطاء الفهرس)، ثم يكمل
+    الباقي. كتب هذا المستودع الحلقة نفسها في سبعة مواضع، وكلٌّ منها بترتيب
+    مختلف من الأنواع: واحد يلتقط OSError وValueError ولا يلتقط sqlite3.Error
+    (فيتوقف التراجع عند أول قفل)، وآخر يلتقط الأنواع الثلاثة ولا يلتقط غيره.
+    من يكتب الحلقة بنفسه سيكتبها ناقصة؛ هذا هو المكان الوحيد الذي تُكتب فيه.
+    """
+    run = BatchRun()
+    for index, item in enumerate(items):
+        if should_stop is not None and should_stop():
+            run.cancelled = True
+            break
+        if progress is not None:
+            progress(index, item)
+        try:
+            action(item)
+        except Exception as error:  # noqa: BLE001 - العقد: عنصر واحد لا يُسقط الدفعة
+            run.failures.append(ItemFailure(item, error, describe_io_error(error)))
+            continue
+        run.done += 1
+    return run
+
+
+def _with_names(
+    progress: Callable[[int, int, str], None] | None, total: int
+) -> Callable[[int, object], None] | None:
+    """يكيّف تقدّم الدفعة (رقم، إجمالي، اسم) إلى ما يقبله ``run_batch``."""
+    if progress is None:
+        return None
+
+    def adapted(index: int, item: object) -> None:
+        progress(index, total, getattr(item, "name", str(item)))
+
+    return adapted
+
+
+def _fill_report_failure(report: object, run: BatchRun) -> None:
+    """ينقل أول فشل من الدفعة إلى تقريرها: العدد والسبب واسم العنصر."""
+    failures = getattr(run, "failures", [])
+    if hasattr(report, "failed"):
+        report.failed = len(failures)  # type: ignore[attr-defined]
+    if failures:
+        report.failure = failures[0].reason  # type: ignore[attr-defined]
+        report.failure_name = getattr(failures[0].item, "name", "")  # type: ignore[attr-defined]
 
 
 def file_stamp(path: Path) -> tuple[int, int] | None:
@@ -1972,16 +2053,16 @@ class Library:
         }
         total = len(pairs)
         report.planned = 0 if report.cancelled else total
-        for index, (path, rel) in enumerate(pairs):
-            if should_stop is not None and should_stop():
-                report.cancelled = True
-                break
-            if progress is not None:
-                progress(index, total, path.name)
+        # مسار النسخة الجارية لكل زوج: النسخة نصف المكتوبة تُنحّى إذا فشل
+        # الزوج، والقرار هنا لا في داخل الإجراء لأن العقد في ``run_batch``.
+        in_flight: dict[tuple[Path, Path], Path] = {}
+
+        def import_one(pair: tuple[Path, Path]) -> None:
+            path, rel = pair
             digest = file_hash(path)
             if digest is not None and digest in known:
                 report.skipped += 1
-                continue
+                return
 
             destination = self.data_dir / base / rel
             counter = 2
@@ -1990,51 +2071,62 @@ class Library:
                     f"{destination.stem}_{counter}{destination.suffix}"
                 )
                 counter += 1
-            try:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, destination)
-                stat = destination.stat()
-                parts = parse_timestamp_parts(destination.stem)
-                if parts is None:
-                    date, time_known = datetime.fromtimestamp(stat.st_mtime), True
-                else:
-                    date, time_known = parts
-                rel_path = destination.relative_to(self.data_dir).as_posix()
-                self._insert_entry(
-                    rel_path,
-                    default_name(destination, date),
-                    date,
-                    content_hash=digest or file_hash(destination),
-                    size=stat.st_size,
-                    mtime=stat.st_mtime,
-                    time_known=time_known,
-                    # لا تُحسب هنا: البصمة تُقرأ من المصغرة (colour_source_path)،
-                    # والمصغرة تُصنع بعد الإضافة بقليل. حسابها الآن من الأصل
-                    # يخزّن بصمة من مصدر آخر تفترق 5.1 وسيطاً عن الباقي.
-                )
-                self.conn.commit()
-            except (OSError, ValueError, sqlite3.Error) as error:
-                # نسخة نصف مكتوبة لا تُترك في Data: ملف بلا سجل في الفهرس
-                # يظهر لاحقاً كصورة تالفة بلا سبب معروف.
-                with contextlib.suppress(OSError):
-                    destination.unlink(missing_ok=True)
-                if not report.failure:
-                    report.failure = describe_io_error(error)
-                    report.failure_name = path.name
-                report.failed += 1
-                if is_disk_full(error):
-                    # بقية الصور ستلقى القرص نفسه: الاستمرار يعني انتظاراً
-                    # بلا فائدة ورسالة واحدة في النهاية. يقف ويقول.
-                    report.disk_full = True
-                    break
-                continue
-
+            in_flight[pair] = destination
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, destination)
+            stat = destination.stat()
+            parts = parse_timestamp_parts(destination.stem)
+            if parts is None:
+                date, time_known = datetime.fromtimestamp(stat.st_mtime), True
+            else:
+                date, time_known = parts
+            rel_path = destination.relative_to(self.data_dir).as_posix()
+            self._insert_entry(
+                rel_path,
+                default_name(destination, date),
+                date,
+                content_hash=digest or file_hash(destination),
+                size=stat.st_size,
+                mtime=stat.st_mtime,
+                time_known=time_known,
+                # لا تُحسب هنا: البصمة تُقرأ من المصغرة (colour_source_path)،
+                # والمصغرة تُصنع بعد الإضافة بقليل. حسابها الآن من الأصل
+                # يخزّن بصمة من مصدر آخر تفترق 5.1 وسيطاً عن الباقي.
+            )
+            self.conn.commit()
             if digest is not None:
                 known.add(digest)
             folder_key = folder_of(rel_path)
             if folder_key and folder_key not in self._dirs:
                 self._dirs = sorted([*self._dirs, folder_key])
             report.added += 1
+        for index, pair in enumerate(pairs):
+            if should_stop is not None and should_stop():
+                report.cancelled = True
+                break
+            if progress is not None:
+                progress(index, total, pair[0].name)
+            run = run_batch([pair], import_one)
+            if not run.failures:
+                in_flight.pop(pair, None)
+                continue
+            failure = run.failures[0]
+            destination = in_flight.pop(pair, None)
+            if destination is not None:
+                # نسخة نصف مكتوبة لا تُترك في Data: ملف بلا سجل في الفهرس
+                # يظهر لاحقاً كصورة تالفة بلا سبب معروف.
+                with contextlib.suppress(OSError):
+                    destination.unlink(missing_ok=True)
+            if not report.failure:
+                report.failure = failure.reason
+                report.failure_name = pair[0].name
+            report.failed += 1
+            if is_disk_full(failure.error):
+                # بقية الصور ستلقى القرص نفسه: الاستمرار يعني انتظاراً بلا
+                # فائدة ورسالة واحدة في النهاية. يقف ويقول.
+                report.disk_full = True
+                break
+
 
         if progress is not None:
             progress(total, total, "")
@@ -4366,24 +4458,20 @@ class Library:
         يُمسّ. التقرير يعيد ما نُقل فعلاً، فالتراجع يستعيده وحده.
         """
         report = TrashReport(planned=len(entries))
-        for index, entry in enumerate(entries):
-            if should_stop is not None and should_stop():
-                report.cancelled = True
-                break
-            if progress is not None:
-                progress(index, len(entries), entry.name)
-            try:
-                self.trash(entry)
-                report.trashed += 1
-                report.done.append(entry)
-            except (OSError, ValueError, sqlite3.Error) as error:
-                # خطأ الفهرس (قرص ممتلئ، أو فهرس مقفول) كان يخرج من هنا فيُسقط
-                # الدفعة كلها: صور نُقلت فعلاً وبقيت البقية بلا محاولة، ومن
-                # ضغط «حذف التصنيف» لا يقرأ شيئاً. يُعدّ فشلاً واحداً وتكمل.
-                if not report.failure:
-                    report.failure = describe_io_error(error)
-                    report.failure_name = entry.name
-                report.failed += 1
+
+        def one(entry: Entry) -> None:
+            self.trash(entry)
+            report.trashed += 1
+            report.done.append(entry)
+
+        run = run_batch(
+            entries,
+            one,
+            should_stop=should_stop,
+            progress=_with_names(progress, len(entries)),
+        )
+        _fill_report_failure(report, run)
+        report.cancelled = run.cancelled
         return report
 
     def trash(self, entry: Entry) -> Path:
@@ -4550,20 +4638,15 @@ class Library:
         """
         entries = self.trashed_entries()
         report = TrashEmptyReport(planned=len(entries))
-        for index, entry in enumerate(entries):
-            if should_stop is not None and should_stop():
-                report.cancelled = True
-                break
-            if progress is not None:
-                progress(index, len(entries), entry.name)
-            try:
-                self.purge(entry)
-                report.deleted += 1
-            except (OSError, ValueError) as error:
-                if not report.failure:
-                    report.failure = describe_io_error(error)
-                    report.failure_name = entry.name
-                report.failed += 1
+        run = run_batch(
+            entries,
+            self.purge,
+            should_stop=should_stop,
+            progress=_with_names(progress, len(entries)),
+        )
+        report.deleted = run.done
+        report.cancelled = run.cancelled
+        _fill_report_failure(report, run)
         if not report.cancelled:
             # اكتمل الإفراغ وقيل للمستخدم: لا شيء ينتظر إعلاناً في الإقلاع
             self.mark_destructive_seen()
@@ -5090,37 +5173,24 @@ class Library:
         متجمدة بلا تقدّم ولا إيقاف. هنا يُنادى من خيط، وما كُتب يبقى مكتوباً.
         """
         report = ExportReport(planned=len(entries))
-        for index, entry in enumerate(entries):
-            if should_stop is not None and should_stop():
-                report.cancelled = True
-                break
-            if progress is not None:
-                progress(index, len(entries), entry.name)
-            try:
-                lost: list[str] = []
-                self.export_entry(entry, lost=lost)
-                report.written += 1
-                if lost:
-                    report.exif_lost += 1
-                    if not report.exif_note:
-                        report.exif_note = lost[0]
-            except (OSError, ValueError) as error:
-                if not report.failure:
-                    report.failure = describe_io_error(error)
-                    # الاسم مع السبب: "تعذّر صورتان" وحدها لا تقول أي صورة
-                    report.failure_name = entry.name
-                report.failed += 1
-            except Exception as error:  # noqa: BLE001 - صورة واحدة لا تُسقط الدفعة
-                # استثناء غير متوقع في صورة واحدة - صورة قنبلة فكّ ضغط، أو خطأ
-                # من مكتبة الصور - كان يخرج من الدفعة كلها: الصور التالية لا
-                # تُصدَّر، والنافذة تبقى بلا نتيجة لأن المستدعي لا يصل إلى
-                # تقريره. يُقال السبب ويُتجاوز، كما في عامل المصغرات.
-                if not report.failure:
-                    report.failure = (
-                        f"سبب غير متوقع ({isolate_ltr(type(error).__name__)})"
-                    )
-                    report.failure_name = entry.name
-                report.failed += 1
+
+        def one(entry: Entry) -> None:
+            lost: list[str] = []
+            self.export_entry(entry, lost=lost)
+            report.written += 1
+            if lost:
+                report.exif_lost += 1
+                if not report.exif_note:
+                    report.exif_note = lost[0]
+
+        run = run_batch(
+            entries,
+            one,
+            should_stop=should_stop,
+            progress=_with_names(progress, len(entries)),
+        )
+        report.cancelled = run.cancelled
+        _fill_report_failure(report, run)
         return report
 
     def export_entry(
@@ -5291,21 +5361,20 @@ class Library:
         والتقرير يعيد ما دُوّر فعلاً، لا ما كان مخططاً.
         """
         report = RotateReport(planned=len(entries))
-        for index, entry in enumerate(entries):
-            if should_stop is not None and should_stop():
-                report.cancelled = True
-                break
-            if progress is not None:
-                progress(index, len(entries), entry.name)
-            try:
-                self.rotate_entry(entry, steps)
-                report.rotated += 1
-                report.done.append(entry)
-            except (OSError, ValueError) as error:
-                if not report.failure:
-                    report.failure = describe_io_error(error)
-                    report.failure_name = entry.name
-                report.failed += 1
+
+        def one(entry: Entry) -> None:
+            self.rotate_entry(entry, steps)
+            report.rotated += 1
+            report.done.append(entry)
+
+        run = run_batch(
+            entries,
+            one,
+            should_stop=should_stop,
+            progress=_with_names(progress, len(entries)),
+        )
+        report.cancelled = run.cancelled
+        _fill_report_failure(report, run)
         return report
 
     def next_missing_thumbs(
@@ -5517,23 +5586,29 @@ class Library:
             )
         ]
         made = 0
-        for row in rows:
+
+        def one(row: dict[str, str]) -> None:
+            nonlocal made
             entry = self.entries.get(row["rel_path"])
             if entry is None:
                 entry_row = self.row(row["rel_path"])
                 if entry_row is None:
-                    continue
+                    return
                 entry = self.entry_from_row(entry_row)
-            try:
-                if self.ensure_thumbnail(entry) is not None:
-                    made += 1
-                elif self.row(entry.rel_path) is None:
-                    # اختفت في أثناء الدفعة: ليست فشلاً، ولا سجل لها.
-                    continue
-                else:
-                    self.record_thumb_failure(entry.rel_path, "لم تُصنع المصغرة")
-            except (OSError, ValueError) as exc:
-                self.record_thumb_failure(entry.rel_path, str(exc))
+            if self.ensure_thumbnail(entry) is not None:
+                made += 1
+            elif self.row(entry.rel_path) is None:
+                # اختفت في أثناء الدفعة: ليست فشلاً، ولا سجل لها.
+                return
+            else:
+                raise ThumbNotMade("لم تُصنع المصغرة")
+
+        run = run_batch(rows, one)
+        for failure in run.failures:
+            rel_path = failure.item["rel_path"]  # type: ignore[index]
+            if self.row(rel_path) is None:
+                continue
+            self.record_thumb_failure(rel_path, failure.reason)
         return made
 
     def make_thumbnail(
