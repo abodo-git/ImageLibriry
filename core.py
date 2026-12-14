@@ -6098,7 +6098,16 @@ class Library:
         # الاسم الأصلي يُقرأ من مسار السلة، لأن مفتاح الصفّ صار هو مسار السلة.
         target = self.data_dir / Path(self.data_rel_path(rel_path))
         counter = 2
-        while target.exists():
+        # الاسم مشغول في الفهرس كما هو مشغول على القرص: صفٌّ في المسار - ولو
+        # كان ملفّه غائباً - يحجز المفتاح، وكتابة صفّ ثانٍ فيه ترفع
+        # UNIQUE constraint failed بعد أن يكون الملف قد خرج من السلة، فيبقى
+        # الصفّ يقول «في السلة» وملفه في Data بلا صفّ (قيس 19:44). والصفّ
+        # الغائب لا يُنقل عن مساره: نقل ادّعائه يعني القول إن ملفه الضائع
+        # متوقَّع في مكان لم يكن فيه، فلا يُتعرَّف عليه إن عاد إلى مساره.
+        while (
+            target.exists()
+            or self.row(target.relative_to(self.data_dir).as_posix()) is not None
+        ):
             target = target.with_name(f"{target.stem}_{counter}{target.suffix}")
             counter += 1
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -6110,6 +6119,10 @@ class Library:
                 "UPDATE items SET rel_path = ?, folder = ?, status = 'ok',"
                 " trash_path = NULL, updated_at = ? WHERE rel_path = ?",
                 (new_rel_path, folder_of(new_rel_path), now, rel_path),
+            )
+            # والعضوية القديمة في المسار الجديد تخصّ من كان فيه، لا العائدة.
+            self.conn.execute(
+                "DELETE FROM duplicate_members WHERE rel_path = ?", (new_rel_path,)
             )
             self.conn.execute(
                 "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
