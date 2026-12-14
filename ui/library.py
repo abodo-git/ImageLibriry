@@ -128,6 +128,22 @@ def ltr(text: str) -> str:
     return isolate_ltr(text)
 
 
+def file_is_there(entry) -> bool:
+    """هل ملف الصورة في مكانه الآن؟ سؤال يُسأل عن البطاقة المعروضة وحدها.
+
+    السؤال عن القرص لا عن الفهرس: الصفّ يقول ``status='ok'`` حتى يفحص البرنامج
+    القرص من جديد، فصورة حُذفت من خارج البرنامج تبقى «سليمة» في الفهرس.
+    والسؤال يقع على البطاقات المرسومة فقط (صفحة واحدة)، لا على المكتبة كلها.
+    """
+    path = getattr(entry, "path", None)
+    if path is None:  # pragma: no cover - صفّ بلا مسار لا يُرسم
+        return True
+    try:
+        return Path(path).exists()
+    except OSError:  # pragma: no cover - قرص لا يُقرأ
+        return False
+
+
 def elide_middle(text: str | None, limit: int = 72) -> str:
     """يختصر مساراً طويلاً من أوله، ويُبقي المجلد واسم الملف.
 
@@ -2936,7 +2952,20 @@ class LibraryScreen(ScreenBase):
                 )
             )
         badge: ft.Control | None = None
-        if failure is not None:
+        if not file_is_there(entry):
+            # الملف نفسه ليس في مكانه: البطاقة تبقى (الفهرس يحتفظ باسمها
+            # وتاريخها وقصّها) لكن الصورة المعروضة ليست ما في القرص الآن،
+            # ومن يضغطها كان يكتشف ذلك بعد الفتح. الشارة تقولها قبل الضغط.
+            badge = ft.Container(
+                right=8,
+                bottom=8,
+                bgcolor="#7F1D1D",
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                tooltip="الملف ليس في مكانه. الفهرس ما زال يحتفظ باسمها وتاريخها وقصّها",
+                content=ft.Text("ملفها غائب", size=10, color="#FFFFFF"),
+            )
+        elif failure is not None:
             # صورة تعذّرت مصغرتها صورة سليمة: تُعرض الصورة، وتقول الشارة ما
             # حدث بالكلمة. علامة صورة تالفة فوق صورة جيدة تقول عنها ما ليس
             # فيها، والسبب يبقى في التلميح حتى لا يبقى الفشل بلا تفسير.
