@@ -1,0 +1,128 @@
+"""الفحص لا يُسقط مكتبة من أجل صورة، ولا يقول «اختفى» عن مجلد لم يُقرأ.
+
+حالتان من عائلة واحدة: دفعة تتوقف، وتخطٍّ لا يقول شيئاً.
+- صورة تعذّرت قراءتها كانت تُسقط الفحص كله: خطأ واحد في قراءة EXIF أو في
+  كتابة يعني أن المستخدم لا يرى بقية صوره الأربعة آلاف.
+- مجلد موجود لا يُقرأ (صلاحية مسحوبة مثلاً) كان يُقال عنه «اختفى مجلد»،
+  وصوره تُعلَن مفقودة، فيظنّ المستخدم أنها ضاعت.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PIL import Image
+
+import core
+from core import Library
+
+
+def make_image(path: Path, color=(10, 20, 30)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (40, 30), color).save(path)
+    return path
+
+
+def test_one_photo_that_cannot_be_read_does_not_stop_the_scan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """خطأ غير متوقع في صورة واحدة: تُسمّى ويُقال سببها، والباقي يُفهرس."""
+    make_image(tmp_path / "Data" / "a" / "one.jpg")
+    make_image(tmp_path / "Data" / "a" / "two.jpg", (200, 40, 40))
+    make_image(tmp_path / "Data" / "a" / "three.jpg", (40, 200, 40))
+    library = Library(root=tmp_path)
+    assert library.count("ok") == 3
+
+    victim = (tmp_path / "Data" / "a" / "two.jpg").resolve()
+    real = core.exif_taken_at
+    hits = {"count": 0}
+
+    def exif_that_breaks(path):
+        if Path(path).resolve() == victim:
+            hits["count"] += 1
+            raise RuntimeError("عطل من مكتبة الصور")
+        return real(path)
+
+    monkeypatch.setattr(core, "exif_taken_at", exif_that_breaks)
+    # نبدأ من مكتبة فارغة من السجلات: نحذف الصور من الفهرس ليمشي عليها الفحص
+    for entry in list(library.all_entries()):
+        library.forget(entry)
+    assert library.count("ok") == 0
+
+    report = library.rescan_from_disk()
+
+    # دليل أن الحقن وقع: لولا هذا لكان الاختبار يمرّ على حقن ميت.
+    assert hits["count"] == 1, hits
+    assert report.failed == 1, report
+    assert report.failure_name.endswith("two.jpg"), report.failure_name
+    assert report.failure, "الفشل بلا سبب لا يقول للمستخدم شيئاً"
+    # والباقي فُهرس: صورة واحدة لا تُسقط فحص المكتبة.
+    assert sorted(entry.name for entry in library.all_entries()) == ["one", "three"]
+    assert "two" in report.trouble
+    library.close()
+
+
+def test_a_folder_that_cannot_be_read_is_named_and_its_photos_are_not_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مجلد قائم لا يُقرأ: يُسمّى على الشاشة، وصوره تبقى كما هي، لا مفقودة."""
+    make_image(tmp_path / "Data" / "a" / "2026-01-01_101010.jpg")
+    make_image(tmp_path / "Data" / "b" / "2026-01-02_101010.jpg", (90, 10, 10))
+    library = Library(root=tmp_path)
+    assert library.count("ok") == 2
+
+    target = (tmp_path / "Data" / "a").resolve()
+    real_scandir = os.scandir
+    hits = {"count": 0}
+
+    def refused(path):
+        if Path(path).resolve() == target:
+            hits["count"] += 1
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(core.os, "scandir", refused)
+    report = library.rescan_from_disk()
+
+    assert hits["count"] == 1, hits
+    assert report.unreadable_dirs == ["a"], report.unreadable_dirs
+    assert report.lost_dirs == [], "مجلد قائم ليس مجلداً اختفى"
+    assert report.trouble, "تخطٍّ بلا كلمة"
+    assert "لم يُقرأ" in report.trouble, report.trouble
+    # الكلمات التي وافق عليها Main، بحروفها.
+    assert "فلم تُفحص صوره ولم تُعلن مفقودة" in report.trouble, report.trouble
+    assert "تأكّد من صلاحيات القراءة ثم أعد الفحص" in report.trouble, report.trouble
+    assert "اختفى مجلد" not in report.trouble, report.trouble
+    assert "a" in report.trouble
+    # صور المجلد الذي لم يُقرأ لم تُفحص، فلا تُعلَن مفقودة.
+    assert library.count("missing") == 0, "أُعلنت صور مجلد لم يُقرأ مفقودة"
+    assert library.count("ok") == 2
+    library.close()
+
+
+def test_three_failing_photos_are_one_line_with_the_count(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """سطر واحد لكل فحص لا سطر لكل صورة: العدد، واسم أولها، وسببها مرة واحدة."""
+    for name, color in (("one", (10, 20, 30)), ("two", (200, 40, 40)), ("three", (40, 200, 40))):
+        make_image(tmp_path / "Data" / "a" / f"{name}.jpg", color)
+    library = Library(root=tmp_path)
+    for entry in list(library.all_entries()):
+        library.forget(entry)
+
+    hits = {"count": 0}
+
+    def exif_that_breaks(path):
+        hits["count"] += 1
+        raise RuntimeError("عطل من مكتبة الصور")
+
+    monkeypatch.setattr(core, "exif_taken_at", exif_that_breaks)
+    report = library.rescan_from_disk()
+
+    assert hits["count"] == 3, hits
+    assert report.failed == 3
+    assert report.trouble.count("تعذّرت قراءة") == 1, "سطر لكل صورة بدل سطر لكل فحص"
+    assert "3 صور" in report.trouble, report.trouble
+    assert report.failure_name, report.failure_name
+    library.close()

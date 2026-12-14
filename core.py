@@ -1538,6 +1538,14 @@ class ScanReport:
     # كم صورة في المجلد كله، وهل أُوقف الفحص في منتصفه.
     planned: int = 0
     cancelled: bool = False
+    # صور تعذّرت قراءتها أو كتابتها فتُخطّيت: تُسمّى أولها ويُقال سببها، ويكمل
+    # الفحص على الباقي. صورة واحدة لا تُسقط فحص مكتبة كلها.
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+    # مجلدات موجودة على القرص وتعذّر سردها (لا صلاحية مثلاً): ليست مفقودة،
+    # وصورها لا تُعلَن مفقودة، وتُسمّى على الشاشة.
+    unreadable_dirs: list[str] = field(default_factory=list)
     # نص واحد يصف ما تُخطّي أثناء الفحص، أو "" إن لم يُتخطَّ شيء. يُعرض في
     # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
     trouble: str = ""
@@ -2841,7 +2849,9 @@ class Library:
 
     # -- الفحص ------------------------------------------------------------
 
-    def _walk(self, lost: list[str] | None = None) -> dict[str, Path]:
+    def _walk(
+        self, lost: list[str] | None = None, unreadable: list[str] | None = None
+    ) -> dict[str, Path]:
         """كل ملفات الصور داخل Data، وكل مجلداتها (بما فيها الفارغة).
 
         يستخدم ``os.scandir`` بدل ``rglob`` لأن DirEntry يحمل نوع العنصر
@@ -2879,11 +2889,18 @@ class Library:
                             # عنصر اختفى بين سرده وقراءته: يُتخطّى وحده،
                             # وإسقاط المشي كله من أجله يجعل مكتبة تبدو مفقودة.
                             continue
-            except OSError:
-                # مجلد تعذّر سرده (اختفى أو سُحب منه الإذن): يُسمّى في lost
-                # ويُتخطّى فرعه، فلا تُعلن مكتبة كاملة مفقودة من أجل مجلد واحد.
-                if lost is not None:
-                    lost.append(prefix.rstrip("/") or directory.name)
+            except OSError as error:
+                # مجلد تعذّر سرده: يُتخطّى فرعه، فلا تُعلن مكتبة كاملة مفقودة
+                # من أجل مجلد واحد. والسببان ليسا واحداً: مجلد اختفى فعلاً
+                # (ENOENT) يُسمّى في ``lost``، ومجلد قائم لا يُقرأ (صلاحية أو
+                # عطل قرص) يُسمّى في ``unreadable`` - لأن قول «اختفى» عن مجلد
+                # يراه المستخدم في الشجرة كذب، ويجعله يظنّ صوره ضاعت.
+                name = prefix.rstrip("/") or directory.name
+                if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                    if lost is not None:
+                        lost.append(name)
+                elif unreadable is not None:
+                    unreadable.append(name)
                 continue
         self._dirs = sorted(dirs)
         return found
@@ -3069,8 +3086,9 @@ class Library:
         if not self.data_available:
             return report
         lost: list[str] = []
+        unreadable: list[str] = []
         try:
-            found = self._walk(lost)
+            found = self._walk(lost, unreadable)
         except OSError:
             self.data_available = False
             return report
@@ -3096,147 +3114,153 @@ class Library:
         # ملفات ظهرت في مسار محجوز لصورة في السلة: ليست صورها، ولا تُدمج في
         # سجلها. تُعدّ وتُسمّى، فلا يبقى ملف في مجلد المكتبة بلا كلمة.
         blocked_by_trash: list[str] = []
-        with self.conn:
-            for rel_path, path in found.items():
-                if should_stop is not None and should_stop():
-                    # الإيقاف بين صورتين: ما فُحص حُفظ، وما بقي يُقرأ في
-                    # التشغيل التالي. لا شيء نصف مكتوب.
-                    report.cancelled = True
-                    break
-                row = rows.get(rel_path)
-                # الحجم والطابع ثم البصمة: الملف قد يختفي بين سرده وقراءته،
-                # وقراءته هي أول ما يكشف ذلك. تخطّيه وعدّه أصدق من إسقاط
-                # الفحص كله، ومن إدخال سجل لصورة لم تعد موجودة.
-                try:
-                    stat = path.stat()
-                    stat_changed = row is not None and (
-                        row["size"] != stat.st_size
-                        or abs(row["mtime"] - stat.st_mtime) > 1e-6
-                    )
-                    digest = (
-                        file_hash(path) if row is None or force or stat_changed else None
-                    )
-                except OSError:
-                    # ملف اختفى في أثناء الفحص: يُعدّ في التقرير ويُتخطّى،
-                    # والفحص يكمل لبقية الصور.
-                    report.vanished += 1
-                    continue
-                report.checked += 1
-                if progress is not None:
-                    progress(report.checked, report.planned, rel_path)
-                if row is None:
-                    # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
-                    # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
-                    parts = parse_timestamp_parts(path.stem)
-                    if parts is not None:
-                        date, time_known = parts
-                        date_source = "name"
+
+        def scan_one(rel_path: str, path: Path) -> None:
+            # جسم الصورة الواحدة: العقد في ``run_batch``، فصورة واحدة تفشل
+            # تُسمّى ويُقال سببها، ويكمل الفحص على الباقي.
+            row = rows.get(rel_path)
+            # الحجم والطابع ثم البصمة: الملف قد يختفي بين سرده وقراءته،
+            # وقراءته هي أول ما يكشف ذلك. تخطّيه وعدّه أصدق من إسقاط
+            # الفحص كله، ومن إدخال سجل لصورة لم تعد موجودة.
+            stat = path.stat()
+            stat_changed = row is not None and (
+                row["size"] != stat.st_size
+                or abs(row["mtime"] - stat.st_mtime) > 1e-6
+            )
+            digest = (
+                file_hash(path) if row is None or force or stat_changed else None
+            )
+            report.checked += 1
+            if progress is not None:
+                progress(report.checked, report.planned, rel_path)
+            if row is None:
+                # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
+                # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
+                parts = parse_timestamp_parts(path.stem)
+                if parts is not None:
+                    date, time_known = parts
+                    date_source = "name"
+                else:
+                    taken = exif_taken_at(path)
+                    if taken is not None:
+                        # الصورة تقول متى التُقطت: تاريخ معروف بوقته
+                        date, time_known, date_source = taken, True, "exif"
                     else:
-                        taken = exif_taken_at(path)
-                        if taken is not None:
-                            # الصورة تقول متى التُقطت: تاريخ معروف بوقته
-                            date, time_known, date_source = taken, True, "exif"
-                        else:
-                            # آخر ملاذ: تاريخ تعديل الملف، وهو تاريخ النسخ لا
-                            # التصوير. تاريخ مُخمَّن لا يُعرض كأنه معروف،
-                            # فالوقت لا يُقال (والفحص التالي لا يغيّره).
-                            date, time_known = datetime.fromtimestamp(stat.st_mtime), False
-                            date_source = "mtime"
-                    name = default_name(path, date)
-                    adopted = orphans.pop(digest, None) if digest else None
-                    if adopted is not None:
-                        # نفس المحتوى ظهر بمسار جديد: ننقله بالسجل القديم
-                        # فنحتفظ بالاسم والتاريخ والقص ومجموعة التكرار.
-                        self.conn.execute(
-                            "UPDATE items SET rel_path = ?, folder = ?, size = ?,"
-                            " mtime = ?, status = 'ok', updated_at = ?"
-                            " WHERE rel_path = ?",
-                            (
-                                rel_path,
-                                folder_of(rel_path),
-                                stat.st_size,
-                                stat.st_mtime,
-                                now,
-                                adopted,
-                            ),
+                        # آخر ملاذ: تاريخ تعديل الملف، وهو تاريخ النسخ لا
+                        # التصوير. تاريخ مُخمَّن لا يُعرض كأنه معروف،
+                        # فالوقت لا يُقال (والفحص التالي لا يغيّره).
+                        date, time_known = datetime.fromtimestamp(stat.st_mtime), False
+                        date_source = "mtime"
+                name = default_name(path, date)
+                adopted = orphans.pop(digest, None) if digest else None
+                if adopted is not None:
+                    # نفس المحتوى ظهر بمسار جديد: ننقله بالسجل القديم
+                    # فنحتفظ بالاسم والتاريخ والقص ومجموعة التكرار.
+                    self.conn.execute(
+                        "UPDATE items SET rel_path = ?, folder = ?, size = ?,"
+                        " mtime = ?, status = 'ok', updated_at = ?"
+                        " WHERE rel_path = ?",
+                        (
+                            rel_path,
+                            folder_of(rel_path),
+                            stat.st_size,
+                            stat.st_mtime,
+                            now,
+                            adopted,
+                        ),
+                    )
+                    self.conn.execute(
+                        "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                        (rel_path, adopted),
+                    )
+                    row = self.row(rel_path)
+                    if row is not None:
+                        dict.__setitem__(
+                            self.entries, rel_path, self.entry_from_row(row)
                         )
-                        self.conn.execute(
-                            "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
-                            (rel_path, adopted),
-                        )
-                        row = self.row(rel_path)
-                        if row is not None:
-                            dict.__setitem__(
-                                self.entries, rel_path, self.entry_from_row(row)
-                            )
-                        continue
-                    self._insert_entry(
-                        rel_path,
-                        name,
-                        date,
+                    return
+                self._insert_entry(
+                    rel_path,
+                    name,
+                    date,
+                    content_hash=digest,
+                    size=stat.st_size,
+                    mtime=stat.st_mtime,
+                    time_known=time_known,
+                    date_source=date_source,
+                )
+                dict.__setitem__(
+                    self.entries,
+                    rel_path,
+                    Entry(
+                        rel_path=rel_path,
+                        name=name,
+                        date=date,
+                        path=path,
                         content_hash=digest,
                         size=stat.st_size,
                         mtime=stat.st_mtime,
-                        time_known=time_known,
-                        date_source=date_source,
-                    )
-                    dict.__setitem__(
-                        self.entries,
-                        rel_path,
-                        Entry(
-                            rel_path=rel_path,
-                            name=name,
-                            date=date,
-                            path=path,
-                            content_hash=digest,
-                            size=stat.st_size,
-                            mtime=stat.st_mtime,
-                        ),
-                    )
-                    report.added += 1
-                    continue
-
-                if row["status"] == "trashed":
-                    # ملف في مسار صورة في السلة ليس ملفها: ملفها في Trash.
-                    # تحديث الصفّ منه كان يكتب بصمة صورة أخرى على سجلها،
-                    # ويُسقط مصغرتها (content_changed ⇒ _drop_thumbs)، ويترك
-                    # الصورة الجديدة غير مرئية بلا كلمة.
-                    blocked_by_trash.append(rel_path)
-                    continue
-
-                entry = self.entries.get(rel_path)
-                # بصمة مفقودة (ترقية من library.json) ليست تغيّراً: لا شيء نقارنه
-                content_changed = (
-                    digest is not None
-                    and row["content_hash"] is not None
-                    and digest != row["content_hash"]
+                    ),
                 )
-                if stat_changed or content_changed:
-                    # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' فقط إذا كان
-                    # مفقوداً؛ الصورة المخفية تبقى مخفية حتى يسترجعها المستخدم.
-                    status = "ok" if row["status"] == "missing" else row["status"]
-                    self.conn.execute(
-                        "UPDATE items SET size = ?, mtime = ?, content_hash = ?,"
-                        " status = ?, updated_at = ? WHERE rel_path = ?",
-                        (stat.st_size, stat.st_mtime, digest, status, now, rel_path),
-                    )
-                    if entry is not None:
-                        entry.size = stat.st_size
-                        entry.mtime = stat.st_mtime
-                        entry.content_hash = digest
-                        entry.status = status
-                    report.changed += 1
-                    if content_changed:
-                        # المصغرة والبطاقة تصفان الصورة السابقة، لا هذه.
-                        self._drop_thumbs(rel_path, entry)
-                        report.invalidated += 1
-                elif row["status"] == "missing":
-                    self.conn.execute(
-                        "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
-                        (now, rel_path),
-                    )
-                    if entry is not None:
-                        entry.status = "ok"
+                report.added += 1
+                return
+
+            if row["status"] == "trashed":
+                # ملف في مسار صورة في السلة ليس ملفها: ملفها في Trash.
+                # تحديث الصفّ منه كان يكتب بصمة صورة أخرى على سجلها،
+                # ويُسقط مصغرتها (content_changed ⇒ _drop_thumbs)، ويترك
+                # الصورة الجديدة غير مرئية بلا كلمة.
+                blocked_by_trash.append(rel_path)
+                return
+
+            entry = self.entries.get(rel_path)
+            # بصمة مفقودة (ترقية من library.json) ليست تغيّراً: لا شيء نقارنه
+            content_changed = (
+                digest is not None
+                and row["content_hash"] is not None
+                and digest != row["content_hash"]
+            )
+            if stat_changed or content_changed:
+                # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' فقط إذا كان
+                # مفقوداً؛ الصورة المخفية تبقى مخفية حتى يسترجعها المستخدم.
+                status = "ok" if row["status"] == "missing" else row["status"]
+                self.conn.execute(
+                    "UPDATE items SET size = ?, mtime = ?, content_hash = ?,"
+                    " status = ?, updated_at = ? WHERE rel_path = ?",
+                    (stat.st_size, stat.st_mtime, digest, status, now, rel_path),
+                )
+                if entry is not None:
+                    entry.size = stat.st_size
+                    entry.mtime = stat.st_mtime
+                    entry.content_hash = digest
+                    entry.status = status
+                report.changed += 1
+                if content_changed:
+                    # المصغرة والبطاقة تصفان الصورة السابقة، لا هذه.
+                    self._drop_thumbs(rel_path, entry)
+                    report.invalidated += 1
+            elif row["status"] == "missing":
+                self.conn.execute(
+                    "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
+                    (now, rel_path),
+                )
+                if entry is not None:
+                    entry.status = "ok"
+
+        with self.conn:
+            run = run_batch(
+                found.items(), lambda item: scan_one(*item), should_stop=should_stop
+            )
+            report.cancelled = run.cancelled
+            for failure in run.failures:
+                if isinstance(failure.error, FileNotFoundError):
+                    # ملف اختفى بين سرده وقراءته: يُعدّ ويُتخطّى، لا فشل له سبب يُقال.
+                    report.vanished += 1
+                    continue
+                report.failed += 1
+                if not report.failure:
+                    report.failure = failure.reason
+                    report.failure_name = str(failure.item[0])
 
             # فقط الصور الحاضرة تصبح "مفقودة" عند غياب ملفها. المخفية ملفها
             # موجود، والمعلّبة (trashed) ملفها في السلة عن قصد.
@@ -3247,7 +3271,12 @@ class Library:
                 else [
                     rel_path
                     for rel_path, row in rows.items()
-                    if rel_path not in found and row["status"] == "ok"
+                    if rel_path not in found
+                    and row["status"] == "ok"
+                    # صور مجلد لم يُقرأ ليست مفقودة: الفحص لم ينظر إليها.
+                    and not any(
+                        rel_path.startswith(f"{folder}/") for folder in unreadable
+                    )
                 ]
             )
             if gone:
@@ -3311,6 +3340,18 @@ class Library:
                 + "\u2069"
             )
             report.trouble = (report.trouble + "\n" + line).strip()
+        if report.failed:
+            # سطر واحد لكل فحص، لا سطر لكل صورة: ثلاث صور فاشلة تُقال مرة
+            # واحدة بعددها وباسم أولها وسببه.
+            line = (
+                f"تعذّرت قراءة {photo_count(report.failed)} فتُخطّيت، ولم تتأثّر"
+                " بقية الصور:\n\u2066"
+                + report.failure_name
+                + "\u2069 "
+                + report.failure
+                + ". أعد الفحص لتعيد المحاولة."
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
         for lost_dir in lost:
             line = (
                 "اختفى مجلد أثناء الفحص فتُخطّي مع ما فيه:\n\u2066"
@@ -3318,6 +3359,15 @@ class Library:
                 + "\u2069"
             )
             report.trouble = (report.trouble + "\n" + line).strip()
+        for folder in unreadable:
+            line = (
+                "مجلد في المكتبة لم يُقرأ أثناء الفحص، فلم تُفحص صوره ولم تُعلن"
+                " مفقودة:\n\u2066"
+                + folder
+                + "\u2069 تأكّد من صلاحيات القراءة ثم أعد الفحص."
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
+        report.unreadable_dirs = unreadable
         if report.trouble:
             self.notices.append(report.trouble)
         report.lost_dirs = lost
