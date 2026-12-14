@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import flet as ft
@@ -796,6 +797,45 @@ class DetailScreen(ZoomPane, ScreenBase):
         # الجملة من core: مصدر جديد بلا جملة كان يظهر «لا يُعرف» وهو معروف.
         source_note = core.date_source_note(entry.date_source)
 
+        # مصدران حقيقيان ما زالا على القرص: بيانات الصورة نفسها، ووقت الملف.
+        # الضغط عليهما يكتب التاريخ في الحقل قبل الحفظ، فيرى التاريخ الذي
+        # سيقبله بدل أن يخمّنه مرة ثانية. ووقت الملف يُملأ تاريخاً بلا ساعة:
+        # ساعة النسخ ليست ساعة التصوير، والتطبيق لا يدّعيها.
+        taken = core.exif_taken_at(entry.path)
+        try:
+            copied_at = datetime.fromtimestamp(entry.path.stat().st_mtime)
+        except OSError:  # pragma: no cover - ملف اختفى بين الفتح والقراءة
+            copied_at = None
+        chosen: dict[str, str | None] = {"source": None, "filled": None}
+
+        def fill(value: str, source: str) -> None:
+            field.value = value
+            chosen["source"] = source
+            chosen["filled"] = value
+            field.update()
+
+        source_buttons: list[ft.Control] = []
+        if taken is not None:
+            source_buttons.append(
+                ft.TextButton(
+                    "من بيانات الصورة",
+                    icon=ft.Icons.IMAGE_SEARCH,
+                    tooltip="وقت التصوير كما تقوله الصورة عن نفسها",
+                    on_click=lambda _event: fill(
+                        taken.strftime("%Y-%m-%d %H:%M"), "exif"
+                    ),
+                )
+            )
+        if copied_at is not None:
+            source_buttons.append(
+                ft.TextButton(
+                    "من وقت الملف",
+                    icon=ft.Icons.SCHEDULE,
+                    tooltip="وقت نسخ الملف، وساعته غير معروفة",
+                    on_click=lambda _event: fill(copied_at.strftime("%Y-%m-%d"), "mtime"),
+                )
+            )
+
         def save(_event) -> None:
             parts = parse_date_input(field.value or "")
             if parts is None:
@@ -803,8 +843,14 @@ class DetailScreen(ZoomPane, ScreenBase):
                 field.update()
                 return
             self.page.pop_dialog()
+            # المصدر ما دام الحقل كما ملأه الزرّ؛ وأول تعديل يجعله تاريخه هو.
+            source = (
+                chosen["source"]
+                if chosen["source"] is not None and field.value == chosen["filled"]
+                else core.DATE_SOURCE_USER
+            )
             try:
-                self.library.set_date(entry, parts[0], parts[1])
+                self.library.set_date(entry, parts[0], parts[1], source)
             except Exception as exc:
                 self._error(
                     failure_text("حفظ تاريخ الصورة", exc, photo_label(entry))
@@ -829,6 +875,35 @@ class DetailScreen(ZoomPane, ScreenBase):
                 f"تاريخ الصورة صار {format_date_ltr(entry.date, entry.time_known)}"
             )
 
+        content_items: list[ft.Control] = [
+            field,
+            ft.Text(source_note, size=11, color=MUTED),
+        ]
+        if source_buttons:
+            content_items.append(
+                ft.Row(
+                    [
+                        ft.Text("أو اقرأه من:", size=11, color=MUTED),
+                        *source_buttons,
+                    ],
+                    spacing=4,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+        content_items.append(
+            ft.Text(
+                "تاريخ بلا ساعة يعني وقتاً مجهولاً، فلا يُعرض وقت."
+                + (
+                    ""
+                    if from_name is not None
+                    else " واسم الملف لا يحمل تاريخاً يُقرأ."
+                ),
+                size=11,
+                color=MUTED,
+            )
+        )
+
         actions: list[ft.Control] = [
             ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
         ]
@@ -842,20 +917,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             modal=True,
             title=ft.Text("تاريخ الصورة"),
             content=ft.Column(
-                [
-                    field,
-                    ft.Text(source_note, size=11, color=MUTED),
-                    ft.Text(
-                        "تاريخ بلا ساعة يعني وقتاً مجهولاً، فلا يُعرض وقت."
-                        + (
-                            ""
-                            if from_name is not None
-                            else " واسم الملف لا يحمل تاريخاً يُقرأ."
-                        ),
-                        size=11,
-                        color=MUTED,
-                    ),
-                ],
+                content_items,
                 tight=True,
                 spacing=10,
             ),
