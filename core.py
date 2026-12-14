@@ -1546,6 +1546,9 @@ class ScanReport:
     # مجلدات موجودة على القرص وتعذّر سردها (لا صلاحية مثلاً): ليست مفقودة،
     # وصورها لا تُعلَن مفقودة، وتُسمّى على الشاشة.
     unreadable_dirs: list[str] = field(default_factory=list)
+    # عناصر (ملفات أو مجلدات) تعذّر فحص وجودها أثناء السرد: ليست مفقودة، وما
+    # تحتها لا يُعلَن مفقوداً، وتُسمّى على الشاشة.
+    unreadable_entries: list[str] = field(default_factory=list)
     # نص واحد يصف ما تُخطّي أثناء الفحص، أو "" إن لم يُتخطَّ شيء. يُعرض في
     # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
     trouble: str = ""
@@ -2850,7 +2853,10 @@ class Library:
     # -- الفحص ------------------------------------------------------------
 
     def _walk(
-        self, lost: list[str] | None = None, unreadable: list[str] | None = None
+        self,
+        lost: list[str] | None = None,
+        unreadable: list[str] | None = None,
+        unreadable_entries: list[str] | None = None,
     ) -> dict[str, Path]:
         """كل ملفات الصور داخل Data، وكل مجلداتها (بما فيها الفارغة).
 
@@ -2885,9 +2891,17 @@ class Library:
                                 and not EDITED_NAME.search(Path(item.name).stem)
                             ):
                                 found[f"{prefix}{item.name}"] = Path(item.path)
-                        except OSError:
-                            # عنصر اختفى بين سرده وقراءته: يُتخطّى وحده،
+                        except OSError as error:
+                            # عنصر تعذّر فحصه (is_file/is_dir): يُتخطّى وحده،
                             # وإسقاط المشي كله من أجله يجعل مكتبة تبدو مفقودة.
+                            # والقاعدة: لا يُعلَن شيء مفقوداً إلا إذا نُظر إليه
+                            # ولم يوجد. عنصر اختفى فعلاً (ENOENT) يُتخطّى
+                            # ويُعلَّم مفقوداً كالمعتاد، وعنصر قائم تعذّر فحصه
+                            # يُسمّى ويبقى على حاله.
+                            if not isinstance(
+                                error, (FileNotFoundError, NotADirectoryError)
+                            ) and unreadable_entries is not None:
+                                unreadable_entries.append(f"{prefix}{item.name}")
                             continue
             except OSError as error:
                 # مجلد تعذّر سرده: يُتخطّى فرعه، فلا تُعلن مكتبة كاملة مفقودة
@@ -3087,8 +3101,9 @@ class Library:
             return report
         lost: list[str] = []
         unreadable: list[str] = []
+        unreadable_entries: list[str] = []
         try:
-            found = self._walk(lost, unreadable)
+            found = self._walk(lost, unreadable, unreadable_entries)
         except OSError:
             self.data_available = False
             return report
@@ -3275,8 +3290,10 @@ class Library:
                     and row["status"] == "ok"
                     # صور مجلد لم يُقرأ ليست مفقودة: الفحص لم ينظر إليها.
                     and not any(
-                        rel_path.startswith(f"{folder}/") for folder in unreadable
+                        rel_path.startswith(f"{folder}/")
+                        for folder in unreadable + unreadable_entries
                     )
+                    and rel_path not in unreadable_entries
                 ]
             )
             if gone:
@@ -3368,6 +3385,17 @@ class Library:
             )
             report.trouble = (report.trouble + "\n" + line).strip()
         report.unreadable_dirs = unreadable
+        if unreadable_entries:
+            # سطر واحد لكل فحص، بعدده وباسم أوله. وآخر الجملة واحد في الحالتين
+            # لأن الفعل المطلوب من الشخص واحد: صلاحيات القراءة ثم إعادة الفحص.
+            line = (
+                f"تعذّر فحص {file_count(len(unreadable_entries))} أثناء سرد"
+                " المكتبة، فبقي على حاله ولم يُعلن مفقوداً:\n\u2066"
+                + unreadable_entries[0]
+                + "\u2069 تأكّد من صلاحيات القراءة ثم أعد الفحص."
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
+        report.unreadable_entries = unreadable_entries
         if report.trouble:
             self.notices.append(report.trouble)
         report.lost_dirs = lost

@@ -126,3 +126,97 @@ def test_three_failing_photos_are_one_line_with_the_count(
     assert "3 صور" in report.trouble, report.trouble
     assert report.failure_name, report.failure_name
     library.close()
+
+
+def _scandir_that_refuses_one_entry(victim: Path, error: OSError):
+    """scandir يرفض فحص عنصر واحد (is_file) ويعيد الباقي كما هو."""
+    real_scandir = os.scandir
+    hits = {"count": 0}
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry = entry
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+        def is_file(self, follow_symlinks=True):
+            if Path(self.path).resolve() == victim:
+                hits["count"] += 1
+                raise error
+            return self._entry.is_file(follow_symlinks=follow_symlinks)
+
+    class Listing:
+        def __init__(self, listing):
+            self._listing = listing
+
+        def __iter__(self):
+            return (Entry(entry) for entry in self._listing)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def scandir(path):
+        listing = real_scandir(path)
+        if Path(path).resolve() == victim.parent.resolve():
+            return Listing(listing)
+        return listing
+
+    return scandir, hits
+
+
+def test_an_entry_that_cannot_be_checked_is_named_and_stays_in_the_library(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """عنصر قائم تعذّر فحصه: يُسمّى، ويبقى على حاله، ولا يُعلَن مفقوداً."""
+    make_image(tmp_path / "Data" / "a" / "one.jpg")
+    make_image(tmp_path / "Data" / "a" / "two.jpg", (200, 40, 40))
+    library = Library(root=tmp_path)
+    assert library.count("ok") == 2
+
+    victim = (tmp_path / "Data" / "a" / "two.jpg").resolve()
+    scandir, hits = _scandir_that_refuses_one_entry(
+        victim, PermissionError(13, "Permission denied", str(victim))
+    )
+    monkeypatch.setattr(core.os, "scandir", scandir)
+    report = library.rescan_from_disk()
+
+    assert hits["count"] == 1, hits
+    assert report.unreadable_entries == ["a/two.jpg"], report.unreadable_entries
+    # القاعدة: لا يُعلَن شيء مفقوداً إلا إذا نُظر إليه ولم يوجد.
+    assert library.count("missing") == 0, "أُعلن مفقوداً عنصر لم يُفحص"
+    assert library.count("ok") == 2
+    # والكلمات التي وافق عليها Main، بحروفها، في سطر واحد.
+    assert "تعذّر فحص ملف واحد أثناء سرد المكتبة" in report.trouble, report.trouble
+    assert "فبقي على حاله ولم يُعلن مفقوداً" in report.trouble, report.trouble
+    assert "تأكّد من صلاحيات القراءة ثم أعد الفحص" in report.trouble, report.trouble
+    assert "a/two.jpg" in report.trouble
+    assert report.trouble.count("تعذّر فحص") == 1
+    library.close()
+
+
+def test_an_entry_that_really_vanished_is_still_marked_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الاختفاء الحقيقي (ENOENT) يبقى كما هو: يُعلَّم مفقوداً، بلا سطر تخطٍّ."""
+    make_image(tmp_path / "Data" / "a" / "one.jpg")
+    make_image(tmp_path / "Data" / "a" / "two.jpg", (200, 40, 40))
+    library = Library(root=tmp_path)
+    assert library.count("ok") == 2
+
+    victim = (tmp_path / "Data" / "a" / "two.jpg").resolve()
+    scandir, hits = _scandir_that_refuses_one_entry(
+        victim, FileNotFoundError(2, "No such file or directory", str(victim))
+    )
+    monkeypatch.setattr(core.os, "scandir", scandir)
+    report = library.rescan_from_disk()
+
+    assert hits["count"] == 1, hits
+    assert report.unreadable_entries == []
+    assert library.count("missing") == 1
+    assert library.count("ok") == 1
+    assert "تعذّر فحص" not in report.trouble, report.trouble
+    library.close()
