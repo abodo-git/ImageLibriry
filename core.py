@@ -2320,11 +2320,18 @@ class Library:
                         self.record_colour_failure(rel_path, error)
                         continue
                 self.clear_colour_failure(rel_path)
-                self.conn.execute(
-                    "UPDATE items SET colour = ? WHERE rel_path = ?",
+                # لا تُكتب بصمة فوق بصمة: الصفّ اختير لأن بصمته غائبة، وقد
+                # تكون كُتبت في أثناء الحساب (قصٌّ أو تدوير أعاد بناء المصغرة
+                # وكتب بصمتها). الكتابة هنا كانت تضع بصمة مصغرة قديمة مكان
+                # الجديدة، فتخرج الصورة من مجموعتها الصحيحة - قيس 86.3 بحدّ
+                # 10.0 - ولا يعيدها شيء لأن الصفّ يقول إن له بصمة.
+                cursor = self.conn.execute(
+                    "UPDATE items SET colour = ?"
+                    " WHERE rel_path = ? AND colour IS NULL",
                     (signature, rel_path),
                 )
-                filled += 1
+                if cursor.rowcount:
+                    filled += 1
                 since_commit += 1
                 self.colour_backfill = (index + 1, total)
                 if (

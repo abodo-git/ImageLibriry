@@ -206,6 +206,57 @@ def test_a_rotation_moves_the_signature_with_the_thumbnail(tmp_path: Path) -> No
         library.close()
 
 
+def test_a_backfill_does_not_overwrite_a_signature_written_meanwhile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """المرور الخلفي يملأ فراغاً ولا يكتب فوق بصمة كُتبت في الأثناء.
+
+    القصّ يعيد بناء المصغرة ويكتب بصمتها. المرور الخلفي كان قد اختار الصفّ
+    لأنه بلا بصمة، ثم كتب بصمة المصغرة القديمة مكانها: الصورة تخرج من
+    مجموعتها الصحيحة (قيس 86.3 بحدّ 10.0) ولا يعيدها شيء، لأن الصفّ يقول إن
+    له بصمة.
+    """
+    blocks_photo(tmp_path, "t", "2026-09-13_101010.jpg")
+    library = Library(root=tmp_path, scan_now=True)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        library.conn.execute("UPDATE items SET colour = NULL")
+        library.conn.commit()
+        assert library.colour_of(entry.rel_path) is None
+
+        import core as core_module
+
+        real = core_module.colour_signature_with_reason
+        state = {"cropped": False}
+
+        def crop_lands_mid_backfill(path, grid=4):
+            signature, error = real(path, grid)
+            if not state["cropped"]:
+                state["cropped"] = True
+                library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+            return signature, error
+
+        monkeypatch.setattr(
+            core_module, "colour_signature_with_reason", crop_lands_mid_backfill
+        )
+        filled = library.fill_missing_colours()
+        monkeypatch.setattr(
+            core_module, "colour_signature_with_reason", real
+        )
+
+        assert state["cropped"] is True, "لم يقع القصّ في أثناء المرور"
+        stored = library.colour_of(entry.rel_path)
+        fresh = colour_signature(
+            library.colour_source_path(entry.rel_path), library.colour_grid()
+        )
+        assert stored is not None and fresh is not None
+        assert stored == fresh, "كتب المرور الخلفي بصمة المصغرة القديمة"
+        assert filled == 0, "عُدّت بصمة لم يكتبها المرور الخلفي"
+    finally:
+        library.close()
+
+
 def test_a_signature_from_the_original_is_dropped_once(tmp_path: Path) -> None:
     """ترقية المكتبة: بصمة من الأصل تُلغى مرة واحدة، لا في كل إقلاع."""
     photo = photo_with_edges(tmp_path)
