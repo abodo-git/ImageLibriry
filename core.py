@@ -2381,10 +2381,19 @@ class Library:
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         """ينسخ الأزواج إلى Data ويسجّلها، ويكتب في التقرير ما جرى لكل ملف."""
+        # صفٌّ ملفه غائب (status='missing') ليس صورة موجودة. الفهرس نفسه يَعِد
+        # بأن الصفّ يبقى ببياناته حتى يعود الملف، والاستيراد هو الطريق الطبيعي
+        # لعودته. عدّه موجوداً كان يجعل الاستيراد يقول «تُخطّي، موجودة بالفعل»
+        # ولا يعيد شيئاً: قيس في مسبار 14:02 - حُذف ملف من Data، فصار الصفّ
+        # missing، ثم أُعيد استيراد مجلده فأضاف 0 وتخطّى 2، والملف ما زال
+        # غائباً. المسار الآخر لعودة الملف (نسخه بيد المستخدم) غير موجود في
+        # التطبيق أصلاً.
+        # ولا يُستبعد المحذوف إلى السلة: ملفه في السلة فعلاً، فهو موجود.
         known = {
             row["content_hash"]
             for row in self.conn.execute(
-                "SELECT content_hash FROM items WHERE content_hash IS NOT NULL"
+                "SELECT content_hash FROM items"
+                " WHERE content_hash IS NOT NULL AND status <> 'missing'"
             )
         }
         total = len(pairs)
@@ -5963,7 +5972,15 @@ class Library:
         المستخدم إلى قص كل صورة عند الإضافة.
         """
         thumb = entry.thumb_path
-        if thumb is not None and thumb.exists():
+        # الصفّ هو المرجع لا حقل الكائن. صورة عاد ملفها إلى Data كان ملف
+        # مصغرتها قد بقي على القرص، بينما الصفّ يقول إنها بلا مصغرة (إعادة
+        # الإدخال تكتب عمود thumb فارغاً). الوثوق بالكائن كان يُرجع الملف بلا
+        # أن يكتب المؤشر، فيبقى الصفّ بلا مصغرة إلى الأبد ويعود الطابور يعرض
+        # الصورة نفسها في كل دفعة: قيس في مسبار 14:03 - صُنعت 2 وبقي thumb
+        # فارغاً، فحلقة «حتى لا تبقى صورة ناقصة» لا تنتهي.
+        pointer_row = self.row(entry.rel_path) if thumb is not None else None
+        points_here = pointer_row is not None and bool(pointer_row["thumb"])
+        if thumb is not None and thumb.exists() and points_here:
             if entry.card_thumb is None or not entry.card_thumb.exists():
                 try:
                     # البصمة الحالية تُمرَّر مع الطلب: لو تغيّرت المصغرة بين
@@ -6044,7 +6061,9 @@ class Library:
                 # الآن. إن كان صاحب التغيير قد كتب مصغرته فهي الصحيحة وتُعاد
                 # كما هي؛ وإلا يُعاد البناء بالإعدادات الجديدة، ولا تُكتب صورة
                 # قديمة فوق صحيحة.
-                if output.exists():
+                # والملف الذي لا يشير إليه الصفّ ليس مصغرة هذه الصورة: تبنّيه
+                # كان يترك الصفّ بلا مؤشر إلى الأبد، والصورة تعود في كل دفعة.
+                if output.exists() and row is not None and row["thumb"]:
                     return output
                 continue
             output.parent.mkdir(parents=True, exist_ok=True)
