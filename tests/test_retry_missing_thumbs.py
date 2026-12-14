@@ -106,3 +106,35 @@ def test_a_permanently_unreadable_photo_ends_the_loop(tmp_path: Path) -> None:
     finally:
         instance.thumbs.stop()
         library.close()
+
+
+def test_the_button_retries_a_photo_that_failed_before(tmp_path: Path) -> None:
+    """الوعد في اسم الزر: صورة فشلت أمس وأُصلحت اليوم تُعاد، لا تُتخطّى.
+
+    `next_missing_thumbs` يستثني كل صفّ له سطر في `thumb_failures`، فلو لم
+    يمسح الزر السجلّ أولاً لكان يمرّ على الصور التي يضغطه المستخدم من أجلها
+    بالضبط. الزر يمسح السجلّ أولاً، وهذا الاختبار يثبت الوعد: فشل، ثم إصلاح،
+    ثم نجاح.
+    """
+    instance, _page, library = make_app(tmp_path, count=1)
+    entry = library.all_entries()[0]
+    path = library.data_dir / entry.rel_path
+    library.conn.execute("UPDATE items SET thumb = NULL, card = NULL")
+    library.conn.commit()
+    for thumb in library.thumbs_dir.rglob("*"):
+        if thumb.is_file():
+            thumb.unlink()
+    try:
+        path.write_bytes(b"not an image at all")
+        instance._retry_missing_thumbs(None)
+        assert library.count_thumb_failures() == 1, library.thumb_failure_map()
+
+        # أُصلحت على القرص منذ أمس
+        make_image(path, (120, 40, 200))
+        instance._retry_missing_thumbs(None)
+
+        assert library.count_thumb_failures() == 0, "الزر تخطّى صورة فشلت قبل"
+        assert library.thumbnail_path_for(entry.rel_path).exists()
+    finally:
+        instance.thumbs.stop()
+        library.close()
