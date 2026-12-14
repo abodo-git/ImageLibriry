@@ -39,7 +39,8 @@ from core import (
 )
 from thumbs import ThumbWorker
 from ui.base import ScreenBase, failure_text, integrity_sentence
-from ui.labels import size_label
+from ui.labels import photo_verb, size_label
+from ui.library import reason_text
 from ui.theme import ACCENT, BORDER, DANGER, MUTED, TEXT
 
 # أقل مدة بين تحديثي عدد إعادة القراءة: العدد يتغيّر مع كل صورة
@@ -295,7 +296,10 @@ class SettingsScreen(ScreenBase):
             return
         status.value = integrity_sentence(report)
         rebuild.visible = bool(
-            report.unmeasured or report.stale_settings or report.orphan_backups
+            report.unmeasured
+            or report.stale_settings
+            or report.orphan_backups
+            or report.no_thumbnail
         )
         self.page.update()
 
@@ -320,9 +324,14 @@ class SettingsScreen(ScreenBase):
                         list(report.unmeasured)
                         + list(report.stale_settings)
                         + list(report.orphan_backups)
+                        # ومصغرة غابت عن القرص: التقرير يسمّيها «بلا مصغرة»
+                        # ويترك زرّه بلا شيء يُصلحها. من ضغط «إعادة بناء
+                        # المصغرات» يريد هذه بالذات.
+                        + list(report.no_thumbnail)
                     )
                 )
                 built = 0
+                failed: list[str] = []
                 for rel_path in targets:
                     entry = self.library.entries.get(rel_path)
                     if entry is None:
@@ -331,20 +340,36 @@ class SettingsScreen(ScreenBase):
                     # صورة، وفشل واحدة (قرص ممتلئ، ملف مقفول) لا يجوز أن
                     # يترك التسعة والتسعين. والعدد يُقال، والفحص بعده يعدّ
                     # ما بقي.
-                    with contextlib.suppress(Exception):
-                        if self.library.rebuild_thumbnail(entry):
-                            built += 1
+                    #
+                    # و«لا يوقف الباقي» ليست «لا يُقال»: كان الفشل يُبتلع
+                    # بصمت، فتقرأ الشاشة «أُعيد بناء 1» بلا اسم ولا سبب،
+                    # وصاحبه لا يعرف أيّ صورة بقيت ولا لماذا. الباني نفسه
+                    # يسجّل السبب في سجلّ فشل المصغرات، فيُقرأ من هناك ولا
+                    # يُكتب كاتب ثانٍ.
+                    try:
+                        made = self.library.rebuild_thumbnail(entry)
+                    except Exception:  # noqa: BLE001 - يُعدّ فشلاً ويُقرأ سببه
+                        made = False
+                    if made:
+                        built += 1
+                    else:
+                        failed.append(rel_path)
+                reasons = self.library.thumb_failure_map() if failed else {}
                 after = self.library.integrity_report()
             except Exception as exc:  # noqa: BLE001 - يُقال السبب لا يُبتلع
                 message = failure_text("إعادة بناء المصغرات", exc)
                 self.on_ui_thread(lambda: self._rebuild_done(None, message, 0))
                 return
-            self.on_ui_thread(lambda: self._rebuild_done(after, "", built))
+            self.on_ui_thread(
+                lambda: self._rebuild_done(after, "", built, failed, reasons)
+            )
 
         self._rebuild_thread = threading.Thread(target=work, daemon=True)
         self._rebuild_thread.start()
 
-    def _rebuild_done(self, report, error: str, built: int) -> None:
+    def _rebuild_done(
+        self, report, error: str, built: int, failed=(), reasons=None
+    ) -> None:
         status, _start, rebuild = self._integrity_controls
         rebuild.disabled = False
         if report is None:
@@ -352,8 +377,23 @@ class SettingsScreen(ScreenBase):
             self.page.update()
             return
         status.value = f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}."
+        if failed:
+            # الاسم والسبب: «تعذّر 1» تترك صاحب المكتبة يفتحها واحدة واحدة.
+            name = Path(failed[0]).name
+            record = (reasons or {}).get(failed[0])
+            reason = reason_text(record) if record else None
+            if reason is None:
+                reason = "السبب غير معروف، وتفاصيله في تلميح البطاقة"
+            status.value = (
+                f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}،"
+                f" و{photo_verb('تعذّر')} {photo_count(len(failed))}:"
+                f" «{name}» — {reason}"
+            )
         rebuild.visible = bool(
-            report.unmeasured or report.stale_settings or report.orphan_backups
+            report.unmeasured
+            or report.stale_settings
+            or report.orphan_backups
+            or report.no_thumbnail
         )
         self.page.update()
 
