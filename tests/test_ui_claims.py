@@ -180,3 +180,25 @@ def test_the_tile_itself_carries_the_mark_not_only_the_tooltip(tmp_path: Path) -
 
     assert "؟" in texts(marked), "العلامة لم تُرسم على البطاقة"
     assert "؟" not in texts(plain), "علامة بلا سبب"
+
+
+def test_the_thumbnail_warning_claims_only_what_the_app_did(tmp_path: Path) -> None:
+    """تحذير المصغرات كان يقول «الصور نفسها سليمة في مكانها» — ادّعاء عن القرص
+    لا يُقاس في شريط. والصادق فعلُ البرنامج: لم يحذف صورة."""
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=True)
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    screen._thumb_failures = {"a/2026-09-01_101010.jpg": "OSError: boom"}
+    try:
+        joined = LibraryScreen._thumb_failure_message(
+            screen._thumb_failures, "تعذّرت قراءة الصورة"
+        )
+        assert "ولم يحذف البرنامج صورة منها" in joined, joined
+        assert "سليمة في مكانها" not in joined, joined
+    finally:
+        library.close()

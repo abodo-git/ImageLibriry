@@ -358,6 +358,26 @@ class LibraryScreen(ScreenBase):
         if restore:
             self._restore_scroll()
 
+    @staticmethod
+    def _thumb_failure_message(failures: dict[str, str], reason: str | None) -> str:
+        """نصّ تحذير فشل المصغرات: يقول فعل البرنامج، لا حال القرص.
+
+        كان ينتهي بـ«الصور نفسها سليمة في مكانها ولم تُحذف»، وهو ادّعاء عن
+        القرص لا يُقاس في شريط تحذير: الصورة قد تكون ذهبت من خارج البرنامج.
+        والمعلوم هنا فعلُ البرنامج: المصغرة فشلت، ولم يحذف صورة — ويُقال ذلك.
+        """
+        if reason is None:
+            head = (
+                f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}."
+                " السبب غير معروف، وتفاصيله في تلميح البطاقة."
+            )
+        else:
+            head = (
+                f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}."
+                f" أول سبب: {reason}."
+            )
+        return head + " ولم يحذف البرنامج صورة منها."
+
     def _build_alerts(self, summary: dict[str, int] | None = None) -> list[ft.Control]:
         """تحذيرات البيانات: مجلد غير متاح، ملفات مفقودة، أو نتيجة ترقية."""
         alerts: list[ft.Control] = []
@@ -413,17 +433,14 @@ class LibraryScreen(ScreenBase):
         failures = getattr(self, "_thumb_failures", {})
         if failures:
             first_path, raw_error = next(iter(failures.items()))
-            reason = reason_text(raw_error)
-            if reason is None:
-                message = (
-                    f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. "
-                    "السبب غير معروف، وتفاصيله في تلميح البطاقة."
-                )
-            else:
-                message = f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. أول سبب: {reason}."
+            message = self._thumb_failure_message(failures, reason_text(raw_error))
             alerts.append(
                 self._alert(
-                    message + " الصور نفسها سليمة في مكانها ولم تُحذف.",
+                    # ما يُعرف هنا فعلُ البرنامج، لا حال القرص: المصغرة فشلت،
+                    # وأما «الصورة سليمة في مكانها» فادّعاء عن القرص لا يُقاس
+                    # في شريط تحذير (وللمكتبة كلها فحصٌ يقول ذلك). والذي جرى
+                    # فعلاً أن البرنامج لم يحذف شيئاً — وهذا ما يُقال.
+                    message + " ولم يحذف البرنامج صورة منها.",
                     bgcolor="#FEF2F2",
                     color="#991B1B",
                     icon=ft.Icons.BROKEN_IMAGE_OUTLINED,
