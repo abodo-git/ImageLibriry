@@ -1572,6 +1572,23 @@ class ScanReport:
 
 
 @dataclass
+class RenameReport:
+    """ما جرى في إعادة تسمية تصنيف: كم صورة انتقلت، وكم كانت منتقلة أصلاً، وما فشل.
+
+    ``already`` ليس تفصيلاً: إعادة تسمية انقطعت في منتصفها تترك صوراً في
+    مسارها الجديد وصفوفها قديمة، فالدورة التالية تجدها منتقلة وتُصحّح صفّها
+    بلا نقل ثانٍ. والعدد يقوله بدل أن يُخفيه.
+    """
+
+    planned: int = 0
+    moved: int = 0
+    already: int = 0
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+
+
+@dataclass
 class IntegrityReport:
     """ما يقوله الفهرس وما يقوله القرص، بلا إصلاح.
 
@@ -1992,6 +2009,8 @@ class Library:
         self._search_ready = False
         # نتيجة آخر فحص، ليقرأها من يعرض للمستخدم ما تُخطّي.
         self.last_scan: ScanReport | None = None
+        # آخر إعادة تسمية تصنيف: تقريرها يُقرأ بعد النداء (كم انتقل، وكم كان منتقلاً)
+        self.last_rename: RenameReport | None = None
 
         self._open()
         self.duplicate_groups = self._load_groups()
@@ -3972,10 +3991,18 @@ class Library:
             return 0
         source = self.data_dir / Path(old)
         target = self.data_dir / Path(target_rel)
-        if not source.is_dir():
+        if source.exists() and target.exists():
+            # دمج مجلدين بلا قرار إنسان يخلط صوراً في تصنيف لم يطلبه أحد.
+            raise UserFacingValueError(
+                f"يوجد مجلدان بالاسمين «{old}» و«{target_rel}»، فلا يُدمجان بلا قرار منك"
+            )
+        if source.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # نقل واحد ذرّي: ينجح أو لا يغيّر شيئاً. وبعده الصور كلها في
+            # المسار الجديد، والمشتقات وصفوف الفهرس ما زالت على القديم.
+            source.rename(target)
+        elif not target.exists():
             raise UserFacingValueError(f"لا يوجد تصنيف اسمه «{old}»")
-        if target.exists():
-            raise UserFacingValueError(f"التصنيف «{target_rel}» موجود بالفعل")
 
         rows = list(
             self.conn.execute(
@@ -3984,75 +4011,83 @@ class Library:
                 (old, old + "/%"),
             )
         )
-        moves = [
-            [
-                row["rel_path"],
-                target_rel + row["rel_path"][len(old) :],
-                row["thumb"],
-                row["card"],
-                row["fit"],
-            ]
-            for row in rows
-        ]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        source.rename(target)
-        moved_files: list[tuple[Path, Path]] = []
-        try:
-            for move in moves:
-                old_rel, new_rel, thumb = move[0], move[1], move[2]
-                if thumb:
-                    old_thumb = self.root / thumb
-                    new_thumb = self.thumbnail_path_for(new_rel)
-                    if old_thumb.exists() and old_thumb != new_thumb:
-                        new_thumb.parent.mkdir(parents=True, exist_ok=True)
-                        old_thumb.rename(new_thumb)
-                        moved_files.append((new_thumb, old_thumb))
-                new_card, new_fit, carried = self._carry_derived(
-                    old_rel, new_rel, move[3], move[4]
+        report = RenameReport(planned=len(rows))
+        moves: list[list[str | None]] = []
+
+        def rename_one(row: object) -> None:
+            """صورة واحدة: يُقرأ القرص والفهرس معاً، ثم يُقرَّر من الحاصل.
+
+            كل خطوة تُقرَّر مما هو على القرص الآن لا مما نواه المحاول السابق:
+            ملف في القديم يُنقل، وملف في الجديد صفّه ما زال قديماً يُصحَّح صفّه
+            وحده، وملف في الاثنين لا يُخمَّن أيّهما.
+            """
+            old_rel = str(row["rel_path"])  # type: ignore[index]
+            new_rel = target_rel + old_rel[len(old) :]
+            file_old = self.data_dir / old_rel
+            file_new = self.data_dir / new_rel
+            if file_new.exists() and file_old.exists():
+                raise UserFacingValueError(
+                    f"الصورة «{Path(old_rel).name}» موجودة في المسارين، فلا يُخمَّن أيّهما"
                 )
-                moved_files.extend(
-                    (carried_to, carried_from)
-                    for carried_from, carried_to in carried
+            if file_new.exists():
+                report.already += 1
+            elif file_old.exists():
+                file_new.parent.mkdir(parents=True, exist_ok=True)
+                file_old.rename(file_new)
+                report.moved += 1
+            else:
+                raise UserFacingValueError(
+                    f"اختفى ملف الصورة «{Path(old_rel).name}» فلم تُنقل"
                 )
-                move[3] = new_card
-                move[4] = new_fit
+
+            thumb_rel = row["thumb"]  # type: ignore[index]
+            new_thumb = self.thumbnail_path_for(new_rel)
+            thumb_after = self._derived_after_move(thumb_rel, new_thumb)
+            new_card, new_fit, _carried = self._carry_derived(
+                old_rel, new_rel, row["card"], row["fit"]  # type: ignore[index]
+            )
             with self.conn:
                 now = datetime.now().isoformat(sep=" ", timespec="seconds")
-                for old_rel, new_rel, thumb, card, fit in moves:
-                    thumb_after = self.thumbnail_path_for(new_rel) if thumb else None
-                    self.conn.execute(
-                        "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
-                        " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
-                        (
-                            new_rel,
-                            folder_of(new_rel),
-                            self._thumb_rel(thumb_after),
-                            card,
-                            fit,
-                            now,
-                            old_rel,
-                        ),
-                    )
-                    self.conn.execute(
-                        "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
-                        (new_rel, old_rel),
-                    )
-        except Exception:
-            for new_file, old_file in reversed(moved_files):
-                # تراجع بعد فشل النقل: كل ملف يُعاد بأفضل جهد، وفشل إعادة
-                # ملف لا يمنع إعادة الباقي ولا يحجب الخطأ الأصلي الذي يُرفع.
-                with contextlib.suppress(OSError):
-                    if new_file.exists():
-                        old_file.parent.mkdir(parents=True, exist_ok=True)
-                        new_file.rename(old_file)
-            # كما فوق: تراجع بأفضل جهد، والخطأ الأصلي يُرفع بعده.
-            with contextlib.suppress(OSError):
-                if target.exists() and not source.exists():
-                    target.rename(source)
-            raise
+                self.conn.execute(
+                    "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
+                    " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
+                    (
+                        new_rel,
+                        folder_of(new_rel),
+                        thumb_after,
+                        new_card,
+                        new_fit,
+                        now,
+                        old_rel,
+                    ),
+                )
+                self.conn.execute(
+                    "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                    (new_rel, old_rel),
+                )
+            moves.append([old_rel, new_rel, thumb_after, new_card, new_fit])
 
+        # العقد في ``run_batch``: صورة واحدة تفشل تُسمّى ويُقال سببها، ويكمل
+        # النقل على الباقي. وكان التراجع الشامل قبلها يترك - لو فشل هو نفسه -
+        # مجلداً باسم جديد وصفوفاً بأسماء قديمة.
+        run = run_batch(rows, rename_one)
+        report.failed = len(run.failures)
+        if run.failures:
+            report.failure = run.failures[0].reason
+            report.failure_name = Path(
+                str(run.failures[0].item["rel_path"])  # type: ignore[index]
+            ).name
+        self.last_rename = report
         self._renamed_paths(old, target_rel, moves)
-        return len(moves)
+        if report.failed:
+            # ما بقي في القديم يُقال بعدد: إعادة التسمية تكمل في المرة التالية
+            # من حيث توقفت، لأن كل خطوة تُقرأ من القرص.
+            raise UserFacingValueError(
+                f"تعذّرت إعادة تسمية {photo_count(report.failed)} من"
+                f" {photo_count(report.planned)}، أوّلها «{report.failure_name}»:"
+                f" {report.failure}. أعد المحاولة لتكمل الباقي"
+            )
+        return report.moved + report.already
 
     def _renamed_paths(
         self,
@@ -4171,6 +4206,28 @@ class Library:
         roots = sorted(path for path in known if "/" not in path)
         return [build(root) for root in roots]
 
+    def _derived_after_move(
+        self, rel_value: str | None, target: Path
+    ) -> str | None:
+        """ملف مشتق بعد نقل صورته: يُنقل إن كان في مكانه القديم، ويُبقى ما انتقل.
+
+        الفرق بين هذا وبين «انقل إن وُجد»: إعادة التسمية قد تكون انقطعت بعد
+        نقل الملف وقبل كتابة الصفّ، فالدورة التالية تجد الملف في مكانه الجديد
+        ولا شيء يقوله لها إنه هو. ترك الصفّ يشير إلى القديم يعني مصغرة تُبنى
+        من جديد بلا سبب، أو بطاقة تُفقد.
+        """
+        if not rel_value:
+            return None
+        old_path = self.root / rel_value
+        if old_path.exists() and old_path != target:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                old_path.rename(target)
+            return self._thumb_rel(target)
+        if target.exists():
+            return self._thumb_rel(target)
+        return None
+
     def _carry_derived(
         self, old_rel: str, new_rel: str, card_rel: str | None, fit_rel: str | None
     ) -> tuple[str | None, str | None, list[tuple[Path, Path]]]:
@@ -4186,8 +4243,14 @@ class Library:
         old_card = (self.root / card_rel) if card_rel else None
         if old_card is not None:
             if not old_card.exists():
-                # عمود يشير إلى ملف غير موجود: يُترك فارغاً ليُبنى من المصغرة
-                new_card = None
+                # عمود يشير إلى ملف غير موجود: يُترك فارغاً ليُبنى من المصغرة.
+                # إلا أن يكون قد انتقل في محاولة سابقة انقطعت بعد النقل وقبل
+                # كتابة الصفّ، فتُتبع البطاقة إلى مكانها الجديد.
+                target_card = card_path_of(self.thumbnail_path_for(new_rel))
+                if target_card is not None and target_card.exists():
+                    new_card = self._thumb_rel(target_card)
+                else:
+                    new_card = None
             else:
                 target = card_path_of(self.thumbnail_path_for(new_rel))
                 if target is not None and target != old_card:
@@ -4197,7 +4260,11 @@ class Library:
                     new_card = self._thumb_rel(target)
         new_fit = fit_rel
         if fit_rel is not None and not (self.root / fit_rel).exists():
-            new_fit = None
+            # كما في البطاقة: المصغرة الكاملة قد تكون انتقلت في محاولة سابقة.
+            if self.fit_thumbnail_path_for(new_rel).exists():
+                new_fit = self._thumb_rel(self.fit_thumbnail_path_for(new_rel))
+            else:
+                new_fit = None
         old_fit = self.fit_thumbnail_path_for(old_rel)
         new_fit_path = self.fit_thumbnail_path_for(new_rel)
         sources: list[Path] = []
