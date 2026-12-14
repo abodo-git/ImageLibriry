@@ -406,8 +406,11 @@ class LibraryScreen(ScreenBase):
             if missing:
                 alerts.append(
                     self._alert(
+                        # «مفقودة» ادّعاء عن القرص، وهو من الفهرس: يُقال معه
+                        # متى فُحص القرص، وإلا قرأ صاحبه خبراً بلا تاريخ.
                         f"ملفاتها مفقودة من Data: {photo_count(missing)}، "
                         "واسمها وتاريخها وقصّتها محفوظة."
+                        f" {self._scan_basis_text()}"
                         " إن كان المجلد قد عاد فحدّث المكتبة ليُقرأ من جديد.",
                         bgcolor="#FFFBEB",
                         color="#92400E",
@@ -799,6 +802,17 @@ class LibraryScreen(ScreenBase):
             return self.UNWITNESSED_MARK
         return None
 
+    def _scan_basis_text(self) -> str:
+        """على أي شيء يستند كل ما يقوله الفهرس عن القرص: وقت آخر فحص.
+
+        واحدة لموضعين: تلميح بطاقة «الكل»، وتحذير الصور المعروفة الغياب.
+        ونصّان يفترقان في وقت واحد يصيران نصوصاً تكذب أحدهما.
+        """
+        scanned = self.library.last_scan_at()
+        if scanned is None:
+            return "القرص لم يُفحص بعد، فما يُقال عنه من الفهرس وحده."
+        return f"آخر فحص للقرص: {format_date_ltr(scanned)}."
+
     def _library_count_tooltip(self, summary: dict[str, int]) -> str:
         """على أي شيء يستند رقم «الكل»: الفهرس، وآخر فحص للقرص.
 
@@ -806,12 +820,7 @@ class LibraryScreen(ScreenBase):
         تبقى معدودة حتى يُفحص. فيُقال مصدره ووقته، بدل رقم يُقرأ «هذا ما في
         مكتبتي» وهو ما في فهرسي آخر مرة فُحص.
         """
-        scanned = self.library.last_scan_at()
-        if scanned is None:
-            basis = "القرص لم يُفحص بعد، فالعدد من الفهرس وحده."
-        else:
-            basis = f"آخر فحص للقرص: {format_date_ltr(scanned)}."
-        lines = [f"في الفهرس: {photo_count(summary['ok'])}.", basis]
+        lines = [f"في الفهرس: {photo_count(summary['ok'])}.", self._scan_basis_text()]
         if summary["missing"]:
             lines.append(f"ومنها معروفة الغياب: {photo_count(summary['missing'])}.")
         return "\n".join(lines)

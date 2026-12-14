@@ -202,3 +202,60 @@ def test_the_thumbnail_warning_claims_only_what_the_app_did(tmp_path: Path) -> N
         assert "سليمة في مكانها" not in joined, joined
     finally:
         library.close()
+
+
+def test_the_missing_files_alert_says_when_the_disk_was_last_checked(
+    tmp_path: Path,
+) -> None:
+    """«ملفاتها مفقودة» ادّعاء عن القرص من الفهرس: يُقال معه وقت الفحص."""
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=True)
+    source.unlink()
+    library.scan()
+    assert library.summary_counts()["missing"] == 1
+
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    screen._thumb_failures = {}
+    screen._event_notices = []
+    screen._events_expanded = False
+    screen.no_thumb_only = False
+    screen.guessed_date_only = False
+    screen.on_ui_thread = lambda work: work()
+    try:
+        texts = " ".join(
+            str(getattr(control, "value", "")) for control in _alert_texts(screen)
+        )
+        assert "مفقودة" in texts
+        assert "آخر فحص للقرص" in texts, texts
+    finally:
+        library.close()
+
+
+def _alert_texts(screen) -> list:
+    """نصوص التحذيرات كما تُبنى فعلاً، بلا صفحة."""
+    import flet as ft
+
+    found: list = []
+
+    def walk(control) -> None:
+        value = getattr(control, "value", None)
+        if isinstance(value, str):
+            found.append(control)
+        for attr in ("content", "controls", "actions", "title", "text"):
+            child = getattr(control, attr, None)
+            if child is None:
+                continue
+            for item in child if isinstance(child, list) else [child]:
+                if not isinstance(item, (str, int, float)) and isinstance(
+                    item, ft.Control
+                ):
+                    walk(item)
+
+    for alert in screen._build_alerts():
+        walk(alert)
+    return found
