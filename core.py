@@ -2792,60 +2792,101 @@ class Library:
             return
 
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
-        imported = 0
-        with self.conn:
-            for rel_path, item in items.items():
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    date = datetime.fromisoformat(str(item["date"]))
-                except (KeyError, ValueError):
-                    date = None
-                name = str(item.get("name") or Path(str(rel_path)).stem)
-                thumb = item.get("thumb")
-                crop = item.get("crop")
-                self.conn.execute(
-                    "INSERT OR REPLACE INTO items("
-                    "rel_path, folder, name, date, thumb, crop, content_hash, size,"
-                    " mtime, status, added_at, updated_at) "
-                    "VALUES(?, ?, ?, ?, ?, ?, NULL, 0, 0, 'ok', ?, ?)",
-                    (
-                        str(rel_path),
-                        folder_of(str(rel_path)),
-                        name,
-                        (date or datetime.fromtimestamp(0)).isoformat(sep=" "),
-                        str(thumb) if thumb else None,
-                        json.dumps(crop) if crop else None,
-                        now,
-                        now,
-                    ),
-                )
-                imported += 1
+        report = ImportReport(planned=len(items))
 
+        def import_one(pair: tuple[str, object]) -> None:
+            """صفّ واحد من library.json: يُستورد، وفشله لا يُسقط الباقي."""
+            rel_path, item = pair
+            if not isinstance(item, dict):
+                return
+            try:
+                date = datetime.fromisoformat(str(item["date"]))
+            except (KeyError, ValueError):
+                date = None
+            name = str(item.get("name") or Path(str(rel_path)).stem)
+            thumb = item.get("thumb")
+            crop = item.get("crop")
+            self.conn.execute(
+                "INSERT OR REPLACE INTO items("
+                "rel_path, folder, name, date, thumb, crop, content_hash, size,"
+                " mtime, status, added_at, updated_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, NULL, 0, 0, 'ok', ?, ?)",
+                (
+                    str(rel_path),
+                    folder_of(str(rel_path)),
+                    name,
+                    (date or datetime.fromtimestamp(0)).isoformat(sep=" "),
+                    str(thumb) if thumb else None,
+                    json.dumps(crop) if crop else None,
+                    now,
+                    now,
+                ),
+            )
+
+        # العقد في ``run_batch``: صفّ واحد غريب في ملف قديم لا يجوز أن يُسقط
+        # بيانات المكتبة كلها. وقبلها كانت الحلقة بلا حارس داخل معاملة واحدة:
+        # التراجع شامل، فالنتيجة «نظيفة» - ولا شيء من بيانات المستخدم القديمة
+        # يُستورد، ولا كلمة تقول لماذا.
+        with self.conn:
+            run = run_batch(list(items.items()), import_one)
+            imported = run.done
+            report.failed = len(run.failures)
+            if run.failures:
+                report.failure = run.failures[0].reason
+                report.failure_name = Path(str(run.failures[0].item[0])).name
+
+            groups_done = 0
+            groups_failed = 0
             for index, group in enumerate(groups, start=1):
                 members = [str(path) for path in group]
                 if len(members) < 2:
                     continue
-                self.conn.execute(
-                    "INSERT INTO duplicate_groups(id) VALUES(?)", (index,)
-                )
-                self.conn.executemany(
-                    "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
-                    "VALUES(?, ?)",
-                    [(index, member) for member in members],
-                )
+                try:
+                    self.conn.execute(
+                        "INSERT OR IGNORE INTO duplicate_groups(id) VALUES(?)", (index,)
+                    )
+                    self.conn.executemany(
+                        "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
+                        "VALUES(?, ?)",
+                        [(index, member) for member in members],
+                    )
+                except sqlite3.Error:
+                    groups_failed += 1
+                    continue
+                groups_done += 1
 
             self._set_meta("legacy_imported", stamp)
             self._set_meta("legacy_items", str(imported))
 
-        # نقل library.json بعد ترحيله: لو تعذّر (مقفول) فالبيانات في الفهرس
-        # بالفعل، وإعادة الترحيل محميّة بعلامة في الفهرس نفسه.
-        with contextlib.suppress(OSError):
+        # نقل library.json بعد ترحيله. وهذا ما لا تغطّيه المعاملة: كتابة
+        # الفهرس نجحت، والملف قد يبقى (مقفول في نافذة أخرى). الكلمة تقول
+        # الحاصل: من قرأ «نُقل» ثم وجد الملف في مكانه لم يقرأ كذباً.
+        moved_aside = True
+        try:
             legacy.replace(legacy.with_name("library.json.migrated"))
-        self.notices.append(
-            f"تم نقل بيانات {photo_count(imported)} من library.json إلى الفهرس، "
-            f"{backup_note}."
-        )
+        except OSError:
+            moved_aside = False
+        said = f"تم نقل بيانات {photo_count(imported)} من library.json إلى الفهرس، {backup_note}."
+        if report.failed:
+            said = (
+                f"استُوردت بيانات {photo_count(imported)} من library.json، وتعذّرت"
+                f" {photo_count(report.failed)}، أوّلها «{report.failure_name}»:"
+                f" {report.failure}. {backup_note}."
+            )
+        if groups_failed:
+            said += " وتعذّرت " + arabic_count(
+                groups_failed,
+                one="مجموعة تكرار واحدة",
+                two="مجموعتا تكرار",
+                few="مجموعات تكرار",
+                many="مجموعة تكرار",
+            ) + "."
+        if not moved_aside:
+            said += (
+                " وبقي ملف library.json في مكانه (مقفول)، ولا يُقرأ مرة أخرى"
+                " إلا إذا أُعيد بناء الفهرس."
+            )
+        self.notices.append(said)
 
     # -- التحميل ----------------------------------------------------------
 
