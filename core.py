@@ -2068,6 +2068,11 @@ def describe_io_error(error: BaseException) -> str:
         return "القرص ممتلئ، فلا مساحة لنسخ الصور"
     if code == errno.EROFS:
         return "القرص للقراءة فقط"
+    # ويندوز يرفع PermissionError لملف مفتوح في برنامج آخر، ورسالة «لا صلاحية
+    # للكتابة في مجلد المكتبة» تُرسل صاحبه إلى صلاحيات مجلد سليم. والفرق في
+    # winerror: 32 مشاركة، و33 قفل.
+    if getattr(error, "winerror", None) in (32, 33):
+        return "الملف مفتوح في برنامج آخر، فلم يُنقل"
     if code in (errno.EACCES, errno.EPERM):
         return "لا صلاحية للكتابة في مجلد المكتبة"
     if code == errno.ENOENT:

@@ -166,7 +166,10 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
     failure_log.record(action, error, name)
     reason = describe_io_error(error)
     code = getattr(error, "errno", None)
-    if code == errno.ENOSPC:
+    if getattr(error, "winerror", None) in (32, 33):
+        # ملف مفتوح في برنامج آخر: الطريق هو إغلاقه، لا تغيير مجلد المكتبة.
+        way_out = " أغلق البرنامج الذي يفتحه ثم أعد المحاولة."
+    elif code == errno.ENOSPC:
         way_out = " فرّغ مساحة ثم أعد المحاولة."
     elif code in (errno.EACCES, errno.EPERM, errno.EROFS):
         way_out = " اختر مجلداً آخر من الإعدادات أو عدّل صلاحيته."
