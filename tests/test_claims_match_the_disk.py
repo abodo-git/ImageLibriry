@@ -146,6 +146,32 @@ def test_purging_one_photo_removes_the_file_from_disk(tmp_path: Path) -> None:
         library.close()
 
 
+def test_a_permanent_delete_leaves_no_derived_file_behind(tmp_path: Path) -> None:
+    """«حُذفت نهائياً»: لا مصغرة ولا بطاقة ولا معاينة تبقى في Thumbnails.
+
+    حذف المصغرة والبطاقة وحدهما كان يترك ملف المعاينة الكاملة بعد كل حذف
+    نهائي: ملف لا صفّ له ولا صورة، ولا طريق للمستخدم إلى حذفه من البرنامج.
+    """
+    library, path = one_photo(tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        library.ensure_fit_thumbnail(entry)
+        stem = library.thumbnail_path_for(entry.rel_path).stem
+        folder = library.thumbnail_path_for(entry.rel_path).parent
+        assert [p.name for p in folder.iterdir() if p.is_file()], "لا ملفات مشتقة"
+
+        library.trash(entry)
+        library.purge(library.trashed_entries()[0])
+
+        left = sorted(p.name for p in folder.glob(f"{stem}*") if p.is_file())
+        assert left == [], f"بقيت ملفات مشتقة بعد الحذف النهائي: {left}"
+        assert not path.exists()
+        assert library.trashed_entries() == []
+    finally:
+        library.close()
+
+
 def test_emptying_the_trash_removes_every_file_it_counted(tmp_path: Path) -> None:
     """«حُذف نهائياً: 3»: ثلاثة ملفات اختفت من القرص، لا ثلاثة صفوف."""
     (tmp_path / "lib").mkdir()

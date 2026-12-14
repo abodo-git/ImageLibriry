@@ -4376,10 +4376,11 @@ class Library:
                 _send2trash(str(target))
             except Exception:  # pragma: no cover - يعتمد على النظام
                 target.unlink(missing_ok=True)
-        if entry.thumb_path is not None and entry.thumb_path.exists():
-            entry.thumb_path.unlink(missing_ok=True)
-        if entry.card_thumb is not None and entry.card_thumb.exists():
-            entry.card_thumb.unlink(missing_ok=True)
+        # كل ملف مشتق يُحذف معها: المصغرة وبطاقتها ونسخهما القديمة بأسماء
+        # البصمة، والمعاينة الكاملة. حذف المصغرة والبطاقة وحدهما كان يترك
+        # ملف المعاينة الكاملة في Thumbnails بعد كل حذف نهائي - ملف لا صفّ له
+        # ولا صورة، ولا طريق للمستخدم إلى حذفه من البرنامج.
+        self._drop_thumbs(entry.rel_path, entry)
         self._delete_previews(entry)
         # يُكتب السجل بعد أن صار الملف في غير مكانه: لا نُعلن حذفاً لم يقع
         self.log_destructive(entry)
