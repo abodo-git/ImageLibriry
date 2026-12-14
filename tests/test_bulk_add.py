@@ -58,6 +58,15 @@ def test_choosing_three_photos_adds_three(tmp_path: Path, monkeypatch) -> None:
         assert picker.kwargs.get("allow_multiple") is True, "المنتقي ما زال يطلب ملفاً واحداً"
         assert library.count("ok") == 3
         assert app._loaded == 3
+        # والعدد ليس بديلاً عن الملفات: صفّ قد يوجد بلا ملف، فتُقاس العاقبة
+        # على القرص - ثلاثة ملفات في Data بأسمائها.
+        on_disk = sorted(
+            path.name
+            for path in (tmp_path / "lib" / "Data").rglob("*.jpg")
+            if path.is_file()
+        )
+        assert len(on_disk) == 3, on_disk
+        assert {entry.path.name for entry in library.all_entries()} == set(on_disk)
     finally:
         app.thumbs.stop()
         library.close()
