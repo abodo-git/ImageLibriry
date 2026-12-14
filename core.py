@@ -2129,6 +2129,8 @@ class Library:
         # تقرير الفهرس التالف: حالة تُقرأ عند كل رسم، لا رسالة في طابور
         # يمحوها أول بناء لشريط التحذيرات.
         self.corrupt_index_notice: str | None = None
+        # نتيجة عدّ خلاف تاريخ الاسم وبيانات الصورة، تُحسب مرة عند الطلب
+        self._date_disagreements: tuple[int, int] | None = None
         # تقدّم حساب بصمات الألوان: (تم، الكل) أثناء العمل، وNone بعده.
         self.colour_backfill: tuple[int, int] | None = None
         # ذاكرة مسارات نتيجة البحث الأخيرة: المسح الكامل يُدفع مرة واحدة،
@@ -6224,6 +6226,37 @@ class Library:
             " ORDER BY date DESC, rel_path ASC"
         )
         return [row["rel_path"] for row in self.conn.execute(sql, tuple(named))]
+
+    def count_date_disagreements(self) -> tuple[int, int]:
+        """كم صورة يخالف تاريخُ اسمها تاريخَ صورتها، من كم صورة لها الاثنان.
+
+        السؤال الذي يقرر أسبقية الاسم على EXIF: إن كان الخلاف نادراً فالأسبقية
+        لا تؤذي، وإن كان شائعاً فهي تكتب تاريخاً خاطئاً على صور كثيرة.
+
+        والمقام ليس كل المكتبة: صورة بلا تاريخ في اسمها أو بلا بيانات في
+        صورتها لا يمكن أن تخالف، فعدّها في المقام يجعل النسبة تبدو أصغر مما
+        هي. ويُقاس على مستوى اليوم لا الثانية: الاسم قد يحمل ساعة، وبيانات
+        الصورة قد تحمل أخرى، والخلاف المقصود هو خلاف اليوم.
+
+        ويفتح كل صورة لها تاريخ في اسمها، فهو ليس للنداء في كل رسم: يُخزَّن
+        نتيجةً في الذاكرة (``_date_disagreements``) لمن يناديه من تلميح أو زرّ.
+        """
+        if self._date_disagreements is not None:
+            return self._date_disagreements
+        considered = 0
+        disagreeing = 0
+        for row in self.conn.execute(
+            "SELECT rel_path, date FROM items"
+            " WHERE status = 'ok' AND date_source = 'name'"
+        ):
+            taken = exif_taken_at(self.data_dir / row["rel_path"])
+            if taken is None:
+                continue
+            considered += 1
+            if str(taken.date()) != row["date"][:10]:
+                disagreeing += 1
+        self._date_disagreements = (disagreeing, considered)
+        return self._date_disagreements
 
     def paths_without_thumbnail(self) -> list[str]:
         """الصور التي لا مصغرة لها على القرص، ومنها ما سُجّل فشله.

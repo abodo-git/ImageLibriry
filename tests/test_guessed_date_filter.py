@@ -132,3 +132,57 @@ def _walk(control) -> list[object]:
             elif child is not None:
                 stack.append(child)
     return found
+
+
+def test_the_disagreement_count_needs_both_dates_and_counts_the_day(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """المقام ليس كل المكتبة: صورة بلا أحد التاريخين لا يمكن أن تخالف.
+
+    ويُقاس على مستوى اليوم: ساعة في الاسم وساعة أخرى في البيانات ليست خلافاً.
+    """
+    from datetime import datetime
+
+    library = make_library(tmp_path, ["name", "name", "name"])
+    try:
+        rels = ["d/IMG_0001.jpg", "d/IMG_0002.jpg", "d/IMG_0003.jpg"]
+        for rel in rels:
+            library.conn.execute(
+                "UPDATE items SET date = '2019-03-04 10:10:10',"
+                " date_source = 'name' WHERE rel_path = ?",
+                (rel,),
+            )
+        library.conn.commit()
+
+        taken = {
+            rels[0]: datetime(2019, 3, 4, 18, 0),   # اليوم نفسه: ليس خلافاً
+            rels[1]: datetime(2017, 1, 1, 9, 0),    # يوم آخر: خلاف
+            rels[2]: None,                          # بلا بيانات: خارج المقام
+        }
+        monkeypatch.setattr(core, "exif_taken_at", lambda path: taken[
+            "d/" + Path(path).name
+        ])
+
+        assert library.count_date_disagreements() == (1, 2)
+
+        # ومخزَّنة: النداء الثاني لا يعيد الفتح
+        calls = {"n": 0}
+        monkeypatch.setattr(
+            core, "exif_taken_at", lambda path: calls.__setitem__("n", calls["n"] + 1)
+        )
+        assert library.count_date_disagreements() == (1, 2)
+        assert calls["n"] == 0, "أُعيد الحساب رغم أنه مخزَّن"
+    finally:
+        library.close()
+
+
+def test_the_chip_tooltip_carries_both_numbers(tmp_path: Path) -> None:
+    library = make_library(tmp_path, ["name", "name"])
+    try:
+        app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+        app.thumbs.stop()
+        note = app._date_disagreement_note()
+        # لا EXIF في الصور المولَّدة: المقام صفر، والجملة تقول ذلك بدل «0 من 0»
+        assert "لا خلاف يمكن قياسه" in note, note
+    finally:
+        library.close()

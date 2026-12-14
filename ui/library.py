@@ -614,6 +614,7 @@ class LibraryScreen(ScreenBase):
                 value=self.guessed_date_only,
                 active_color=PRIMARY,
                 on_change=self._on_toggle_guessed_date,
+                tooltip=self._date_disagreement_note(),
             ),
             self._thumb_fit_control(),
             ft.Switch(
@@ -1422,6 +1423,23 @@ class LibraryScreen(ScreenBase):
 
     def _guessed_date_label(self) -> str:
         return f"تاريخ مخمَّن ({photo_count(len(self._guessed_date_paths()))})"
+
+    def _date_disagreement_note(self) -> str:
+        """كم صورة يخالف تاريخُ اسمها تاريخَ صورتها: الرقم الذي يقرر الأسبقية.
+
+        يُحسب عند بناء الشريحة مرة، ويُخزَّن مع المكتبة، لأن تلميحاً يمشي على
+        الفهرس كله في كل رسم مشكلة جديدة مقابل جواب لا يُحتاج فوراً.
+        """
+        disagreeing, considered = self.library.count_date_disagreements()
+        if not considered:
+            return (
+                "لا صورة لها تاريخ في اسمها وبيانات في صورتها،"
+                " فلا خلاف يمكن قياسه"
+            )
+        return (
+            f"تاريخ الاسم يخالف تاريخ الصورة في {photo_count(disagreeing)}"
+            f" من {photo_count(considered)} لها تاريخ في الاسم وبيانات في الصورة"
+        )
 
     def _guessed_date_paths(self) -> list[str]:
         """الصور التي تاريخها مخمَّن: القاعدة في ``core.GUESSED_DATE_SOURCES``."""
