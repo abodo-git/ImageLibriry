@@ -4927,7 +4927,11 @@ class Library:
             # المصغرة تغيّرت في أثناء البناء: لا تبقى إشارة إلى بطاقة قديمة.
             self._drop_card(entry)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
-        self._fill_colour_from(entry.rel_path, output)
+        # replace=True: هذه المصغرة كُتبت الآن لهذا الصفّ، وأي بصمة قائمة تصف
+        # بكسلات المصغرة السابقة. بدونها كان تدوير صورة أو تسويتها يترك
+        # البصمة القديمة، فتُصنَّف في مجموعة لون الصورة قبل التدوير، ولا
+        # تظهر حيث يبحث عنها.
+        self._fill_colour_from(entry.rel_path, output, replace=True)
         # نجحت المصغرة: لا سبب لبقاء الصورة في قائمة الفشل
         self.conn.execute(
             "DELETE FROM thumb_failures WHERE rel_path = ?", (entry.rel_path,)
