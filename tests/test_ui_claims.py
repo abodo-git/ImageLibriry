@@ -111,3 +111,72 @@ def test_the_library_count_says_what_it_rests_on(tmp_path: Path) -> None:
         assert reopened.last_scan_at() is not None
     finally:
         reopened.close()
+
+
+def test_the_library_count_carries_a_mark_only_when_no_scan_vouches_for_it(
+    tmp_path: Path,
+) -> None:
+    """التلميح لا يُقرأ إلا بيد: الرقم بلا شاهد يحمل علامة على البطاقة."""
+    from datetime import datetime, timedelta
+
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=False)
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    try:
+        assert LibraryScreen._library_count_mark(screen) == LibraryScreen.UNWITNESSED_MARK
+
+        library.scan()
+        assert LibraryScreen._library_count_mark(screen) is None, "فحص الآن يشهد للرقم"
+
+        old = (datetime.now() - timedelta(hours=LibraryScreen.SCAN_WITNESS_HOURS + 1))
+        library._set_meta(library.LAST_SCAN_META, old.isoformat(sep=" ", timespec="seconds"))
+        library.conn.commit()
+        assert (
+            LibraryScreen._library_count_mark(screen) == LibraryScreen.UNWITNESSED_MARK
+        ), "فحص قديم لا يشهد"
+    finally:
+        library.close()
+
+
+def test_the_tile_itself_carries_the_mark_not_only_the_tooltip(tmp_path: Path) -> None:
+    """الوصل: البطاقة تُبنى بالعلامة فعلاً، لا الدالة وحدها."""
+    import flet as ft
+
+    from ui.library import LibraryScreen
+
+    screen = object.__new__(LibraryScreen)
+    screen.active_category = None
+    screen._focus_action = None
+    screen.on_ui_thread = lambda work: work()
+    screen._select_category = lambda _category: None
+
+    marked = screen._category_tile(
+        None, "الكل", 3, ft.Icons.PHOTO_LIBRARY_OUTLINED, tooltip="تلميح", mark="؟"
+    )
+    plain = screen._category_tile(
+        None, "الكل", 3, ft.Icons.PHOTO_LIBRARY_OUTLINED, tooltip="تلميح"
+    )
+
+    def texts(control) -> list[str]:
+        found: list[str] = []
+        value = getattr(control, "value", None)
+        if isinstance(value, str):
+            found.append(value)
+        for attr in ("content", "controls", "actions", "title"):
+            child = getattr(control, attr, None)
+            if child is None:
+                continue
+            for item in child if isinstance(child, list) else [child]:
+                if isinstance(item, str):
+                    found.append(item)
+                else:
+                    found.extend(texts(item))
+        return found
+
+    assert "؟" in texts(marked), "العلامة لم تُرسم على البطاقة"
+    assert "؟" not in texts(plain), "علامة بلا سبب"

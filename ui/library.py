@@ -6,7 +6,7 @@ import contextlib
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -766,6 +766,22 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
+    # عمر الفحص الذي يُعدّ شاهداً على الرقم. يوم واحد: فحص من اليوم يشهد،
+    # وأقدم منه يعني أن القرص قد يكون تغيّر تحت الفهرس بلا أن يعلم أحد.
+    SCAN_WITNESS_HOURS = 24
+    # علامة الرقم الذي لا شاهد له.
+    UNWITNESSED_MARK = "؟"
+
+    def _library_count_mark(self) -> str | None:
+        """علامة على بطاقة «الكل» حين لا يوجد فحص حديث يشهد لرقمها."""
+        scanned = self.library.last_scan_at()
+        if scanned is None:
+            return self.UNWITNESSED_MARK
+        age = datetime.now() - scanned
+        if age > timedelta(hours=self.SCAN_WITNESS_HOURS):
+            return self.UNWITNESSED_MARK
+        return None
+
     def _library_count_tooltip(self, summary: dict[str, int]) -> str:
         """على أي شيء يستند رقم «الكل»: الفهرس، وآخر فحص للقرص.
 
@@ -881,6 +897,7 @@ class LibraryScreen(ScreenBase):
             summary["ok"],
             ft.Icons.PHOTO_LIBRARY_OUTLINED,
             tooltip=self._library_count_tooltip(summary),
+            mark=self._library_count_mark(),
         )
         texts["all"] = self._count_text_of(all_tile)
         tiles: list[ft.Control] = [all_tile]
@@ -1126,6 +1143,7 @@ class LibraryScreen(ScreenBase):
         has_children: bool = False,
         expanded: bool = False,
         tooltip: str | None = None,
+        mark: str | None = None,
     ) -> ft.Container:
         """بطاقة تصنيف في الشجرة: النقر على الاسم يُرشّح، والسهم وحده يفتح ويطوي.
 
@@ -1138,6 +1156,12 @@ class LibraryScreen(ScreenBase):
         """
         selected = self.active_category == category
         count_text = ft.Text(str(count), size=11, color=MUTED, tooltip=tooltip)
+        # علامة صغيرة على البطاقة نفسها حين لا يشهد فحصٌ للرقم: التلميح لا
+        # يُقرأ إلا بيد، والحالة الوحيدة التي تستحق أن تُرى بلا لمس هي رقم
+        # لا سند له. والعلامة على كل بطاقة تصير ضجيجاً في يوم عادي.
+        mark_text = (
+            ft.Text(mark, size=11, color=DANGER, tooltip=tooltip) if mark else None
+        )
         tile = ft.Container(
             border_radius=10,
             bgcolor="#EFF6FF" if selected else None,
@@ -1176,6 +1200,7 @@ class LibraryScreen(ScreenBase):
                         weight=ft.FontWeight.W_600 if selected else None,
                     ),
                     count_text,
+                    *([mark_text] if mark_text is not None else []),
                 ],
                 spacing=4,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
