@@ -939,6 +939,11 @@ class DetailScreen(ZoomPane, ScreenBase):
         if (target or "") == current:
             self._toast("الصورة في هذا التصنيف أصلاً")
             return False
+        # اسم الملف قد يتغيّر إن كان في التصنيف ملف بالاسم نفسه (يُزاد عدّاد)،
+        # والاسم المعروض لا يتغيّر: فيُقارن اسم الملف لا المسار - المسار
+        # يتغيّر في كل نقل لأن التصنيف جزء منه، فالمقارنة به تقول «تغيّر الاسم»
+        # عن كل نقل.
+        before = entry.rel_path
         try:
             self.library.move_to_category(entry, target)
         except Exception as exc:
@@ -947,10 +952,17 @@ class DetailScreen(ZoomPane, ScreenBase):
         self.show_detail(entry)
         # الهدف بالاسم: "التصنيف الجديد" لا تقول أين ذهبت الصورة، وقد يكون
         # اختيار القائمة قد انزلق إلى تصنيف آخر.
-        if target:
-            self._toast(f"نُقلت الصورة إلى «{target}»")
-        else:
-            self._toast("نُقلت الصورة إلى الجذر، بلا تصنيف")
+        said = (
+            f"نُقلت الصورة إلى «{target}»"
+            if target
+            else "نُقلت الصورة إلى الجذر، بلا تصنيف"
+        )
+        if Path(entry.rel_path).name != Path(before).name:
+            said += (
+                f" باسم {isolate_ltr(Path(entry.rel_path).name)}"
+                " لأن الاسم كان مشغولاً"
+            )
+        self._toast(said)
         return True
 
     def _move_dialog(self, entry: Entry) -> None:

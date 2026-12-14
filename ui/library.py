@@ -2022,12 +2022,29 @@ class LibraryScreen(ScreenBase):
     def _move_selection_to(self, target: str) -> str:
         """ينقل المحدد ويعيد سطر نتيجة واحداً: كم نُقل، وكم تعذّر ولماذا."""
         entries = [entry for entry in self.selected.values() if entry.status == "ok"]
-        run = run_batch(entries, lambda entry: self.library.move_to_category(entry, target))
+        renamed: list[str] = []
+
+        def move_one(item: Entry) -> Entry:
+            # اسم الملف قد يتغيّر عند التصادم، والاسم المعروض لا: يُجمع
+            # ليُقال، وإلا صار في التصنيف ملف باسم لا يعرفه المستخدم. ويُقارن
+            # الاسم لا المسار: المسار يتغيّر في كل نقل.
+            before = item.rel_path
+            moved_entry = self.library.move_to_category(item, target)
+            if Path(moved_entry.rel_path).name != Path(before).name:
+                renamed.append(Path(moved_entry.rel_path).name)
+            return moved_entry
+
+        run = run_batch(entries, move_one)
         moved = run.done
         failures = [(failure.item.name, failure.reason) for failure in run.failures]
         self._exit_select_mode()
         self.show_library(restore=False)
         line = f"نُقلت {photo_count(moved)} إلى «{target or 'الجذر'}»"
+        if renamed:
+            line += (
+                f"، منها {photo_count(len(renamed))} باسم آخر لأن الاسم كان"
+                f" مشغولاً، أوّلها {isolate_ltr(renamed[0])}"
+            )
         if failures:
             line += f"، وتعذّرت {photo_count(len(failures))}: {failures[0][0]} — {failures[0][1]}"
         return line
