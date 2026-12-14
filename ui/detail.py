@@ -634,8 +634,13 @@ class DetailScreen(ZoomPane, ScreenBase):
             self.page.update()
             return
         folder = Path(raw.strip('"')).expanduser()
-        if not folder.is_dir():
+        if not folder.exists():
             error.value = f"لا يوجد مجلد بهذا المسار: {folder}"
+            self.page.update()
+            return
+        if not folder.is_dir():
+            # ملف موجود مكتوب في حقل مجلد: يُقال إنه ملف، لا إنه غير موجود.
+            error.value = f"هذا مسار ملف لا مجلد: {folder}"
             self.page.update()
             return
         self.page.pop_dialog()

@@ -2760,7 +2760,9 @@ class LibraryScreen(ScreenBase):
         # اسم لكل واحد منها. والاختيار المفرد يبقى على النموذج كما كان.
         chosen = [Path(item.path) for item in files if item.path]
         if not chosen:
-            self._error("لم يصل مسار الملف. هذه الميزة تعمل في نسخة سطح المكتب.")
+            # لا ندّعي نسخة أخرى من البرنامج: هذا هو البرنامج، ورسالة تقول
+            # «تعمل في نسخة أخرى» تترك القارئ يبحث عن نسخة لا وجود لها.
+            self._error("لم يصل مسار الملف، فلم تُضف صورة. جرّب مرة أخرى.")
             return
         self._add_paths(chosen)
 
@@ -2851,10 +2853,17 @@ class LibraryScreen(ScreenBase):
             for part in raw.splitlines()
             if part.strip()
         ]
-        missing = [path for path in paths if not path.is_file()]
+        missing = [path for path in paths if not path.exists()]
         if missing:
             # الرسالة في الحوار نفسه: إغلاقه على مسار خاطئ يمحو ما كُتب.
             error.value = f"لا يوجد ملف بهذا المسار: {missing[0]}"
+            self.page.update()
+            return
+        folders = [path for path in paths if not path.is_file()]
+        if folders:
+            # مسار موجود لكنه مجلد: «لا يوجد ملف» عنه كذبٌ صغير يُربك من يراه
+            # أمامه على القرص. يُقال ما هو، لا ما ليس موجوداً.
+            error.value = f"هذا مسار مجلد لا صورة: {folders[0]}"
             self.page.update()
             return
         self.page.pop_dialog()

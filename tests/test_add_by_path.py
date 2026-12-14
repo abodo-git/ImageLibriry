@@ -147,3 +147,39 @@ def test_the_example_is_outside_the_field_and_cannot_wrap(
     finally:
         app.thumbs.stop()
         library.close()
+
+
+def test_a_folder_in_the_add_field_says_it_is_a_folder(tmp_path: Path, monkeypatch) -> None:
+    """مسار موجود لكنه مجلد: يُقال إنه مجلد، لا إنه غير موجود."""
+    app, library, page = build(tmp_path, monkeypatch)
+    folder = tmp_path.parent / (tmp_path.name + "-a-folder")
+    folder.mkdir()
+    try:
+        app.open_add_by_path_dialog()
+        field, error = dialog_parts(app)
+        before = len(page.dialogs)
+        field.value = str(folder)
+        app._add_by_path(field, error)
+        assert error is not None
+        assert "مجلد" in error.value and str(folder) in error.value, error.value
+        assert "لا يوجد ملف" not in error.value, error.value
+        assert len(page.dialogs) == before, "الحوار أُغلق على مسار مجلد"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_no_message_claims_a_desktop_version() -> None:
+    """لا رسالة تقول «نسخة سطح المكتب»: هذا هو البرنامج، ولا نسخة أخرى."""
+    from pathlib import Path
+
+    from ui import base as base_module
+
+    ui_dir = Path(base_module.__file__).parent
+    offenders = [
+        f"{path.name}:{number}"
+        for path in sorted(ui_dir.glob("*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "نسخة سطح المكتب" in line
+    ]
+    assert offenders == [], "رسائل تدّعي نسخة سطح المكتب: " + "، ".join(offenders)

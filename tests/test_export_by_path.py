@@ -156,3 +156,27 @@ def _label(button) -> str:
         if isinstance(value, str):
             return value
     return ""
+
+
+def test_a_file_in_the_export_field_says_it_is_a_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """ملف موجود مكتوب في حقل مجلد: يُقال إنه ملف، لا إنه غير موجود."""
+    app, library, page = build(tmp_path, monkeypatch)
+    try:
+        entry = next(iter(library.entries.values()))
+        app.open_export_folder_dialog(entry)
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        field = [
+            control
+            for control in _walk(dialogs[-1])
+            if isinstance(control, ft.TextField)
+        ][0]
+        error = ft.Text("")
+        field.value = str(entry.path)
+        app._export_to_path(entry, field, error)
+        assert "ملف" in error.value and "لا مجلد" in error.value, error.value
+        assert "لا يوجد" not in error.value, error.value
+    finally:
+        app.thumbs.stop()
+        library.close()
