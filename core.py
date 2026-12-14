@@ -2467,6 +2467,23 @@ class Library:
             progress(total, total, "")
     # -- الفهرس -----------------------------------------------------------
 
+    @property
+    def write_version(self) -> int:
+        """كم صفّاً تغيّر منذ فتح المكتبة، مجموعاً على كل اتصال مفتوح.
+
+        مفتاح مخزن محسوب، لا إبطالاً يُنسى: SQLite يعدّ التغييرات بنفسه
+        (``total_changes``)، فكل كتابة من أي مسار ومن أي كود لاحق تُحرّكه -
+        بما فيها كتابتان في الثانية نفسها، وهو ما يفوت مفتاحاً مبنياً على
+        ``updated_at`` بدقة الثانية (قيس في مسبار 13:24).
+
+        ولا يُعتمد على عمود: أي جدول تغيّر يُحرّكه، وهو أوسع من اللازم عن
+        عمد - مخزن يخطئ في الإبطال يخدم رقماً قديماً، ومخزن يُبطل أكثر من
+        اللازم يخسر ثانية من الحساب.
+        """
+        with self._conns_lock:
+            connections = list(self._conns)
+        return sum(connection.total_changes for connection in connections)
+
     def _connect(self) -> sqlite3.Connection:
         """اتصال جديد لنفس الملف، بإعدادات WAL نفسها، مسجّل حتى يُغلق معنا."""
         conn = sqlite3.connect(self.db_file, timeout=self.timeout)
