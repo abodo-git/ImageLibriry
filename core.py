@@ -767,6 +767,58 @@ def format_date_ltr(date: datetime, time_known: bool = True) -> str:
     return _LRM + format_date(date, time_known) + _LRM
 
 
+# الحروف التي تُكتب بأشكال شائعة، ولكل شكل قاعدة. البحث لا يعرف أيّها كتب
+# صاحب الصور، فيُسأل عن الكل: أحمد/احمد، مصطفى/مصطفي، صورة/صوره.
+# الألف تتبدّل في أي موضع (مسألة/مسالة)، والياء والألف المقصورة والهاء
+# والتاء المربوطة في آخر الكلمة وحدها - وإلا صار «بيت» يُبحث عنه ب«بىت»
+# بلا سبب.
+ANY_SPELLING_GROUPS: dict[str, str] = {"ا": "اأإآٱ"}
+FINAL_SPELLING_GROUPS: dict[str, str] = {"ي": "يى", "ه": "هة"}
+SPELLING_VARIANTS_LIMIT = 32
+# التشكيل والتطويل: الفهرسة تُسقط التشكيل، فالبحث عنه يجب أن يُسقطه أيضاً،
+# وإلا صار «صورهٌ» كلمة أخرى.
+ARABIC_MARKS = "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0670\u0640"
+
+
+def spelling_variants(word: str) -> list[str]:
+    """كل الكتابات الشائعة للكلمة، والكلمة كما كُتبت أولاً.
+
+    القائمة تبدأ بالكلمة نفسها، فما كان يُوجد قبل التوسيع يبقى موجوداً بعده:
+    التوسيع يوسّع ولا يُضيّق.
+    """
+    variants = [word]
+    bare = "".join(char for char in word if char not in ARABIC_MARKS)
+    if bare and bare != word:
+        variants.append(bare)
+
+    def grow(forms: str, final_only: bool) -> None:
+        grown: list[str] = []
+        for variant in variants:
+            if variant not in grown:
+                grown.append(variant)
+            positions = (
+                [len(variant) - 1] if final_only else list(range(len(variant)))
+            )
+            for position in positions:
+                if position < 0 or position >= len(variant):
+                    continue
+                if variant[position] not in forms:
+                    continue
+                for target in forms:
+                    candidate = (
+                        variant[:position] + target + variant[position + 1 :]
+                    )
+                    if candidate not in grown:
+                        grown.append(candidate)
+        variants[:] = grown[:SPELLING_VARIANTS_LIMIT]
+
+    for forms in ANY_SPELLING_GROUPS.values():
+        grow(forms, final_only=False)
+    for forms in FINAL_SPELLING_GROUPS.values():
+        grow(forms, final_only=True)
+    return variants
+
+
 def default_name(path: Path, date: datetime) -> str:
     """اسم مقترح للصورة، مبني على اسم الملف إن احتوى على كلمات مفيدة."""
     stem = path.stem
@@ -3949,16 +4001,29 @@ class Library:
             clauses.append(
                 "rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)"
             )
+            # كل كلمة بكل كتاباتها: ("أحمد" OR "احمد") AND ...
             params.append(
-                " AND ".join('"' + word.replace('"', '""') + '"' for word in words)
+                " AND ".join(
+                    "("
+                    + " OR ".join(
+                        '"' + variant.replace('"', '""') + '"'
+                        for variant in spelling_variants(word)
+                    )
+                    + ")"
+                    for word in words
+                )
             )
         else:
             for word in words:
-                clauses.append(
-                    "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
-                    " OR instr(lower(rel_path), ?) > 0)"
-                )
-                params += [word, word, word]
+                variants = spelling_variants(word)
+                parts = []
+                for variant in variants:
+                    parts.append(
+                        "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
+                        " OR instr(lower(rel_path), ?) > 0)"
+                    )
+                    params += [variant, variant, variant]
+                clauses.append("(" + " OR ".join(parts) + ")")
         if exclude:
             clauses.append(
                 "rel_path NOT IN (" + ",".join("?" for _ in exclude) + ")"
