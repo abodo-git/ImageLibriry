@@ -2604,6 +2604,14 @@ class Library:
                 date, time_known = parts
                 date_source = "name"
             rel_path = destination.relative_to(self.data_dir).as_posix()
+            # المسار كان لصورة غائبة: الملف الوافد صورة أخرى، فما يخصّ القديمة
+            # يُصفَّر أولاً. وإن كان المحتوى نفسه (الصورة عادت) فما يخصّها يبقى.
+            row_before = self.row(rel_path)
+            if (
+                row_before is not None
+                and row_before["content_hash"] != (digest or file_hash(destination))
+            ):
+                self._forget_the_old_file(rel_path)
             self._insert_entry(
                 rel_path,
                 default_name(destination, date),
@@ -2618,6 +2626,14 @@ class Library:
                 # يخزّن بصمة من مصدر آخر تفترق 5.1 وسيطاً عن الباقي.
             )
             self.conn.commit()
+            # والذاكرة تتبع الفهرس: الصفّ كُتب للتوّ، والخريطة كانت تحمل نسخة
+            # الصورة القديمة (غائبة، ببصمتها) فتبقى الصورة الجديدة غائبة في
+            # الشاشة حتى أول فحص.
+            row_now = self.row(rel_path)
+            if row_now is not None:
+                dict.__setitem__(
+                    self.entries, rel_path, self.entry_from_row(row_now)
+                )
             if digest is not None:
                 known.add(digest)
             folder_key = folder_of(rel_path)
@@ -5471,6 +5487,37 @@ class Library:
                 f"UPDATE {table} SET rel_path = ? WHERE rel_path = ?",
                 (new_rel_path, old_rel_path),
             )
+
+    def _forget_the_old_file(self, rel_path: str) -> None:
+        """يمحو من صفّ المسار كل ما يخصّ الملف الذي كان فيه، قبل أن يسكنه غيره.
+
+        الصفّ الغائب يُعاد استخدامه حين يصل ملف إلى مساره (المسار مفتاح)، فما
+        يخصّ الملف القديم يبقى على الملف الجديد إن لم يُصفَّر: القص والتدوير
+        يُطبَّقان على بكسل لم يُقصّ، وبطاقة القديمة تُعرض مكانه، وبصمة لونه
+        تجعله نتيجةً في بحث عن لون ليس فيه، وسجلّ فشل المصغرة يحرمه مصغرته إلى
+        الأبد. كلها ادّعاءات عن ملف لم يعد موجوداً (قيس 19:38).
+        """
+        self._drop_thumbs(rel_path, self.entries.get(rel_path))
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        self.conn.execute(
+            "UPDATE items SET crop = NULL, rotate = 0, angle = 0, colour = NULL,"
+            " thumb_stamp = NULL, added_at = ?, updated_at = ? WHERE rel_path = ?",
+            (now, now, rel_path),
+        )
+        for table in ("thumb_failures", "colour_failures"):
+            self.conn.execute(f"DELETE FROM {table} WHERE rel_path = ?", (rel_path,))
+        # وعضوية التكرار مفتاحها المسار: صورة جديدة في المسار ليست نسخة من
+        # صورة قديمة، والمجموعة تُعاد إن كان لها سبب.
+        self.conn.execute(
+            "DELETE FROM duplicate_members WHERE rel_path = ?", (rel_path,)
+        )
+        kept = []
+        for group in self.duplicate_groups:
+            if rel_path in group:
+                group.remove(rel_path)
+            if group:
+                kept.append(group)
+        self.duplicate_groups = kept
 
     def _write_moved_row(
         self,
