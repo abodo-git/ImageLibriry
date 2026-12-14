@@ -104,7 +104,10 @@ def test_delete_moves_to_trash_and_undo_puts_it_back(app) -> None:
     confirm[0].on_click(None)
 
     assert entry.status == "trashed"
-    assert not entry.path.exists()
+    # مفتاح الصفّ صار مساره في السلة، فـentry.path يشير إلى الملف هناك:
+    # المقيس أن الملف خرج من Data، لا أن الكائن لم يعد يشير إليه.
+    assert entry.rel_path.startswith("Trash/")
+    assert not (library.data_dir / "d" / "2026-05-02_101010.jpg").exists()
     assert library.count("trashed") == 1
 
     snack = page.dialogs[-1]
@@ -1636,11 +1639,16 @@ def test_batch_delete_confirms_and_undo_brings_them_back(app) -> None:
 def test_the_empty_state_names_the_duplicate_filter_instead_of_the_search(
     tmp_path: Path,
 ) -> None:
-    """«إخفاء المكرر» يخفي كل ما بقي: الرسالة القديمة كانت تتهم خانة بحث فارغة."""
-    for index in range(2):
-        make_image(
-            tmp_path / "Data" / "d" / f"2026-11-0{index + 1}_090000.jpg", size=(400, 300)
-        )
+    """«إخفاء المكرر» يخفي كل ما بقي: الرسالة القديمة كانت تتهم خانة بحث فارغة.
+
+    الصور في تصنيفين: الأحدث في «b» والأقدم في «a». فتح «a» يُظهر صورةً
+    واحدة، وهي المخفيّة كمكرر، فتكون الشاشة فارغة بسبب فلتر المكرر لا بسبب
+    البحث. (الصياغة الأولى كانت تُلغي الأحدث إلى السلة وتعتمد على بقائه في
+    المجموعة ليُخفي الآخر - وهو العيب نفسه: صورة في السلة تُخفي صورة في
+    المكتبة.)
+    """
+    make_image(tmp_path / "Data" / "b" / "2026-11-02_090000.jpg", size=(400, 300))
+    make_image(tmp_path / "Data" / "a" / "2026-11-01_090000.jpg", size=(400, 300))
     library = Library(root=tmp_path)
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
@@ -1648,10 +1656,8 @@ def test_the_empty_state_names_the_duplicate_filter_instead_of_the_search(
         rels = [entry.rel_path for entry in library.all_entries()]
         library.link_duplicates(rels)
         hidden = library.dedupe_excluded()
-        keeper = next(
-            entry for entry in library.all_entries() if entry.rel_path not in hidden
-        )
-        library.trash(keeper)
+        assert hidden == ["a/2026-11-01_090000.jpg"], hidden
+        instance.active_category = "a"
         instance.hide_duplicates = True
         instance._refresh_list()
 

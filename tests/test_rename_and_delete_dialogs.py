@@ -100,7 +100,8 @@ def test_a_real_delete_says_it_once(tmp_path: Path) -> None:
         assert said["error"] == []
         assert shown == ["library"]
         assert len(undo) == 1
-        assert not entry.path.exists()
-        assert library.row("a/2026-09-01_101010.jpg")["status"] == "trashed"
+        # الملف خرج من Data، ومفتاح الصفّ صار مساره في السلة.
+        assert not (library.data_dir / "a" / "2026-09-01_101010.jpg").exists()
+        assert library.row(entry.rel_path)["status"] == "trashed"
     finally:
         library.close()

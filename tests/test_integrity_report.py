@@ -87,6 +87,7 @@ def test_a_trashed_row_whose_file_is_gone_is_counted(tmp_path: Path) -> None:
     try:
         entry = library.entries["a/2026-09-01_101010.jpg"]
         trashed = library.trash(entry)
+        trashed_rel = entry.rel_path
         assert trashed.exists()
         trashed.unlink()
 
@@ -94,7 +95,7 @@ def test_a_trashed_row_whose_file_is_gone_is_counted(tmp_path: Path) -> None:
 
         assert report.missing_in_trash == ["a/2026-09-01_101010.jpg"]
         assert report.clean is False
-        assert library.row("a/2026-09-01_101010.jpg")["status"] == "trashed"
+        assert library.row(trashed_rel)["status"] == "trashed"
     finally:
         library.close()
 

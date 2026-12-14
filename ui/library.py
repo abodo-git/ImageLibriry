@@ -2452,7 +2452,7 @@ class LibraryScreen(ScreenBase):
             # الاسم على القرص قد يتغيّر إن كان مشغولاً؛ يُجمع ليُقال في نهاية
             # الدفعة، لأن رسالة تقول «استُعيدت» بلا اسم تجعل ملفاً باسم آخر
             # يظهر بلا تفسير.
-            before = item.rel_path
+            before = self.library.data_rel_path(item.rel_path)
             restored = self.library.restore_from_trash(item)
             if restored.rel_path != before:
                 renamed.append(Path(restored.rel_path).name)

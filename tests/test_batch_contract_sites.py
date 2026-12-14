@@ -115,7 +115,12 @@ def test_a_locked_index_on_one_group_does_not_stop_the_next_move(
             row["rel_path"]: row["status"]
             for row in library.conn.execute("SELECT rel_path, status FROM items")
         }
-        assert rows[other_b] == "trashed"
+        # مفتاح الصفّ انتقل مع الملف إلى السلة، فالبحث بالمسار الجديد.
+        trashed_key = next(
+            rel for rel, status in rows.items()
+            if status == "trashed" and rel.endswith(other_b.split("/")[-1])
+        )
+        assert rows[trashed_key] == "trashed"
         assert rows[other_a] == "ok"
         texts = [
             item.content.value for item in page.dialogs if isinstance(item, ft.SnackBar)

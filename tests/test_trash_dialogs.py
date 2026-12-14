@@ -55,7 +55,7 @@ def test_a_failed_restore_says_why_and_leaves_the_photo_in_the_trash(
         assert "القرص ممتلئ" in said["error"][0]
         assert said["toast"] == [], "قيل «تمت استعادة» ولم تُستعد"
         assert not path.exists()
-        assert library.row("a/2026-09-01_101010.jpg")["status"] == "trashed"
+        assert library.row(entry.rel_path)["status"] == "trashed"
     finally:
         library.close()
 
@@ -88,6 +88,6 @@ def test_a_failed_permanent_delete_from_the_trash_says_so(tmp_path: Path) -> Non
         assert screen._apply_purge(entry) is False
         assert said["error"] and "لا صلاحية" in said["error"][0]
         assert said["toast"] == [], "قيل «حُذفت نهائياً» ولم تُحذف"
-        assert library.row("a/2026-09-01_101010.jpg")["status"] == "trashed"
+        assert library.row(entry.rel_path)["status"] == "trashed"
     finally:
         library.close()

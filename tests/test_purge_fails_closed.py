@@ -40,15 +40,16 @@ def make_library(root: Path) -> Library:
 def test_a_purge_that_cannot_delete_changes_nothing(tmp_path: Path) -> None:
     library = make_library(tmp_path / "lib")
     rel = "d/IMG_0000.jpg"
-    library.trash(library.entries[rel])
-    target = library.root / library.row(rel)["trash_path"]
+    entry = library.entries[rel]
+    library.trash(entry)
+    target = library.root / library.row(entry.rel_path)["trash_path"]
     folder = target.parent
     os.chmod(folder, stat.S_IRUSR | stat.S_IXUSR)
     try:
         with pytest.raises(OSError):
-            library.purge(library.entries[rel])
+            library.purge(entry)
 
-        row = library.row(rel)
+        row = library.row(entry.rel_path)
         assert row is not None, "الصفّ اختفى رغم أن الملف لم يُحذف"
         assert row["status"] == "trashed", row["status"]
         assert target.exists(), "الملف اختفى والصفّ بقي: نصف حذف"
@@ -61,11 +62,12 @@ def test_a_purge_that_works_removes_both(tmp_path: Path) -> None:
     """والاتجاه الآخر: الحذف الناجح يزيل الصفّ والملف معاً."""
     library = make_library(tmp_path / "lib")
     rel = "d/IMG_0000.jpg"
-    library.trash(library.entries[rel])
-    target = library.root / library.row(rel)["trash_path"]
+    entry = library.entries[rel]
+    library.trash(entry)
+    target = library.root / library.row(entry.rel_path)["trash_path"]
     try:
-        library.purge(library.entries[rel])
-        assert library.row(rel) is None, "الصفّ بقي بعد حذف ناجح"
+        library.purge(entry)
+        assert library.row(entry.rel_path) is None, "الصفّ بقي بعد حذف ناجح"
         assert not target.exists(), "الملف بقي بعد حذف ناجح"
     finally:
         library.close()

@@ -55,7 +55,9 @@ def test_undo_restores_photos_deleted_while_they_were_outside_the_view(app) -> N
 
     report = library.trash_entries([inside, outside])
     assert report.trashed == 2
-    assert not inside.path.exists() and not outside.path.exists()
+    assert inside.rel_path.startswith("Trash/") and outside.rel_path.startswith("Trash/")
+    for entry in (inside, outside):
+        assert not (library.data_dir / library.data_rel_path(entry.rel_path)).exists()
 
     # التراجع يُضغط بعد أن تغيّر العرض: لا يعتمد على الفلتر النشط
     instance.query = "شيء آخر تماماً"

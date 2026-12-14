@@ -42,7 +42,11 @@ def test_a_failing_group_save_does_not_report_the_move_as_failed(
     moved = library.dedupe_group([keep, other], keep)  # كان يرفع من داخلها
 
     assert moved == 1, moved
-    assert library.entries[other].status == "trashed"
+    # مفتاح الصفّ انتقل مع الملف إلى السلة، فالصورة تُوجد بمسارها الجديد.
+    trashed = [e for e in library.trashed_entries() if e.name == library.entries[keep].name
+               or e.rel_path.endswith(other.split("/")[-1])]
+    assert len(trashed) == 1, [e.rel_path for e in trashed]
+    assert trashed[0].status == "trashed"
     assert library.entries[keep].status == "ok"
     said = [note for note in library.notices if "فهرس التكرار" in note]
     assert said, library.notices

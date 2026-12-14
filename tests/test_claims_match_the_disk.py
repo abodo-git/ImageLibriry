@@ -149,11 +149,15 @@ def test_purging_one_photo_removes_the_file_from_disk(tmp_path: Path) -> None:
 def test_a_file_at_a_trashed_photo_path_is_not_absorbed_into_its_record(
     tmp_path: Path,
 ) -> None:
-    """ملف ظهر في مسار صورة في السلة ليس ملفها: لا يُكتب على سجلها ولا يصمت الفحص.
+    """ملف ظهر في مسار صورة في السلة ليس ملفها: لا يُكتب على سجلها.
 
     كان الفحص يقرأ الملف الجديد ويضع بصمته وحجمه على سجل الصورة التي في السلة،
     ويُسقط مصغرتها، ويترك الصورة الجديدة غير مرئية بلا كلمة. فسجل السلة صار
     يصف صورة أخرى، والاستعادة بعده تُعيد صورة ببصمة ليست لها.
+
+    وبعد أن صار مفتاح الصفّ في السلة هو مسارها في السلة، صار المسار في Data
+    حرّاً: الملف الجديد يُضاف صورةً جديدة، وسجل السلة يبقى كما هو. فالفحص لا
+    يحتاج أن يحجب شيئاً ولا أن يقول إن المسار محجوز.
     """
     library, path = one_photo(tmp_path)
     try:
@@ -161,24 +165,30 @@ def test_a_file_at_a_trashed_photo_path_is_not_absorbed_into_its_record(
         library.ensure_thumbnail(entry)
         before = library.row(entry.rel_path)
         assert before is not None and before["thumb"] is not None
+        original_rel = entry.rel_path
         library.trash(entry)
-        trashed = library.row(entry.rel_path)
-        assert trashed is not None
+        trashed_rel = entry.rel_path
+        trashed = library.row(trashed_rel)
+        assert trashed is not None and trashed["status"] == "trashed"
 
         # صورة أخرى بالاسم نفسه، بحجم مختلف
         make_image(path, color=(200, 20, 20), size=(120, 80))
         library.scan()
 
-        row = library.row(entry.rel_path)
+        row = library.row(trashed_rel)
         assert row is not None and row["status"] == "trashed"
         assert row["content_hash"] == trashed["content_hash"], (
             "سجل صورة السلة كُتب من ملف آخر"
         )
         assert row["thumb"] == trashed["thumb"], "أُسقطت مصغرة صورة السلة"
+        fresh = library.row(original_rel)
+        assert fresh is not None and fresh["status"] == "ok", (
+            "الصورة الجديدة لم تُضف: مسارها ما زال محجوزاً"
+        )
+        assert fresh["content_hash"] != trashed["content_hash"]
         assert library.last_scan is not None
-        trouble = library.last_scan.trouble
-        assert entry.rel_path in trouble, (
-            f"لم يُقل إن الملف محجوز بمسار صورة في السلة: {trouble!r}"
+        assert original_rel not in library.last_scan.trouble, (
+            "يُقال إن المسار محجوز وهو ليس كذلك"
         )
     finally:
         library.close()

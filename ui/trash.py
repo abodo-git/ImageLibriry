@@ -35,7 +35,9 @@ class TrashScreen(ScreenBase):
         # الاسم على القرص قد يتغيّر إن كان مشغولاً، والاسم المعروض لا:
         # فتُقارن المسارات ويُقال الجديد. رسالة تقول الاسم المحفوظ عن ملف
         # اسمه غيره تجعل بطاقتين متطابقتين التسمية وهما ملفان.
-        before = entry.rel_path
+        # الاسم الأصلي يُقرأ من مسار السلة: مفتاح الصفّ هناك، فمقارنة
+        # المسار بعد الاستعادة كانت تقول «كان مشغولاً» في كل استعادة.
+        before = self.library.data_rel_path(entry.rel_path)
         try:
             restored = self.library.restore_from_trash(entry)
         except (OSError, ValueError) as exc:

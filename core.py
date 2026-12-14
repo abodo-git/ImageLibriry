@@ -45,9 +45,9 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NamedTuple, cast
 
 from PIL import Image, ImageOps
@@ -2541,6 +2541,7 @@ class Library:
         # «no such column: folder» قبل أن تصل الترقية إلى إضافته.
         self._ensure_columns()
         conn.executescript(_SCHEMA_REST)
+        self._migrate_trashed_keys()
         self._search_available = self._init_search(conn)
         self._search_ready = (
             self._search_available and self._meta(_SEARCH_META) == "ready"
@@ -2550,6 +2551,46 @@ class Library:
             (str(SCHEMA_VERSION),),
         )
         conn.commit()
+
+    def _migrate_trashed_keys(self) -> None:
+        """ينقل مفتاح كل صفّ في السلة إلى مساره في السلة، مرة واحدة.
+
+        القاعدة التي جاءت من قرار المستخدم: المحذوف ملفه انتقل فعلاً، فمفتاحه
+        ينتقل معه. والصفوف القديمة ما زالت تحتلّ مسارات في Data لا تسكنها، فلا
+        تُضاف صورة جديدة تصل إلى أحدها. الشرط في الاستعلام نفسه يجعل الترحيل
+        مكرّراً بلا ضرر: ما نُقل لا يطابق الشرط في المرة التالية.
+        """
+        rows = list(
+            self.conn.execute(
+                "SELECT rel_path, trash_path FROM items"
+                " WHERE status = 'trashed' AND trash_path IS NOT NULL"
+                " AND rel_path <> trash_path"
+            )
+        )
+        if not rows:
+            return
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        with self.conn:
+            for row in rows:
+                old_rel = row["rel_path"]
+                trash_rel = row["trash_path"]
+                if self.conn.execute(
+                    "SELECT 1 FROM items WHERE rel_path = ?", (trash_rel,)
+                ).fetchone():
+                    # مسار السلة مشغول بصفّ آخر: لا يُخمَّن أيّهما، ويبقى
+                    # الصفّ كما هو. تقرير السلامة يسمّيه.
+                    continue
+                self.conn.execute(
+                    "UPDATE items SET rel_path = ?, folder = ?, updated_at = ?"
+                    " WHERE rel_path = ?",
+                    (trash_rel, folder_of(trash_rel), now, old_rel),
+                )
+                self._carry_failure_records(old_rel, trash_rel)
+        self._dirs = sorted(
+            row[0] for row in self.conn.execute(
+                "SELECT DISTINCT folder FROM items WHERE status = 'ok'"
+            )
+        )
 
     def _drop_connections(self) -> None:
         """يغلق كل اتصال مفتوح: ويندوز لا ينقل ملفاً مفتوحاً."""
@@ -3309,11 +3350,16 @@ class Library:
             date = datetime.fromisoformat(row["date"])
         except ValueError:
             date = datetime.fromtimestamp(0)
+        # مفتاح صفّ في السلة هو مساره في السلة، وملفه هناك: ``path`` يقول
+        # أين الملف فعلاً لا أين كان.
+        trashed_file = row["trash_path"] if row["status"] == "trashed" else None
         return Entry(
             rel_path=row["rel_path"],
             name=row["name"],
             date=date,
-            path=self.data_dir / Path(row["rel_path"]),
+            path=(self.root / trashed_file)
+            if trashed_file
+            else self.data_dir / Path(row["rel_path"]),
             thumb_path=(self.root / thumb) if thumb else None,
             card_thumb=(self.root / row["card"]) if row["card"] else None,
             fit_view=(self.root / row["fit"]) if row["fit"] else None,
@@ -3551,7 +3597,9 @@ class Library:
             if status == "trashed":
                 trash_path = row["trash_path"]
                 if not trash_path or not (self.root / trash_path).exists():
-                    report.missing_in_trash.append(rel_path)
+                    # الاسم الذي يعرفه المستخدم هو مسار الصورة الأصلي، لا
+                    # مسارها داخل السلة.
+                    report.missing_in_trash.append(self.data_rel_path(rel_path))
             elif status == "missing":
                 report.known_missing.append(rel_path)
             elif status == "ok":
@@ -5308,7 +5356,8 @@ class Library:
                 {
                     row["rel_path"]: row["date"]
                     for row in self.conn.execute(
-                        f"SELECT rel_path, date FROM items WHERE rel_path IN ({marks})",
+                        "SELECT rel_path, date FROM items"
+                        f" WHERE status = 'ok' AND rel_path IN ({marks})",
                         chunk,
                     )
                 }
@@ -5405,9 +5454,16 @@ class Library:
         return report
 
     def trash(self, entry: Entry) -> Path:
-        """ينقل ملف الصورة إلى سلة البرنامج (قابلة للاسترجاع) بدل حذفه."""
+        """ينقل ملف الصورة إلى سلة البرنامج، وينقل معه مفتاح الصفّ.
+
+        القاعدة التي تحكم هذا: المفقود يبقى مفتاحه لأن الملف متوقَّع هناك،
+        والمحذوف ينتقل مفتاحه لأن الملف انتقل فعلاً. وكانت الحالتان تُعاملان
+        معاملة واحدة، فبقي صفّ في السلة يحتلّ مساراً في Data لا يسكنه: صورة
+        جديدة تصل إلى ذلك المسار لا تُضاف، ويُقال للمستخدم إن المسار محجوز
+        لصورة في السلة. قيس ذلك قبل التغيير.
+        """
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        relative = Path(entry.rel_path)
+        relative = Path(self.data_rel_path(entry.rel_path))
         target = self.trash_dir / stamp / relative
         counter = 2
         while target.exists():
@@ -5420,11 +5476,48 @@ class Library:
             counter += 1
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(entry.path), str(target))
+        old_rel = entry.rel_path
+        trash_rel = self._thumb_rel(target) or old_rel
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        with self.conn:
+            self.conn.execute(
+                "UPDATE items SET rel_path = ?, folder = ?, status = 'trashed',"
+                " trash_path = ?, updated_at = ? WHERE rel_path = ?",
+                (trash_rel, folder_of(trash_rel), trash_rel, now, old_rel),
+            )
+            # سجلّا الفشل مفتاحهما المسار: يتبعان الصورة إلى السلة، وإلا
+            # بقيا على مسار صار حرّاً وحُرِم ساكنه الجديد من مصغرته.
+            self._carry_failure_records(old_rel, trash_rel)
+            # وعضوية التكرار كذلك: الصورة ما زالت هي، ومفتاحها انتقل.
+            # وفشل هذا الفهرس لا يُفشل النقل: هو مشتقّ من duplicate_groups في
+            # الذاكرة، و``_save_groups`` يعيد كتابته. إسقاط النقل كله من أجله
+            # كان يجعل جدولاً تالفاً يمنع الحذف إلى السلة.
+            with contextlib.suppress(sqlite3.Error):
+                self.conn.execute(
+                    "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                    (trash_rel, old_rel),
+                )
+        for group in self.duplicate_groups:
+            if old_rel in group:
+                group[group.index(old_rel)] = trash_rel
+        dict.pop(self.entries, old_rel, None)
+        entry.rel_path = trash_rel
+        entry.path = target
         entry.status = "trashed"
-        self._stored(entry).status = "trashed"
-        self._touch(entry.rel_path, status="trashed", trash_path=self._thumb_rel(target))
-        self.conn.commit()
+        dict.__setitem__(self.entries, trash_rel, entry)
         return target
+
+    def data_rel_path(self, rel_path: str) -> str:
+        """المسار الأصلي لصورة في السلة: ``Trash/<stamp>/<rel>`` ← ``<rel>``.
+
+        مسار صفّ في السلة هو مساره هناك، فكل ما يخصّ ملفاتها المشتقة (المصغرة
+        والمعاينة) يُحسب من المسار الأصلي: تلك الملفات بُنيت له قبل الحذف.
+        وما ليس في السلة يُعاد كما هو.
+        """
+        parts = PurePosixPath(rel_path).parts
+        if len(parts) >= 3 and parts[0] == self.trash_dir.name:
+            return "/".join(parts[2:])
+        return rel_path
 
     def trashed_entries(self) -> list[Entry]:
         rows = self.conn.execute(
@@ -5448,7 +5541,8 @@ class Library:
         source = self.root / row["trash_path"]
         if not source.exists():
             raise UserFacingValueError("ملف السلة غير موجود")
-        target = self.data_dir / Path(rel_path)
+        # الاسم الأصلي يُقرأ من مسار السلة، لأن مفتاح الصفّ صار هو مسار السلة.
+        target = self.data_dir / Path(self.data_rel_path(rel_path))
         counter = 2
         while target.exists():
             target = target.with_name(f"{target.stem}_{counter}{target.suffix}")
@@ -5503,8 +5597,14 @@ class Library:
         # البصمة، والمعاينة الكاملة. حذف المصغرة والبطاقة وحدهما كان يترك
         # ملف المعاينة الكاملة في Thumbnails بعد كل حذف نهائي - ملف لا صفّ له
         # ولا صورة، ولا طريق للمستخدم إلى حذفه من البرنامج.
-        self._drop_thumbs(entry.rel_path, entry)
-        stale_previews = self._delete_previews(entry)
+        # المصغرة والبطاقة والمعاينة بُنيت للمسار الأصلي قبل الحذف، ومفتاح
+        # صفّ في السلة هو مساره في السلة: تُحسب من الأصل وإلا بقيت ملفات
+        # يتيمة في Thumbnails بعد كل حذف نهائي.
+        data_rel = self.data_rel_path(entry.rel_path)
+        self._drop_thumbs(data_rel, entry)
+        stale_previews = self._delete_previews(
+            replace(entry, rel_path=data_rel) if data_rel != entry.rel_path else entry
+        )
         # يُكتب السجل بعد أن صار الملف في غير مكانه: لا نُعلن حذفاً لم يقع
         self.log_destructive(entry)
         if stale_previews:
