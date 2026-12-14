@@ -4603,7 +4603,6 @@ class Library:
             return existing
         if not entry.path.exists():
             return None
-        output = self.fit_thumbnail_path_for(entry.rel_path)
         for _attempt in range(3):
             # البصمة تُقرأ قبل البناء، كما في المصغرة: قراءتها بعد الكتابة كانت
             # تسجّل إعداداتٍ غيّرها المستخدم في أثناء البناء، فتُعرض صورة القصّ
@@ -4634,6 +4633,10 @@ class Library:
                     full = full.convert("RGB")
             row = self.row(entry.rel_path)
             current = self._thumb_stamp(row) if row is not None else None
+            # الاسم يُحسب الآن لا قبل البناء: صورة نُقلت في أثناء البناء صار
+            # لها اسم معاينة آخر، وكتابتها بالاسم القديم تترك الملف في مكان
+            # وتضع الصفّ يشير إليه من مسار آخر.
+            output = self.fit_thumbnail_path_for(entry.rel_path)
             if stamp is not None and current != stamp:
                 # الإعدادات تغيّرت في أثناء البناء: إن كان صاحب التغيير قد كتب
                 # نسخته فهي الصحيحة وتُعاد، وإلا يُعاد البناء بالجديدة.
@@ -4648,6 +4651,7 @@ class Library:
         # به لا ببصمة الصفّ: لو تُركت البصمة كما هي لقال الصفّ إن نسخة العرض
         # حالية، فلا يعيدها شيء أبداً، وهي بالضبط الصورة القديمة التي تُعرض
         # كأنها الجديدة.  # pragma: no cover
+        output = self.fit_thumbnail_path_for(entry.rel_path)
         output.parent.mkdir(parents=True, exist_ok=True)
         written = self._write_fit_view(entry, full, output, stamp=None)
         self._record_thumb_stamp(entry, stamp)
