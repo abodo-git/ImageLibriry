@@ -425,9 +425,22 @@ class LibraryScreen(ScreenBase):
                 )
         pending_thumbs = summary["pending"]
         if pending_thumbs and summary["ok"]:
+            # «جاري التجهيز» ادّعاء عن العامل لا عن الصور: عدد الصور بلا مصغرة
+            # يبقى صادقاً وهو متوقف، أما «جاري» فلا. فتقول الجملة الحالتين.
+            running = bool(getattr(getattr(self, "thumbs", None), "running", False))
+            if running:
+                said = (
+                    f"جاري تجهيز المصغرات: {photo_verb('بقي')}"
+                    f" {photo_count(pending_thumbs)}."
+                )
+            else:
+                said = (
+                    f"بلا مصغرة: {photo_count(pending_thumbs)}، والتجهيز متوقف."
+                    " أعد بناءها من الإعدادات ← «سلامة المكتبة»."
+                )
             alerts.append(
                 self._alert(
-                    f"جاري تجهيز المصغرات: {photo_verb('بقي')} {photo_count(pending_thumbs)}.",
+                    said,
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.AUTO_AWESOME_OUTLINED,

@@ -259,3 +259,59 @@ def _alert_texts(screen) -> list:
     for alert in screen._build_alerts():
         walk(alert)
     return found
+
+
+def test_the_pending_count_does_not_borrow_from_other_photos(tmp_path: Path) -> None:
+    """الطرح الكلي كان يُنقص عدّ صورة ما زالت تنتظر، ويصل إلى ما تحت الصفر.
+
+    قيس على ثلاث صور: فشلت مصغرتان وحُذفتا نهائياً، فصار التحذير «بقي -1 صورة».
+    """
+    source = tmp_path / "lib" / "Data" / "a"
+    source.mkdir(parents=True, exist_ok=True)
+    for index in (1, 2, 3):
+        Image.new("RGB", (60, 40), (10, 20, 30)).save(source / f"p{index}.jpg")
+    library = Library(root=tmp_path / "lib", scan_now=True)
+    try:
+        for name in ("a/p1.jpg", "a/p2.jpg"):
+            library.record_thumb_failure(name, "OSError: boom")
+        for name in ("a/p1.jpg", "a/p2.jpg"):
+            library.purge(library.entries[name])
+        counts = library.summary_counts()
+        assert counts["pending"] == 1, (counts, "صورة تنتظر مصغرتها ولم تُعدّ")
+        assert counts["pending"] >= 0
+    finally:
+        library.close()
+
+
+def test_the_pending_alert_says_whether_the_worker_is_running(tmp_path: Path) -> None:
+    """«جاري التجهيز» ادّعاء عن العامل: يُقال إذا كان حياً، ويُقال العكس إن توقف."""
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=True)
+
+    class Worker:
+        def __init__(self, running: bool) -> None:
+            self.running = running
+
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    screen._thumb_failures = {}
+    screen._event_notices = []
+    screen._events_expanded = False
+    screen.no_thumb_only = False
+    screen.guessed_date_only = False
+    screen.on_ui_thread = lambda work: work()
+    try:
+        screen.thumbs = Worker(True)
+        live = " ".join(str(c.value) for c in _alert_texts(screen))
+        assert "جاري تجهيز المصغرات" in live, live
+
+        screen.thumbs = Worker(False)
+        stopped = " ".join(str(c.value) for c in _alert_texts(screen))
+        assert "جاري تجهيز" not in stopped, stopped
+        assert "التجهيز متوقف" in stopped, stopped
+    finally:
+        library.close()

@@ -132,6 +132,12 @@ class ThumbWorker:
                 self.on_failed(rel_path, raw, error)
         return False
 
+    @property
+    def running(self) -> bool:
+        """هل الخيط حيّ الآن؟ «جاري التجهيز» ادّعاء عن هذا، لا عن عدد الصور."""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
     def pending(self) -> int:
         with self._lock:
             return len(self._queue)

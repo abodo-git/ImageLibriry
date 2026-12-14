@@ -7268,9 +7268,15 @@ class Library:
 
     # ثابت: صف في thumb_failures يعني صورة بلا مصغرة، لأن نجاح المصغرة يحذف
     # صفّها (ensure_thumbnail). لذلك الطرح يعطي العدد بدقة بمسحين على الفهارس.
+    # «قيد التجهيز» = صور بلا مصغرة وليس لها سجلّ فشل، لكل صورة بمسارها.
+    # وكان الطرح كلياً: عدد الصور بلا مصغرة ناقص عدد سجلّات الفشل كلها. فسجلّ
+    # فشل لصورة حُذفت نهائياً يُنقص عدّ صورة أخرى ما زالت تنتظر، ويزيد السجلّان
+    # العدّ إلى ما تحت الصفر: قيس على مكتبة فيها ثلاث صور، فشلت مصغرتان
+    # وحُذفتا، فصار «بقي -1 صورة» في تحذير الشريط.
     _PENDING_SQL = (
-        "(SELECT COUNT(*) FROM items WHERE status = 'ok' AND thumb IS NULL)"
-        " - (SELECT COUNT(*) FROM thumb_failures)"
+        "(SELECT COUNT(*) FROM items i WHERE i.status = 'ok' AND i.thumb IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM thumb_failures f"
+        " WHERE f.rel_path = i.rel_path))"
     )
 
     def summary_counts(self) -> dict[str, int]:
