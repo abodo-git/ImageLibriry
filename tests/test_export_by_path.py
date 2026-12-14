@@ -190,8 +190,6 @@ def test_an_unwritable_folder_keeps_the_dialog_and_says_why(
     الإغلاق قبل المحاولة كان يفقد المسار المكتوب ويبلّغ برسالة عابرة، وهو
     العطل نفسه الذي أُصلح في المسار الغائب.
     """
-    import os
-
     app, library, page = build(tmp_path, monkeypatch)
     target = tmp_path.parent / (tmp_path.name + "-readonly")
     target.mkdir()
@@ -207,11 +205,15 @@ def test_an_unwritable_folder_keeps_the_dialog_and_says_why(
         error = ft.Text("")
         field.value = str(target)
         before = files_under(target)
-        os.chmod(target, 0o500)
-        try:
-            app._export_to_path(entry, field, error)
-        finally:
-            os.chmod(target, 0o700)
+
+        # الفشل يُوقَع صراحةً بدل الاعتماد على صلاحيات القرص: chmod على
+        # ويندوز لا يمنع إنشاء ملف داخل مجلد، فالاختبار كان يمرّ هناك بلا
+        # فشل أصلاً. الفشل الذي يُقاس هنا هو ما يفعله الحوار حين يفشل التصدير.
+        def refuse(*_args, **_kwargs):
+            raise PermissionError(13, "التصدير ممنوع")
+
+        monkeypatch.setattr(library, "export_entry", refuse)
+        app._export_to_path(entry, field, error)
         assert error.value, "لم يُقل سبب فشل التصدير"
         assert "التصدير" in error.value, error.value
         assert files_under(target) == before, "كُتب ملف في مجلد غير قابل للكتابة"
