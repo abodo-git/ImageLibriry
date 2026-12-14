@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +26,10 @@ from core import Library
 
 ROWS = 3000
 QUERY_BUDGET = 3
-TIME_BUDGET_MS = 30.0
+# الميزانية مقيسة لكل نظام لا موحَّدة: كل صفّ يُقاس بنداء نظام، وويندوز أغلى
+# فيه بستة أضعاف. قيس على مشغّل ويندوز 47.0 مللي (15.7 ميكرو للصفّ) حيث كان
+# لينكس 7.2، فميزانية واحدة كانت ستُسقط ويندوز دائماً أو تمرّر لينكس دائماً.
+TIME_BUDGET_MS = 60.0 if os.name == "nt" else 30.0
 
 
 def make_library(root: Path, rows: int = ROWS) -> Library:
