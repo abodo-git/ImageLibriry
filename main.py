@@ -284,27 +284,43 @@ class ImageLibraryApp(
     # ------------------------------------------------------------------
 
 
+def close_window(page: ft.Page) -> None:
+    """يغلق النافذة من معالج زر.
+
+    ``Window.close`` في Flet دالة غير متزامنة: نداؤها بلا انتظار يبني كائناً
+    ويُسقطه، فلا تُغلق النافذة ولا يُقال شيء. وهذا ما كان يقع في زر «إغلاق»
+    في حوار «البرنامج يعمل بالفعل»: زر لا يفعل ما اسمه. الأمر يُسلَّم إلى
+    الحلقة التي تملكه.
+    """
+    runner = getattr(page, "run_task", None)
+    if runner is not None:
+        runner(page.window.close)
+
+
+def already_running_dialog(page: ft.Page) -> ft.AlertDialog:
+    """حوار النسخة الثانية: يقول السبب، وله زر يُغلق فعلاً."""
+    return ft.AlertDialog(
+        modal=True,
+        title=ft.Text("البرنامج يعمل بالفعل"),
+        content=ft.Text(
+            "هناك نافذة أخرى من مكتبة الصور مفتوحة على هذا المجلد. "
+            "أغلقها أولاً حتى لا يكتب برنامجان في الفهرس نفسه."
+        ),
+        actions=[
+            ft.FilledButton(
+                "إغلاق",
+                on_click=lambda _event: close_window(page),
+            )
+        ],
+    )
+
+
 def main(page: ft.Page) -> None:
     """نقطة الدخول: قفل نسخة واحدة ثم التطبيق."""
     lock = SingleInstance(BASE_DIR / ".imagelib.lock")
     if not lock.acquire():
         page.title = "مكتبة الصور"
-        page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("البرنامج يعمل بالفعل"),
-                content=ft.Text(
-                    "هناك نافذة أخرى من مكتبة الصور مفتوحة على هذا المجلد. "
-                    "أغلقها أولاً حتى لا يكتب برنامجان في الفهرس نفسه."
-                ),
-                actions=[
-                    ft.FilledButton(
-                        "إغلاق",
-                        on_click=lambda _event: page.window.close(),
-                    )
-                ],
-            )
-        )
+        page.show_dialog(already_running_dialog(page))
         return
     app = ImageLibraryApp(page)
     app.instance_lock = lock
