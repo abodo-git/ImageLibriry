@@ -520,14 +520,19 @@ class DetailScreen(ZoomPane, ScreenBase):
             # قبل القياس، فبقيت الصورة ملتصقة بحافة واحدة بعد أن تغيّر العرض.
             self._offset = self._centred_offset()
         else:
-            # من كبّر يبقى على منطقته: الموضع يُقاس بنسبة تغيّر الحجم
+            # من كبّر يبقى على منطقته: الموضع يُقاس بنسبة تغيّر الحجم.
+            # وإن كان الحجم القديم غير معروف (صفر) فالموضع **يبقى** ثم يُقيَّد،
+            # ولا يُصفَّر: التصفير كان يلقي سحب المستخدم لأن قياساً سابقاً لم
+            # يقع بعد. قيس ذلك في بوابة ويندوز: [137.5, -92.8] صارت [0, -92.8]
+            # في تشغيل وسقط الاختبار، ثم مرّ في إعادة إرسال نفس الـcommit.
+            old_width, old_height = old_fit[0], old_fit[1]
             self._offset = [
-                self._offset[0] * (self._fit_size[0] / old_fit[0])
-                if old_fit[0]
-                else 0.0,
-                self._offset[1] * (self._fit_size[1] / old_fit[1])
-                if old_fit[1]
-                else 0.0,
+                self._offset[0] * (self._fit_size[0] / old_width)
+                if old_width
+                else self._offset[0],
+                self._offset[1] * (self._fit_size[1] / old_height)
+                if old_height
+                else self._offset[1],
             ]
         self._clamp_offset()
         self._draw_detail()
