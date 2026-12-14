@@ -111,6 +111,50 @@ def test_no_page_pop_dialog_is_left_in_the_ui() -> None:
     assert not offenders, offenders
 
 
+# موضع واحد مسموح بالاسم: حوار «البرنامج يعمل بالفعل» عند الإقلاع، خارج
+# الشاشات، ولا شيء آخر يُرفع في تلك اللحظة، ولا مكدّس للشاشة بعد. استثناء
+# مكتوب أرخص من مكدّس ثانٍ في main؛ وأي موضع جديد يُسقط هذا الاختبار.
+ALLOWED_SHOW_DIALOG = {
+    ("ui/base.py", "open_dialog"): "المكان الوحيد الذي يفتح حواراً للشاشة",
+    ("ui/base.py", "_toast"): "رسالة عابرة لا تُغلق بـclose_dialog",
+    ("ui/base.py", "_toast_undo"): "رسالة عابرة مع زر تراجع",
+    ("main.py", "main"): "حوار النسخة الثانية عند الإقلاع: خارج الشاشات",
+}
+
+
+def show_dialog_sites() -> set[tuple[str, str]]:
+    """كل موضع ينادي ``show_dialog``، ومعه الدالة التي تحويه."""
+    import ast
+
+    found: set[tuple[str, str]] = set()
+    for path in sorted(ROOT.glob("ui/*.py")) + [ROOT / "main.py"]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for call in ast.walk(node):
+                if (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "show_dialog"
+                ):
+                    # المفتاح بفاصل واحد على الجهازين: لا ``as_posix`` (قاعدة
+                    # المستودع)، ولا شرطة ويندوز تختلف عن لينكس.
+                    where = str(path.relative_to(ROOT)).replace("\\", "/")
+                    found.add((where, node.name))
+    return found
+
+
+def test_only_the_named_places_open_dialogs_directly() -> None:
+    """``page.show_dialog`` مسموح في المواضع المسماة وحدها، لا بالصمت."""
+    unexpected = show_dialog_sites() - set(ALLOWED_SHOW_DIALOG)
+    assert not unexpected, [
+        f"{name}:{where} — افتح الحوار بـopen_dialog" for name, where in unexpected
+    ]
+    # والمواضع المسماة موجودة فعلاً: استثناء لا يشير إلى شيء لا يحرس شيئاً.
+    assert show_dialog_sites() == set(ALLOWED_SHOW_DIALOG)
+
+
 def test_the_import_dialog_closes_itself_and_a_toast_survives(tmp_path: Path) -> None:
     root = tmp_path / "lib"
     (root / "Data").mkdir(parents=True)
