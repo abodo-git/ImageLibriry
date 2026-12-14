@@ -5351,7 +5351,16 @@ class Library:
 
         target = target_dir / entry.path.name
         counter = 2
-        while target.exists() and target != entry.path:
+        # الاسم مشغول في الفهرس كما هو مشغول على القرص: صفٌّ اسمه اسم الهدف -
+        # ملفّه غائب (missing) أو في السلة (trashed) - لا يمنع كتابة ملف، لكنه
+        # يمنع صفّاً ثانياً فيه، فالمسار مفتاح أساسي. والفحص على القرص وحده
+        # كان يترك النقل يرفع UNIQUE constraint failed بعد أن نُقل الملف، فيُعاد
+        # برسالة داخلية لا مخرج فيها، ولا يستطيع صاحب الصورة نقلها إلى ذلك
+        # التصنيف أبداً - والاسم الحرّ موجود بجواره (قيس 19:33).
+        while (
+            target.exists()
+            or self.row(target.relative_to(self.data_dir).as_posix()) is not None
+        ) and target != entry.path:
             target = target_dir / f"{entry.path.stem}_{counter}{entry.path.suffix}"
             counter += 1
 
