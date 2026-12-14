@@ -44,7 +44,7 @@ from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
 from ui.colour_tool import ColourPickFlow, ColourToolView
 from ui.justified import AspectCache, JustifiedRow, pack_rows
-from ui.labels import card_date, photo_verb
+from ui.labels import card_date, files_label, photo_verb
 from ui.theme import (
     ACCENT,
     BORDER,
@@ -126,6 +126,23 @@ def ltr(text: str) -> str:
     كل فاصل كي لا ينزلق اسم يبدأ بأرقام أمام مجلد عربي.
     """
     return isolate_ltr(text)
+
+
+def missing_files_phrase(count: int) -> str:
+    """كم ملفاً غائباً، بصيغة عربية صحيحة وبأرقام لاتينية.
+
+    الملف ليس الصورة: «صورتان غائبتان» تقول إن الصورتين ذهبتا، والمقصود أن
+    ملفَيهما ليسا في مكانهما والفهرس يحتفظ ببياناتهما.
+    """
+    if count == 1:
+        return "ملف واحد غائب"
+    if count == 2:
+        return "ملفان غائبان"
+    # الصيغة من دالة العدّ لا مكتوبة هنا: الفحص في test_arabic_counts يرفض
+    # رقماً ملتصقاً بمعدود في نصّ ظاهر، وهو محقّ.
+    if count <= 10:
+        return f"{files_label(count)} غائبة"
+    return f"{files_label(count)} غائباً"
 
 
 def file_is_there(entry) -> bool:
@@ -1542,7 +1559,26 @@ class LibraryScreen(ScreenBase):
                 f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
                 f"{self._missing_search_note()}"
             )
-        return f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
+        return (
+            f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
+            f"{self._gone_files_note()}"
+        )
+
+    def _gone_files_note(self) -> str:
+        """كم بطاقة معروضة ملفها ليس على القرص: من البطاقات المرسومة وحدها.
+
+        «المعروض: 3 صور» صحيح حرفياً، ويُقرأ «عندي 3 صور» — وبطاقة منها قد
+        تكون لملف ذهب. فيُقال العدد معه، ولا يظهر إلا حين يكون أكبر من صفر:
+        «، منها ملف واحد غائب». والعدّ يقع على ما رُسم، لا على المكتبة كلها:
+        السؤال عن القرص لكل صورة في مكتبة من مئة ألف ثمن بلا فائدة.
+        """
+        entries = getattr(self, "_rendered_entries", None)
+        if not entries:
+            return ""
+        gone = sum(1 for entry in entries if not file_is_there(entry))
+        if not gone:
+            return ""
+        return f"، منها {missing_files_phrase(gone)}"
 
     def _missing_search_note(self) -> str:
         """ما طابق البحث في الصور المعروفة الغياب: البحث لا يمشي عليها.
@@ -1885,6 +1921,11 @@ class LibraryScreen(ScreenBase):
 
     def _fill_grid(self, entries: list[Entry], *, append: bool) -> None:
         """يضع صفحة في المساحة: بطاقات مباشرة، أو صفوفاً مبرَّرة."""
+        # البطاقات المرسومة تُحفظ: سطر العدّ يسأل القرص عنها وحدها، لا عن
+        # المكتبة كلها. رسم صفحة هو اللحظة التي نعرف فيها ما على الشاشة.
+        if not append:
+            self._rendered_entries = []
+        self._rendered_entries.extend(entries)
         if self._thumb_fit() == THUMB_FIT_JUSTIFIED:
             self._append_justified(entries, append=append)
             return

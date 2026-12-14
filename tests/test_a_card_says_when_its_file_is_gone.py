@@ -18,7 +18,7 @@ from PIL import Image
 
 import main as app_module
 from core import Library
-from ui.library import file_is_there
+from ui.library import file_is_there, missing_files_phrase
 
 
 @pytest.fixture(autouse=True)
@@ -127,3 +127,38 @@ def test_the_badge_does_not_hide_the_thumbnail_reason_for_a_present_file(
         assert "ملفها غائب" not in said, said
     finally:
         library.close()
+
+
+def test_the_count_line_says_how_many_shown_files_are_gone(tmp_path: Path) -> None:
+    """«المعروض: 2 صور» تُقرأ «عندي صورتان»؛ فحين يكون ملفها غائباً يُقال."""
+    library = library_with_two(tmp_path)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.thumbs.stop()
+    app._colour_stop.set()
+    try:
+        app.show_library()
+        assert "غائب" not in app.count_text.value, app.count_text.value
+        assert app.count_text.value.startswith("المعروض في «الكل»"), app.count_text.value
+
+        library.entries["a/p1.jpg"].path.unlink()
+        app._refresh_list(update=False)
+        assert app.count_text.value.endswith("، منها ملف واحد غائب"), (
+            app.count_text.value
+        )
+
+        library.entries["a/p2.jpg"].path.unlink()
+        app._refresh_list(update=False)
+        assert app.count_text.value.endswith("، منها ملفان غائبان"), (
+            app.count_text.value
+        )
+    finally:
+        library.close()
+
+
+def test_the_phrase_reads_in_arabic_for_every_count() -> None:
+    assert missing_files_phrase(1) == "ملف واحد غائب"
+    assert missing_files_phrase(2) == "ملفان غائبان"
+    assert missing_files_phrase(3) == "3 ملفات غائبة"
+    assert missing_files_phrase(10) == "10 ملفات غائبة"
+    assert missing_files_phrase(11) == "11 ملفاً غائباً"
