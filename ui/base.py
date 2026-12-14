@@ -153,7 +153,14 @@ def photo_label(entry) -> str:
     return Path(entry.rel_path).name
 
 
-def failure_text(action: str, error: BaseException, name: str = "") -> str:
+def failure_text(
+    action: str,
+    error: BaseException,
+    name: str = "",
+    *,
+    place: str = "مجلد المكتبة",
+    pick_another: str = "من الإعدادات",
+) -> str:
     """رسالة فشل واحدة: ما جرى، ولماذا بلغة المستخدم، وعلى أي صورة.
 
     ``{exc}`` الخام كان يضع نص النظام الإنجليزي داخل جملة عربية
@@ -164,7 +171,7 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
     # والنصّ الخام لمن يقرأه بعد شهور - وهو ما يجعل الجملة العامة قابلة
     # للتشخيص. و``record`` لا يرفع أبداً، فنداؤه هنا آمن.
     failure_log.record(action, error, name)
-    reason = describe_io_error(error)
+    reason = describe_io_error(error, place)
     code = getattr(error, "errno", None)
     if getattr(error, "winerror", None) in (32, 33):
         # ملف مفتوح في برنامج آخر: الطريق هو إغلاقه، لا تغيير مجلد المكتبة.
@@ -172,7 +179,7 @@ def failure_text(action: str, error: BaseException, name: str = "") -> str:
     elif code == errno.ENOSPC:
         way_out = " فرّغ مساحة ثم أعد المحاولة."
     elif code in (errno.EACCES, errno.EPERM, errno.EROFS):
-        way_out = " اختر مجلداً آخر من الإعدادات أو عدّل صلاحيته."
+        way_out = f" اختر مجلداً آخر {pick_another} أو عدّل صلاحيته."
     elif code == errno.ENOENT:
         way_out = " أعد التحديث ليُقرأ ما بقي."
     elif isinstance(error, sqlite3.Error):

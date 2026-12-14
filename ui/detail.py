@@ -736,7 +736,18 @@ class DetailScreen(ZoomPane, ScreenBase):
         try:
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
-            complain(failure_text("التصدير", exc, photo_label(entry)))
+            complain(
+                failure_text(
+                    "التصدير",
+                    exc,
+                    photo_label(entry),
+                    # التصدير يكتب في مجلد اختاره المستخدم في هذا الحوار،
+                    # لا في مجلد المكتبة: الرسالة تسمّي مكان الفشل الصحيح
+                    # وتوجّه إلى الباب الذي يُصلحه.
+                    place="المجلد الذي اخترته" if folder is not None else "مجلد المكتبة",
+                    pick_another="من نافذة التصدير",
+                )
+            )
             return False, ""
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"

@@ -29,11 +29,11 @@
 | `move_to_category` | الملف نفسه انتقل، والقديم غير موجود، والبايتات كما هي | `tests/test_claims_match_the_disk.py` |
 | `rename_category` | الملفات وكل صف انتقلا | `tests/test_category_rename_delete.py` |
 | `.trash` | الملف غادر مكانه | `tests/test_core.py` |
-| `restore_from_trash` | الملف عاد بالاسم نفسه | `tests/test_cancel.py` |
+| `restore_from_trash` | الملف عاد بالاسم نفسه، أو باسم حرّ يُقال حين يكون الاسم محجوزاً في الفهرس | `tests/test_cancel.py`، `tests/test_restore_into_a_remembered_name.py` |
 | `.purge` | الملف غير موجود بعد «نهائيًا» | `tests/test_claims_match_the_disk.py` |
 | `.remove` | الملف باقٍ والصف مخفي | `tests/test_core.py` |
 | `.forget` | الملف باقٍ والصف غير موجود | `tests/test_locked_preview_does_not_block.py` |
-| `export_entry` | EXIF محفوظ والاتجاه مُطبَّق في الملف المكتوب | `tests/test_core.py` |
+| `export_entry` | EXIF محفوظ والاتجاه مُطبَّق في الملف المكتوب، وفشل الكتابة يسمّي المجلد المختار لا مجلد المكتبة، والمجلد المختار لا يُخترع | `tests/test_core.py`، `tests/test_export_failure_names_the_chosen_folder.py` |
 | `export_entries` | الأسماء المكتوبة على القرص + الاسم المكرّر في التقرير | `tests/test_batch_export_says_the_new_name.py` |
 | `link_duplicates` | الصف انتقل إلى السلة، والبقية سليمة | `tests/test_batch_contract_sites.py` |
 | `set_colour_threshold` | القيمة + البصمات لم تُمح + المرشّح يتغيّر بها | `tests/test_threshold_reaches_the_filter.py` |

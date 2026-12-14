@@ -2057,11 +2057,13 @@ class UserFacingValueError(ValueError, UserFacingError):
     """
 
 
-def describe_io_error(error: BaseException) -> str:
+def describe_io_error(error: BaseException, place: str = "مجلد المكتبة") -> str:
     """سبب فشل الكتابة بلغة المستخدم، لا برقم النظام.
 
     القرص الممتلئ هو أكثر سبب يلقاه المستخدم، ورسالة النظام عنه لا تقول له
-    ما يفعل؛ والباقي يُقال باسمه المألوف.
+    ما يفعل؛ والباقي يُقال باسمه المألوف. و``place`` اسم المكان الذي تعذّرت
+    الكتابة فيه: التصدير يكتب في مجلد اختاره المستخدم لا في مجلد المكتبة،
+    وتسمية المكان الخطأ ترسل صاحبه إلى صلاحيات مجلد سليم (قيس 19:49).
     """
     code = getattr(error, "errno", None)
     if code == errno.ENOSPC:
@@ -2074,7 +2076,7 @@ def describe_io_error(error: BaseException) -> str:
     if getattr(error, "winerror", None) in (32, 33):
         return "الملف مفتوح في برنامج آخر، فلم يُنقل"
     if code in (errno.EACCES, errno.EPERM):
-        return "لا صلاحية للكتابة في مجلد المكتبة"
+        return f"لا صلاحية للكتابة في {place}"
     if code == errno.ENOENT:
         return "اختفى الملف أو المجلد في أثناء النسخ"
     if code == errno.ENAMETOOLONG:
@@ -7119,8 +7121,20 @@ class Library:
         suffix = source.suffix.lower()
         if suffix not in EXPORT_FORMATS:
             suffix = ".jpg"
-        directory = Path(folder) if folder is not None else self.edited_dir
-        directory.mkdir(parents=True, exist_ok=True)
+        if folder is None:
+            # مجلد البرنامج: يُنشأ إن لم يكن، فهو ملكه.
+            directory = self.edited_dir
+            directory.mkdir(parents=True, exist_ok=True)
+        else:
+            # مجلد اختاره المستخدم: لا يُخترع. كان `mkdir(parents=True)`
+            # يُعيد إنشاء مجلد حُذف بين كتابة مساره والكتابة فيه، فيُقال
+            # «تم التصدير» عن مجلد لا يعرف صاحبه أنه عاد. والأسوأ: مسار فيه
+            # خطأ إملائي كان يُنشئ شجرة مجلدات كاملة بلا سؤال.
+            directory = Path(folder)
+            if not directory.is_dir():
+                raise FileNotFoundError(
+                    errno.ENOENT, "المجلد غير موجود", str(directory)
+                )
         original = source.resolve()
         candidate = directory / export_file_name(source.stem, suffix)
         counter = 2
