@@ -71,7 +71,10 @@ def test_adding_a_photo_without_a_time_does_not_invent_one(
     library: Library, tmp_path: Path
 ) -> None:
     source = make_image(tmp_path / "incoming.jpg")
-    entry = library.add_image(source, "صورة", datetime(2026, 5, 1), time_known=False)
+    entry = library.add_image(
+        source, "صورة", datetime(2026, 5, 1), time_known=False,
+        date_source="user",
+    )
     assert entry.time_known is False
     assert "000000" not in entry.rel_path
     assert entry.rel_path.endswith("2026-05-01.jpg")

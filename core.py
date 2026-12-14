@@ -1129,11 +1129,21 @@ DATE_SOURCE_META = "backfill_date_source"
 # رُحّل من قبل أن يُسجَّل مصدره. القاعدة واحدة، يقرأها الاستعلام واللوحة معاً،
 # فلا تقول الشريحة «مخمَّن» عن صفّ تقول اللوحة إنه معروف.
 DATE_SOURCE_USER = "user"
+# المصادر الثلاثة التي يقرأها البرنامج بنفسه، بأسماء تُستعمل في الكود بدل
+# نصوص متفرّقة: المنادي الذي يعرف من أين جاء التاريخ يمرّر أحدها.
+DATE_SOURCE_NAME = "name"
+DATE_SOURCE_EXIF = "exif"
+DATE_SOURCE_MTIME = "mtime"
 # كل مصدر يكتبه التطبيق في العمود. مصدر جديد يُضاف هنا أولاً، وإلا سقط في
 # الفرع الأخير من كل قارئ يقرأ العمود وأخبر عن تاريخه بشيء غير صحيح.
 # وtests/test_date_source_readers.py يمنع مقارنة بمصدر لا يعرفه هذا الثابت.
-KNOWN_DATE_SOURCES: tuple[str, ...] = ("name", "exif", "mtime", DATE_SOURCE_USER)
-GUESSED_DATE_SOURCES: tuple[str | None, ...] = (None, "mtime")
+KNOWN_DATE_SOURCES: tuple[str, ...] = (
+    DATE_SOURCE_NAME,
+    DATE_SOURCE_EXIF,
+    DATE_SOURCE_MTIME,
+    DATE_SOURCE_USER,
+)
+GUESSED_DATE_SOURCES: tuple[str | None, ...] = (None, DATE_SOURCE_MTIME)
 UNKNOWN_DATE_SOURCE_NOTE = "لا يُعرف من أين جاء التاريخ الحالي."
 
 
@@ -4432,10 +4442,19 @@ class Library:
         date: datetime,
         category: str | None = None,
         time_known: bool = True,
+        *,
+        date_source: str,
     ) -> Entry:
         """ينسخ الصورة إلى Data (إن كانت خارجها) ويسجّلها في الفهرس.
 
         إذا حُدد تصنيف تُوضع الصورة داخله، وإلا تُوضع في مجلد اليوم.
+
+        و``date_source`` إلزامي بلا افتراضي: الصفّ يقول من أين جاء تاريخه،
+        والمنادي وحده يعرف. وكان مكتوباً ``name`` بحجّة أن اسم الملف يُبنى من
+        هذا التاريخ - وهذا سؤال آخر: بناء الاسم من التاريخ لا يجعل التاريخ
+        مقروءاً من الاسم. فصورة اسمها بلا تاريخ، تاريخها وقت ملفها، كانت
+        تُسجَّل «مقروءاً من الاسم» - واسمها كتبه البرنامج من ذلك التاريخ نفسه،
+        فصار الادّعاء دائرياً.
         """
         source = Path(source).resolve()
         data_root = self.data_dir.resolve()
@@ -4484,9 +4503,7 @@ class Library:
                 size=size,
                 mtime=mtime,
                 time_known=time_known,
-                # الاسم يُكتب من هذا التاريخ نفسه (stem فوق)، فالمصدر name
-                # صادق: الاسم يحمله.
-                date_source="name",
+                date_source=date_source,
             )
             self.conn.commit()
             entry = Entry(

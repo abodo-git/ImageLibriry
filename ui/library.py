@@ -16,6 +16,8 @@ import capture
 import failure_log
 import recorder
 from core import (
+    DATE_SOURCE_MTIME,
+    DATE_SOURCE_NAME,
     CategoryNode,
     ColourTool,
     Entry,
@@ -3121,9 +3123,12 @@ class LibraryScreen(ScreenBase):
             self._toast("هذه الصورة موجودة بالفعل في المكتبة")
             return
         date = parse_timestamp(source.stem)
+        # من أين جاء التاريخ المقترح: الاسم أو وقت الملف. النموذج يمرّره كما
+        # هو، والصورة تُسجَّل بمصدرها لا بمصدر الاسم الذي سيكتبه البرنامج.
+        date_source = DATE_SOURCE_NAME if date is not None else DATE_SOURCE_MTIME
         if date is None:
             date = datetime.fromtimestamp(source.stat().st_mtime)
-        self.show_add_form(source, date)
+        self.show_add_form(source, date, date_source)
 
     def open_add_by_path_dialog(self) -> None:
         """إضافة صور بمساراتها، بلا نافذة اختيار.

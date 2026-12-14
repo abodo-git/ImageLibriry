@@ -8,6 +8,8 @@ from pathlib import Path
 import flet as ft
 
 from core import (
+    DATE_SOURCE_MTIME,
+    DATE_SOURCE_USER,
     default_name,
     describe_io_error,
     has_time_of_day,
@@ -25,7 +27,16 @@ from ui.theme import (
 class AddScreen(ScreenBase):
     """شاشة إضافة صورة جديدة."""
 
-    def show_add_form(self, source: Path, date: datetime) -> None:
+    def show_add_form(
+        self, source: Path, date: datetime, date_source: str
+    ) -> None:
+        """نموذج الإضافة: التاريخ المقترح ومصدره، والمصدر يُمرَّر كما هو.
+
+        و``date_source`` ما عرفه المنادي عن مصدر التاريخ المقترح. فإن عدّل
+        المستخدم الحقل صار المصدر ``user``، وإن قبله بقي كما هو. وكانت الصورة
+        تُسجَّل «مقروءاً من الاسم» دائماً، واسمها يكتبه البرنامج من ذلك التاريخ
+        نفسه - ادّعاء دائري عن مصدر لم يأتِ منه التاريخ.
+        """
         self.pending_source = source
 
         name_field = ft.TextField(
@@ -35,10 +46,17 @@ class AddScreen(ScreenBase):
             filled=True,
             fill_color=CARD,
         )
+        # وقت الملف بديل لا وقت تصوير: يُعرض يومه وحده، فلا يُملأ حقل الوقت
+        # بساعة لم يقرأها البرنامج.
+        prefill = (
+            date.strftime("%Y-%m-%d")
+            if date_source == DATE_SOURCE_MTIME
+            else date.strftime("%Y-%m-%d %H:%M:%S")
+        )
         date_field = ft.TextField(
             label="التاريخ والوقت",
             hint_text="YYYY-MM-DD HH:MM:SS",
-            value=date.strftime("%Y-%m-%d %H:%M:%S"),
+            value=prefill,
             text_align=ft.TextAlign.LEFT,
             border=self._input_border(),
             filled=True,
@@ -65,7 +83,8 @@ class AddScreen(ScreenBase):
             self.show_library()
 
         def save(_event) -> None:
-            parsed = parse_datetime_text(date_field.value or "")
+            typed = (date_field.value or "").strip()
+            parsed = parse_datetime_text(typed)
             if parsed is None:
                 date_field.error = "صيغة غير صحيحة، استخدم YYYY-MM-DD HH:MM:SS"
                 date_field.update()
@@ -76,7 +95,9 @@ class AddScreen(ScreenBase):
                 parsed,
                 category=(None if category_field.value == "__date__" else category_field.value),
                 # بلا ساعة في النص لا ندّعي ساعة: البطاقة تعرض التاريخ وحده
-                time_known=has_time_of_day(date_field.value or ""),
+                time_known=has_time_of_day(typed),
+                # ما في الحقل الآن: ما اقترحه البرنامج، أو ما كتبه المستخدم.
+                date_source=date_source if typed == prefill else DATE_SOURCE_USER,
             )
             # مصغرة تلقائية من منتصف الصورة، ثم القص إن طلبه المستخدم الآن
             thumb_error = ""

@@ -40,7 +40,9 @@ def test_an_added_photo_is_on_disk_inside_the_library(tmp_path: Path) -> None:
     library = Library(root=tmp_path / "lib", scan_now=False)
     source = make_image(tmp_path / "خارج" / "new.jpg")
     try:
-        entry = library.add_image(source, "صورة", datetime(2026, 12, 7, 9, 0, 0))
+        entry = library.add_image(
+            source, "صورة", datetime(2026, 12, 7, 9, 0, 0), date_source="name"
+        )
         assert entry.path.exists()
         assert library.data_dir in entry.path.parents
         assert entry.path.read_bytes() == source.read_bytes()

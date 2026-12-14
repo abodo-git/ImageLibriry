@@ -129,7 +129,12 @@ def test_a_name_this_system_cannot_hold_becomes_an_index_key_only(tmp_path: Path
     root.mkdir()
     library = Library(root=root)
     try:
-        entry = library.add_image(source, "صورة:01*02.jpg", datetime(2026, 8, 6, 10, 10, 10))
+        entry = library.add_image(
+            source,
+            "صورة:01*02.jpg",
+            datetime(2026, 8, 6, 10, 10, 10),
+            date_source="name",
+        )
         # الاسم للعرض والفهرس، لا لاسم الملف
         assert entry.name == "صورة:01*02.jpg"
         assert is_safe_file_name(entry.path.name), entry.path.name

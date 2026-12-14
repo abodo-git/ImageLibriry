@@ -94,7 +94,7 @@ def test_all_screens_build(tmp_path: Path, monkeypatch) -> None:
     app._select_square(None)
     app._select_all(None)
 
-    app.show_add_form(image, datetime(2026, 12, 7, 2, 26, 24))
+    app.show_add_form(image, datetime(2026, 12, 7, 2, 26, 24), "name")
     app._move_dialog(entry)
     app._open_link_dialog(entry)
     app._on_create_category(None)

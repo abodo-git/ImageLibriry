@@ -70,7 +70,7 @@ def calls_without_source(tree: ast.AST) -> list[int]:
 INSERT_SITES = {
     "scan_one": "يقرأ من الاسم أو بيانات الصورة أو وقت الملف، ويُمرّر ما قرأ",
     "import_one": "يقرأ من الاسم أو وقت الملف، ويُمرّر ما قرأ (32cc6e5)",
-    "add_image": "الاسم يُكتب من التاريخ نفسه، فالمصدر name صادق",
+    "add_image": "المصدر إلزامي من المنادي: النموذج يمرّر ما عرفه، وuser إن عدّل المستخدم",
 }
 
 
@@ -154,3 +154,73 @@ def test_the_guard_catches_a_default_and_a_bare_call() -> None:
     ]
     assert offenders == ["_insert_entry"], offenders
     assert len(calls_without_source(tree)) == 1, "النداء العاري لم يُمسك"
+
+
+# ---------------------------------------------------------------------------
+# الشكل الثاني للإدخال: نصّ SQL يكتب في items مباشرة.
+#
+# الحارس أعلاه يمسك النداءات على ``_insert_entry`` وحدها. فإدخال مكتوب بنصّ
+# SQL لا يراه، ولو كتب عمود المصدر بقيمة من عنده. وهذا سؤال يُسأل عنه المسار
+# الجديد (add.py): هل الحارس يشمله؟ يشمله لأنه يمرّ بـ``add_image``، لكن
+# الشكل الآخر كان خارج نظره.
+# ---------------------------------------------------------------------------
+
+# كل نصّ SQL يُدخل في items، والدالة التي تملكه (أبعد دالة تحيط، لا أقربها:
+# ``import_one`` اسم يتكرّر في مسارين، فنُسب النصّ إلى الطريقة التي كتبته).
+RAW_INSERT_SITES = {
+    "_insert_entry": "الكاتب الواحد لصفّ جديد: يمرّر المصدر صريحاً، ويحرسه الفحص أعلاه",
+    "_migrate_legacy": "ترقية من library.json: المصدر غير معروف فيُترك NULL عمداً",
+}
+
+
+def _outermost_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST | None:
+    """أبعد دالة تحيط بالعقدة: صاحب النصّ، لا المساعد الداخلي."""
+    owner: ast.AST | None = parents.get(node)
+    outermost: ast.AST | None = None
+    while owner is not None:
+        if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            outermost = owner
+        owner = parents.get(owner)
+    return outermost
+
+
+def raw_item_inserts(tree: ast.AST) -> list[tuple[str, int]]:
+    """(اسم الدالة المالكة، السطر) لكل نصّ SQL يُدخل في جدول items."""
+    parents = enclosing_functions(tree)
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        text = " ".join(node.value.upper().split())
+        if "ITEMS_FTS" in text or "INTO ITEMS" not in text:
+            continue
+        if not text.split("INTO ITEMS", 1)[1].startswith(("(", " (")):
+            continue
+        owner = _outermost_function(node, parents)
+        found.append((getattr(owner, "name", "<module>"), node.lineno))
+    return found
+
+
+def test_every_raw_insert_into_items_has_a_written_verdict() -> None:
+    """نصّ SQL جديد يكتب في items بلا حكم يُسقط الفحص."""
+    tree = ast.parse(CORE.read_text(encoding="utf-8"))
+    found = {name for name, _line in raw_item_inserts(tree)}
+    assert found == set(RAW_INSERT_SITES), (
+        f"مواضع إدخال بنصّ SQL بلا حكم: {sorted(found - set(RAW_INSERT_SITES))}،"
+        f" وأحكام لمواضع لم تبقَ: {sorted(set(RAW_INSERT_SITES) - found)}"
+    )
+
+
+def test_the_raw_guard_sees_a_new_insert_and_ignores_the_search_table() -> None:
+    """حارس لا يفشل أبداً ليس حارساً: الشكل يُمسك، وفهرس البحث ليس إدخالاً."""
+    source = (
+        "class X:\n"
+        "    def somewhere(self):\n"
+        "        def helper():\n"
+        "            self.conn.execute('INSERT INTO items(rel_path) VALUES(?)')\n"
+        "        helper()\n"
+        "    def search(self):\n"
+        "        self.conn.execute('INSERT INTO items_fts(rowid) VALUES(?)')\n"
+    )
+    found = raw_item_inserts(ast.parse(source))
+    assert found == [("somewhere", 4)], found

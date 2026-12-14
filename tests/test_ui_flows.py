@@ -633,7 +633,7 @@ def test_a_photo_added_without_a_thumbnail_says_so_and_records_it(
 
         monkeypatch.setattr(library, "ensure_thumbnail", full_disk)
         instance.show_add_form(
-            source, __import__("datetime").datetime(2026, 9, 2, 10, 10, 10)
+            source, __import__("datetime").datetime(2026, 9, 2, 10, 10, 10), "name"
         )
         controls = instance.root.content.content.controls
         column = controls[1].content.controls[1]
@@ -666,7 +666,11 @@ def test_the_add_form_can_go_straight_to_the_crop(tmp_path: Path) -> None:
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
-        instance.show_add_form(source, __import__("datetime").datetime(2026, 9, 2, 10, 10, 10))
+        instance.show_add_form(
+            source,
+            __import__("datetime").datetime(2026, 9, 2, 10, 10, 10),
+            "name",
+        )
         controls = instance.root.content.content.controls
         column = controls[1].content.controls[1]
         checkbox = [c for c in column.controls if isinstance(c, ft.Checkbox)][0]
@@ -1125,7 +1129,7 @@ def test_no_screen_stretches_a_wrapping_row(tmp_path: Path) -> None:
         instance.show_crop(entry, return_to_detail=False)
         assert _expanding_children_in_wrapping_rows(instance.root.content) == []
 
-        instance.show_add_form(entry.path, entry.date)
+        instance.show_add_form(entry.path, entry.date, entry.date_source or "name")
         assert _expanding_children_in_wrapping_rows(instance.root.content) == []
     finally:
         instance.thumbs.stop()

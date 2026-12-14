@@ -42,7 +42,7 @@ def test_the_add_form_does_not_block_deleting_the_photo_it_shows(tmp_path: Path)
     page = FakePage()
     instance = ImageLibraryApp(page, library=library, auto_scan=False)
     try:
-        instance.show_add_form(photo, datetime(2026, 5, 1, 10, 10, 10))
+        instance.show_add_form(photo, datetime(2026, 5, 1, 10, 10, 10), "name")
         _move_then_delete(photo)
         assert not photo.exists()
     finally:

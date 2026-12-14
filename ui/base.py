@@ -669,7 +669,9 @@ class ScreenBase:
     def _open_link_dialog(self, entry: Entry) -> None:
         raise NotImplementedError
 
-    def show_add_form(self, source: Path, date: datetime) -> None:
+    def show_add_form(
+        self, source: Path, date: datetime, date_source: str
+    ) -> None:
         raise NotImplementedError
 
     def _undo_trash(self, entry: Entry) -> None:

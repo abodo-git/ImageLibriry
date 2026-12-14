@@ -60,7 +60,10 @@ def test_every_public_operation_leaves_no_write_transaction_open(tmp_path: Path)
         run("restore_from_trash", lambda: library.restore_from_trash(second))
         run("import_folder", lambda: library.import_folder(incoming.parent))
         stamp = datetime(2026, 6, 1, 12, 12, 12)
-        run("add_image", lambda: library.add_image(incoming, "اسم", stamp))
+        run(
+            "add_image",
+            lambda: library.add_image(incoming, "اسم", stamp, date_source="name"),
+        )
         run("rescan_from_disk", library.rescan_from_disk)
         run("link_duplicates", lambda: library.link_duplicates([first.rel_path, second.rel_path]))
         run("duplicate_groups_live_paths", library.duplicate_groups_live_paths)

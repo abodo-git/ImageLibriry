@@ -116,7 +116,7 @@ def test_add_image_copies_into_data(tmp_path: Path) -> None:
     library = Library(root=tmp_path)
 
     entry = library.add_image(
-        source, "رحلة", datetime(2025, 3, 9, 14, 5, 0)
+        source, "رحلة", datetime(2025, 3, 9, 14, 5, 0), date_source="name"
     )
 
     assert entry.path.exists()
@@ -124,7 +124,9 @@ def test_add_image_copies_into_data(tmp_path: Path) -> None:
     assert entry.path.name == "2025-03-09_140500.jpg"
     assert entry.name == "رحلة"
     # إضافة صورة أخرى بنفس الطابع الزمني لا تستبدل الأولى
-    second = library.add_image(source, "رحلة 2", datetime(2025, 3, 9, 14, 5, 0))
+    second = library.add_image(
+        source, "رحلة 2", datetime(2025, 3, 9, 14, 5, 0), date_source="name"
+    )
     assert second.path != entry.path
     assert second.path.name == "2025-03-09_140500_2.jpg"
 
@@ -250,7 +252,8 @@ def test_add_image_to_category(tmp_path: Path) -> None:
     library.create_category("رحلات")
 
     entry = library.add_image(
-        source, "بحر", datetime(2025, 3, 9, 14, 5), category="رحلات"
+        source, "بحر", datetime(2025, 3, 9, 14, 5), category="رحلات",
+        date_source="name",
     )
     assert entry.path.parent == tmp_path / "Data" / "رحلات"
     assert entry.rel_path.startswith("رحلات/")
@@ -804,7 +807,9 @@ def test_root_images_show_as_their_own_category(tmp_path: Path) -> None:
 def test_import_creates_a_thumbnail_and_a_card_without_cropping(tmp_path: Path) -> None:
     source = make_image(tmp_path / "outside" / "big.jpg", size=(1600, 1200))
     library = Library(root=tmp_path)
-    entry = library.add_image(source, "صورة", datetime(2026, 1, 2, 3, 4, 5))
+    entry = library.add_image(
+        source, "صورة", datetime(2026, 1, 2, 3, 4, 5), date_source="name"
+    )
 
     assert entry.thumb_path is None
     thumb = library.ensure_thumbnail(entry)
