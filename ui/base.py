@@ -61,6 +61,16 @@ def integrity_sentence(report) -> str:
     يصلح شيئاً، لأن من يقرأ «تعذّر» يبحث عن زر إصلاح.
     """
     if report.clean:
+        if report.known_missing:
+            # «متفقان» صحيح و«بلا خلل» كذب: الصور التي عرف الفهرس غيابها ليست
+            # في مكانها، وهي ليست خللاً جديداً لأن الفحص السابق قالها. وكانت
+            # الجملة تقول «بلا خلل» وتعدّ الباقي وحده.
+            return (
+                f"الفهرس والقرص متفقان في {photo_count(report.rows, accusative=True)}،"
+                f" و{photo_count(len(report.known_missing))} معروفة بأن ملفها غائب"
+                f" من فحص سابق، أوّلها «{report.known_missing[0]}»."
+                " الفحص لا يصلح شيئاً."
+            )
         return f"الفهرس والقرص متفقان: {photo_count(report.rows)} بلا خلل."
     # سطر لكل فكرة، لا أربع أفكار في سطر واحد: القارئ هنا قلق أصلاً. التأهيل
     # أولاً، ثم ما ينطبق عليه، ثم الطمأنة آخراً.
@@ -74,6 +84,11 @@ def integrity_sentence(report) -> str:
         parts.append(
             f"{photo_count(len(report.unchecked))} في الفهرس داخل موضع لم يُفحص،"
             f" أوّلها «{report.unchecked[0]}»، ولا يُقال عن ملفها إنه غائب."
+        )
+    if report.known_missing:
+        parts.append(
+            f"{photo_count(len(report.known_missing))} معروفة بأن ملفها غائب"
+            f" من فحص سابق، أوّلها «{report.known_missing[0]}»"
         )
     if report.missing:
         parts.append(
@@ -124,13 +139,6 @@ def integrity_sentence(report) -> str:
         parts.append(
             f"تعذّرت قراءة {photo_count(len(report.lost_folders))} من المجلدات،"
             " فما فيها لم يُقارَن"
-        )
-    if not parts:
-        # صفوف سبق أن عرف الفهرس أن ملفها غائب: ليست خللاً جديداً، وتُقال
-        # حتى لا يظنّ من يقرأ «متفقان» أن كل صورة في مكانها.
-        return (
-            f"لا خلل جديد، و{photo_count(len(report.known_missing))} معروفة"
-            " بأن ملفها غائب. الفحص لا يصلح شيئاً."
         )
     return "\n".join(parts) + "\nالفحص لا يصلح شيئاً ولا يمسّ صورة."
 
