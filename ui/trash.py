@@ -116,7 +116,7 @@ class TrashScreen(ScreenBase):
                 if report.cancelled:
                     self._toast(
                         f"أُوقف تفريغ السلة بعد {photo_count(report.deleted, accusative=True)}"
-                        f" من {photo_count(report.planned)}، والباقي في السلة"
+                        f" من {photo_count(report.planned, accusative=True)}، والباقي في السلة"
                     )
                 elif report.failed:
                     self._error(

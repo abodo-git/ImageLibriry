@@ -747,7 +747,10 @@ class SettingsScreen(ScreenBase):
 
     def _set_rescan_status(self, status, done: int, total: int) -> None:
         """العدد يقول ما يعنيه: صور قُرئت من صور الفهرس، لا وعداً بما سيبقى."""
-        status.value = f"قُرئت {photo_count(done)} من {photo_count(total)} في الفهرس"
+        status.value = (
+            f"قُرئت {photo_count(done)}"
+            f" من {photo_count(total, accusative=True)} في الفهرس"
+        )
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             self.page.update()
 
@@ -761,7 +764,7 @@ class SettingsScreen(ScreenBase):
         if report.cancelled:
             self._toast(
                 f"أُوقفت إعادة القراءة بعد {photo_count(report.checked, accusative=True)}"
-                f" من {photo_count(report.planned)}. أعدها لإكمال الباقي"
+                f" من {photo_count(report.planned, accusative=True)}. أعدها لإكمال الباقي"
             )
         elif report.changed:
             # «تغيّر المحتوى» ادّعاء عن الملف كله، والمقارنة أول 128 كيلوبايت:
@@ -775,7 +778,7 @@ class SettingsScreen(ScreenBase):
         else:
             self._toast(
                 f"أُعيدت القراءة: قورن أول {size_label(HASH_SAMPLE)} من"
-                f" {photo_count(report.checked)}، ولم يتغيّر منها شيء"
+                f" {photo_count(report.checked, accusative=True)}، ولم يتغيّر منها شيء"
             )
 
     def _retry_library(self, root: Path) -> None:

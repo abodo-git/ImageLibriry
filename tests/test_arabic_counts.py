@@ -13,7 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from core import arabic_count, file_count, group_count, photo_count, preview_count, result_count
+from core import (
+    arabic_count,
+    category_count,
+    event_count,
+    file_count,
+    group_count,
+    photo_count,
+    preview_count,
+    result_count,
+    spot_count,
+)
 from ui.labels import (
     COUNT_NOUN,
     NOUN_GENDER,
@@ -234,7 +244,24 @@ def test_no_arabic_indic_digits_in_user_visible_text(module: Path) -> None:
 
 # الظروف التي تنصب المعدود. والتثنية هي الفرق الوحيد: «بعد صورتين» لا «بعد
 # صورتان»، وما فوق العشرة وما بين الثلاثة والعشرة واحد في الحالتين.
-ACCUSATIVE_ADVERBS = ("بعد", "قبل", "دون", "نحو")
+# ما ينصب المعدود أو يجرّه: «بعد صورتين»، «من صورتين»، «إلى صورتين». والتثنية
+# هي الفرق الوحيد في كل هذه المواضع، وما فوق العشرة وما بين الثلاثة والعشرة
+# واحد في الحالتين.
+ACCUSATIVE_ADVERBS = (
+    "بعد",
+    "قبل",
+    "دون",
+    "نحو",
+    "من",
+    "إلى",
+    "في",
+    "على",
+    "عن",
+    "مع",
+    "بين",
+    "لدى",
+    "عند",
+)
 
 
 def _accusative_offenders(source: str, name: str) -> list[str]:
@@ -265,6 +292,31 @@ def _accusative_offenders(source: str, name: str) -> list[str]:
     return offenders
 
 
+COUNTED_FUNCTIONS = (
+    photo_count,
+    file_count,
+    group_count,
+    result_count,
+    preview_count,
+    category_count,
+    spot_count,
+    event_count,
+)
+
+
+@pytest.mark.parametrize("counted", COUNTED_FUNCTIONS, ids=lambda fn: fn.__name__)
+def test_every_counter_has_its_accusative_two(counted) -> None:
+    """كل عدّاد يعرف تثنيته المنصوبة، وإلا كتب «بعد ملفان» في موضع نصب."""
+    nominative = counted(2)
+    accusative = counted(2, accusative=True)
+    assert nominative.endswith("ان"), nominative
+    assert accusative.endswith("ين"), accusative
+    assert nominative[:-2] == accusative[:-2]
+    # وما عدا الاثنتين لا يتغيّر بالحالة، فلا يُطلب من كل موضع أن يمرّر العلم.
+    for count in (0, 1, 3, 10, 11, 100):
+        assert counted(count) == counted(count, accusative=True), count
+
+
 @pytest.mark.parametrize("module", APP_MODULES, ids=lambda path: path.name)
 def test_every_count_after_an_accusative_adverb_is_accusative(module: Path) -> None:
     offenders = _accusative_offenders(module.read_text(encoding="utf-8"), module.name)
@@ -274,9 +326,15 @@ def test_every_count_after_an_accusative_adverb_is_accusative(module: Path) -> N
 def test_the_accusative_check_catches_the_bug() -> None:
     """الحارس يُزرع فيه الخطأ: «بعد صورتان» في رسالة إيقاف."""
     planted = 'x = f"أُوقف الاستيراد بعد {photo_count(2)} من {photo_count(6)}"\n'
-    assert len(_accusative_offenders(planted, "planted")) == 1
+    # موضعان في السطر الواحد: بعد «بعد» وبعد «من». كلاهما يُبلَّغ، لا الأول وحده.
+    assert len(_accusative_offenders(planted, "planted")) == 2
     good = (
         'x = f"أُوقف الاستيراد بعد {photo_count(2, accusative=True)}'
-        ' من {photo_count(6)}"\n'
+        ' من {photo_count(6, accusative=True)}"\n'
     )
     assert _accusative_offenders(good, "planted") == []
+    # الحارس يمشي على كل عدّاد لا على الصور وحدها: «بعد ملفان» خطأ كذلك.
+    other = 'x = f"تعذّر النقل بعد {file_count(2)}"\n'
+    assert _accusative_offenders(other, "planted") == [
+        "planted:1: «بعد» قبل file_count بلا accusative"
+    ]

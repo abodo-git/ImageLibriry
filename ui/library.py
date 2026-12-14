@@ -501,7 +501,8 @@ class LibraryScreen(ScreenBase):
             alerts.append(
                 self._alert(
                     f"جاري حساب بصمة الألوان: {photo_verb('بقي')} "
-                    f"{photo_count(max(total - done, 1))} من {photo_count(total)}. "
+                    f"{photo_count(max(total - done, 1), accusative=True)}"
+                     f" من {photo_count(total, accusative=True)}. "
                     "التشابه اللوني يظهر بعدها.",
                     bgcolor="#F1F5F9",
                     color="#334155",
@@ -1498,8 +1499,8 @@ class LibraryScreen(ScreenBase):
                 " فلا خلاف يمكن قياسه"
             )
         return (
-            f"تاريخ الاسم يخالف تاريخ الصورة في {photo_count(disagreeing)}"
-            f" من {photo_count(considered)} لها تاريخ في الاسم وبيانات في الصورة"
+            f"تاريخ الاسم يخالف تاريخ الصورة في {photo_count(disagreeing, accusative=True)}"
+            f" من {photo_count(considered, accusative=True)} لها تاريخ في الاسم وبيانات في الصورة"
         )
 
     def _guessed_date_paths(self) -> list[str]:
@@ -2031,7 +2032,7 @@ class LibraryScreen(ScreenBase):
             if report.cancelled:
                 message = (
                     f"أُوقف التدوير بعد {photo_count(report.rotated, accusative=True)}"
-                    f" من {photo_count(report.planned)}،"
+                    f" من {photo_count(report.planned, accusative=True)}،"
                     " وما دُوّر محفوظ كما هو"
                 )
             elif report.failed:
@@ -2097,7 +2098,7 @@ class LibraryScreen(ScreenBase):
             if report.cancelled:
                 message = (
                     f"أُوقف التصدير بعد {photo_count(report.written, accusative=True)}"
-                    f" من {photo_count(report.planned)}. ما صُدّر مكتوب كما هو"
+                    f" من {photo_count(report.planned, accusative=True)}. ما صُدّر مكتوب كما هو"
                 )
             elif report.failed:
                 message = (
@@ -2120,7 +2121,7 @@ class LibraryScreen(ScreenBase):
                 # على ملف ناقص لا يعرف بنقصه.
                 self._error(
                     f"{message}. ولم تُنقل بيانات EXIF في"
-                    f" {photo_count(report.exif_lost)}: {report.exif_note}."
+                    f" {photo_count(report.exif_lost, accusative=True)}: {report.exif_note}."
                     " الأصل لم يُمسّ، وبياناته كما هي فيه."
                 )
                 return
@@ -2310,7 +2311,10 @@ class LibraryScreen(ScreenBase):
 
     def _date_report_line(self, report, skipped_in: str = "اسمها") -> str:
         """سطر واحد يقول ما تغيّر فعلاً، وما بقي، وما تعذّر - لا ما كان مرشَّحاً."""
-        line = f"صُحّح تاريخ {photo_count(report.changed)} من {photo_count(report.planned)}"
+        line = (
+            f"صُحّح تاريخ {photo_count(report.changed, accusative=True)}"
+            f" من {photo_count(report.planned, accusative=True)}"
+        )
         if report.unchanged:
             line += f"، وبقيت {photo_count(report.unchanged)} على تاريخها"
         if report.skipped:
@@ -2397,7 +2401,7 @@ class LibraryScreen(ScreenBase):
                 if report.cancelled:
                     message = (
                         f"أُوقف الحذف بعد {photo_count(report.trashed, accusative=True)}"
-                        f" من {photo_count(report.planned)}"
+                        f" من {photo_count(report.planned, accusative=True)}"
                     )
                 elif report.failed:
                     message = (

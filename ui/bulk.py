@@ -249,7 +249,7 @@ class BulkImportScreen(ScreenBase):
             if report.planned and done < report.planned:
                 head = (
                     f"أُوقف الاستيراد بعد {photo_count(done, accusative=True)}"
-                    f" من {photo_count(report.planned)}"
+                    f" من {photo_count(report.planned, accusative=True)}"
                 )
             else:
                 head = "أُوقف الاستيراد"

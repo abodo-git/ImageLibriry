@@ -441,6 +441,17 @@ CREATE TABLE IF NOT EXISTS duplicate_members (
     PRIMARY KEY (group_id, rel_path)
 );
 
+-- نيّة نقل إلى السلة، تُكتب قبل نقل الملف وتُحذف بعد تحديث صفّه. الانقطاع
+-- بينهما يترك ملفاً في السلة وصفّاً في المكتبة يقول «موجودة»: لا يراه صاحبه
+-- في السلة ولا يجده في المكتبة، فتُقرأ هذه النيّة عند الإقلاع ويُنهى النقل.
+CREATE TABLE IF NOT EXISTS trash_intents (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    from_rel TEXT NOT NULL,
+    to_path  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS destructive_log (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     ts       TEXT NOT NULL,
@@ -634,6 +645,7 @@ def arabic_count(
     few: str,
     many: str,
     zero: str | None = None,
+    two_accusative: str | None = None,
 ) -> str:
     """صيغة العدد العربية: صفر، ثم مفرد، واثنان، وجمع قلة، وجمع كثرة.
 
@@ -645,26 +657,35 @@ def arabic_count(
     if count == 1:
         return one
     if count == 2:
-        return two
+        # «صورتان» فاعل، و«صورتين» مفعول أو مجرور. الصيغتان تُكتبان صريحتين
+        # هنا لأن التثنية وحدها تتغيّر؛ وما فوقها واحد في الحالتين.
+        return two_accusative if two_accusative is not None else two
     remainder = count % 100
     if 3 <= remainder <= 10:
         return f"{count} {few}"
     return f"{count} {many}"
 
 
-def result_count(count: int) -> str:
+def result_count(count: int, *, accusative: bool = False) -> str:
     """عدد نتائج البحث بالعربية: نتيجة واحدة، نتيجتان، 3 نتائج، 11 نتيجة."""
     return arabic_count(
-        count, one="نتيجة واحدة", two="نتيجتان", few="نتائج", many="نتيجة", zero="لا نتائج"
+        count,
+        one="نتيجة واحدة",
+        two="نتيجتان",
+        two_accusative="نتيجتين" if accusative else None,
+        few="نتائج",
+        many="نتيجة",
+        zero="لا نتائج",
     )
 
 
-def category_count(count: int) -> str:
+def category_count(count: int, *, accusative: bool = False) -> str:
     """عدد التصنيفات بالعربية: تصنيف واحد، تصنيفان، 3 تصنيفات، 11 تصنيفاً."""
     return arabic_count(
         count,
         one="تصنيف واحد",
         two="تصنيفان",
+        two_accusative="تصنيفين" if accusative else None,
         few="تصنيفات",
         many="تصنيفاً",
         zero="لا تصنيفات",
@@ -685,38 +706,67 @@ def photo_count(count: int, *, accusative: bool = False) -> str:
     )
 
 
-def file_count(count: int) -> str:
+def file_count(count: int, *, accusative: bool = False) -> str:
     """عدد الملفات: ملف واحد، ملفان، 3 ملفات، 11 ملفاً."""
     return arabic_count(
-        count, one="ملف واحد", two="ملفان", few="ملفات", many="ملفاً", zero="لا ملفات"
+        count,
+        one="ملف واحد",
+        two="ملفان",
+        two_accusative="ملفين" if accusative else None,
+        few="ملفات",
+        many="ملفاً",
+        zero="لا ملفات",
     )
 
 
-def spot_count(count: int) -> str:
+def spot_count(count: int, *, accusative: bool = False) -> str:
     """عدد مواضع المكتبة (مجلد أو ملف) التي لم تُفحص: موضع واحد، موضعان، 3 مواضع."""
     return arabic_count(
-        count, one="موضع واحد", two="موضعان", few="مواضع", many="موضعاً"
+        count,
+        one="موضع واحد",
+        two="موضعان",
+        two_accusative="موضعين" if accusative else None,
+        few="مواضع",
+        many="موضعاً",
     )
 
 
-def event_count(count: int) -> str:
+def event_count(count: int, *, accusative: bool = False) -> str:
     """عدد أحداث الجلسة: حدث واحد، حدثان، 3 أحداث، 11 حدثاً."""
     return arabic_count(
-        count, one="حدث واحد", two="حدثان", few="أحداث", many="حدثاً", zero="لا أحداث"
+        count,
+        one="حدث واحد",
+        two="حدثان",
+        two_accusative="حدثين" if accusative else None,
+        few="أحداث",
+        many="حدثاً",
+        zero="لا أحداث",
     )
 
 
-def preview_count(count: int) -> str:
+def preview_count(count: int, *, accusative: bool = False) -> str:
     """عدد المعاينات المؤقتة: معاينة واحدة، معاينتان، 3 معاينات، 11 معاينة."""
     return arabic_count(
-        count, one="معاينة واحدة", two="معاينتان", few="معاينات", many="معاينة", zero="لا معاينات"
+        count,
+        one="معاينة واحدة",
+        two="معاينتان",
+        two_accusative="معاينتين" if accusative else None,
+        few="معاينات",
+        many="معاينة",
+        zero="لا معاينات",
     )
 
 
-def group_count(count: int) -> str:
+def group_count(count: int, *, accusative: bool = False) -> str:
     """عدد مجموعات التكرار: مجموعة واحدة، مجموعتان، 3 مجموعات، 11 مجموعة."""
     return arabic_count(
-        count, one="مجموعة واحدة", two="مجموعتان", few="مجموعات", many="مجموعة", zero="لا مجموعات"
+        count,
+        one="مجموعة واحدة",
+        two="مجموعتان",
+        two_accusative="مجموعتين" if accusative else None,
+        few="مجموعات",
+        many="مجموعة",
+        zero="لا مجموعات",
     )
 
 
@@ -1509,6 +1559,10 @@ def card_path_of(thumb_path: Path | None) -> Path | None:
 # القاعدة الأساسية هي أن التصدير يكتب في مجلد Edited خارج Data.
 EDITED_NAME = re.compile(r"-edited(-\d+)?$", re.IGNORECASE)
 
+# بادئة الملف المؤقت للتصدير: تقول لمن الملف، فيُزال بلا سؤال عند التصدير التالي.
+EXPORT_PARTIAL_PREFIX = ".ImageLibriry-"
+# وما كُتب في الدقيقة الأخيرة قد يكون تصديراً جارياً الآن، فلا يُمسّ.
+EXPORT_PARTIAL_GRACE = 60.0
 EXPORT_FORMATS: dict[str, str] = {
     ".jpg": "JPEG",
     ".jpeg": "JPEG",
@@ -2287,6 +2341,7 @@ class Library:
         self._open()
         self.duplicate_groups = self._load_groups()
         self._report_interrupted_purge()
+        self._finish_interrupted_trash()
         if self.network_share:
             self.notices.append(
                 "المكتبة على مشاركة شبكية. فهرس SQLite على مشاركة شبكة قد "
@@ -3362,7 +3417,7 @@ class Library:
         if report.failed:
             said = (
                 f"استُوردت بيانات {photo_count(imported)} من library.json، وتعذّرت"
-                f" {photo_count(report.failed)}، أوّلها «{report.failure_name}»:"
+                f" {photo_count(report.failed, accusative=True)}، أوّلها «{report.failure_name}»:"
                 f" {report.failure}. {backup_note}."
             )
         if groups_failed:
@@ -4114,7 +4169,7 @@ class Library:
             # سطر واحد لكل فحص، لا سطر لكل صورة: ثلاث صور فاشلة تُقال مرة
             # واحدة بعددها وباسم أولها وسببه.
             line = (
-                f"تعذّرت قراءة {photo_count(report.failed)} فتُخطّيت، ولم تتأثّر"
+                f"تعذّرت قراءة {photo_count(report.failed, accusative=True)} فتُخطّيت، ولم تتأثّر"
                 " بقية الصور:\n\u2066"
                 + report.failure_name
                 + "\u2069 "
@@ -4841,8 +4896,8 @@ class Library:
             # ما بقي في القديم يُقال بعدد: إعادة التسمية تكمل في المرة التالية
             # من حيث توقفت، لأن كل خطوة تُقرأ من القرص.
             raise UserFacingValueError(
-                f"تعذّرت إعادة تسمية {photo_count(report.failed)} من"
-                f" {photo_count(report.planned)}، أوّلها «{report.failure_name}»:"
+                f"تعذّرت إعادة تسمية {photo_count(report.failed, accusative=True)} من"
+                f" {photo_count(report.planned, accusative=True)}، أوّلها «{report.failure_name}»:"
                 f" {report.failure}. أعد المحاولة لتكمل الباقي"
             )
         return report.moved + report.already
@@ -5621,6 +5676,19 @@ class Library:
             )
             counter += 1
         target.parent.mkdir(parents=True, exist_ok=True)
+        # النيّة قبل الفعل: انقطاع بعدها يُقرأ عند الإقلاع فيُنهى النقل بدل
+        # أن يبقى ملف في السلة لا يعرف به أحد وصفّ في المكتبة بلا ملف.
+        intent = self.conn.execute(
+            "INSERT INTO trash_intents(ts, name, from_rel, to_path) VALUES(?, ?, ?, ?)",
+            (
+                datetime.now().isoformat(timespec="seconds"),
+                entry.name,
+                entry.rel_path,
+                str(target),
+            ),
+        )
+        self.conn.commit()
+        intent_id = intent.lastrowid
         shutil.move(str(entry.path), str(target))
         old_rel = entry.rel_path
         trash_rel = self._thumb_rel(target) or old_rel
@@ -5643,6 +5711,8 @@ class Library:
                     "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
                     (trash_rel, old_rel),
                 )
+        self.conn.execute("DELETE FROM trash_intents WHERE id = ?", (intent_id,))
+        self.conn.commit()
         for group in self.duplicate_groups:
             if old_rel in group:
                 group[group.index(old_rel)] = trash_rel
@@ -5808,6 +5878,63 @@ class Library:
         """يُعلن ما في السجل مقروءاً: العملية اكتملت وقيلت للمستخدم."""
         self.conn.execute("UPDATE destructive_log SET seen = 1 WHERE seen = 0")
         self.conn.commit()
+
+    def _finish_interrupted_trash(self) -> None:
+        """ينهي نقلاً إلى السلة انقطع بين نقل الملف وتحديث صفّه، ويقول ما فعله.
+
+        الحالة التي يُصلحها: الملف في السلة، والصفّ في المكتبة ما زال «ok» على
+        مسار فارغ. لا يراها صاحبها في السلة (السلة تُقرأ من الصفوف)، ويرى في
+        المكتبة صورة لا تُفتح. فإن كان الملف في مكان السلة فعلاً يُكتب الصفّ
+        كما كان النقل سيكتبه، وإن كان في مكانه فالنقل لم يقع ويُترك الصفّ.
+        """
+        rows = self.conn.execute(
+            "SELECT id, name, from_rel, to_path FROM trash_intents ORDER BY id"
+        ).fetchall()
+        if not rows:
+            return
+        finished: list[str] = []
+        for row in rows:
+            from_rel = row["from_rel"]
+            to_path = Path(row["to_path"])
+            stored = self.row(from_rel)
+            source_gone = not (self.data_dir / self.data_rel_path(from_rel)).exists()
+            # الصفّ تغيّر، أو الملف ما زال في مكانه، أو لا ملف في السلة: لا نقل
+            # يُنهى، والنيّة تُسقط لأنها لم تعد تصف واقعاً.
+            if (
+                stored is None
+                or stored["status"] != "ok"
+                or not source_gone
+                or not to_path.exists()
+            ):
+                self.conn.execute("DELETE FROM trash_intents WHERE id = ?", (row["id"],))
+                continue
+            trash_rel = self._thumb_rel(to_path) or from_rel
+            now = datetime.now().isoformat(sep=" ", timespec="seconds")
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE items SET rel_path = ?, folder = ?, status = 'trashed',"
+                    " trash_path = ?, updated_at = ? WHERE rel_path = ?",
+                    (trash_rel, folder_of(trash_rel), trash_rel, now, from_rel),
+                )
+                self._carry_failure_records(from_rel, trash_rel)
+                with contextlib.suppress(sqlite3.Error):
+                    self.conn.execute(
+                        "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                        (trash_rel, from_rel),
+                    )
+                self.conn.execute("DELETE FROM trash_intents WHERE id = ?", (row["id"],))
+            dict.pop(self.entries, from_rel, None)
+            finished.append(row["name"])
+        if finished:
+            first = finished[0]
+            if len(finished) == 1:
+                said = f"آخر مرة لم يكتمل النقل إلى السلة: أُكملت {photo_count(1)}، وهي «{first}»"
+            else:
+                said = (
+                    f"آخر مرة لم يكتمل النقل إلى السلة: أُكمل نقل"
+                    f" {photo_count(len(finished))}، أولها «{first}»"
+                )
+            self.notices.append(said + "، وهي الآن في السلة بملفها.")
 
     def _report_interrupted_purge(self) -> None:
         """يقول عند الإقلاع ما حُذف نهائياً في جلسة لم تكتمل، ويُنظّف نصفها.
@@ -6563,7 +6690,10 @@ class Library:
             # المباشرة كانت تترك ملفاً نصف مكتوب بالاسم المتوقع حين يفشل
             # القرص أو القراءة، فيبدو التصدير ناجحاً وملفه تالف، ويكتب
             # التصدير التالي بجواره _2 لأن الاسم صار مشغولاً.
-            partial = target.with_name(target.name + ".part")
+            # الاسم المؤقت يحمل اسم البرنامج: ملف نصف مكتوب بعد انقطاع لا بد
+            # من أن يُعرف لمن هو حتى يُزال، والاسم العادي لا يقول ذلك.
+            partial = target.with_name(f"{EXPORT_PARTIAL_PREFIX}{target.name}.part")
+            self._sweep_partials(target.parent)
             try:
                 try:
                     picture.save(partial, fmt, **options)
@@ -6584,6 +6714,25 @@ class Library:
                     partial.unlink(missing_ok=True)
                 raise
         return target
+
+    def _sweep_partials(self, directory: Path) -> None:
+        """يزيل بقايا تصدير انقطع في هذا المجلد.
+
+        ملف ``.ImageLibriry-*.part`` في مجلد المستخدم لا صورة ولا صفّ: بقي من
+        تصدير مات في منتصفه، ولا شيء آخر يعرف عنه. يُزال هنا لأن الاسم يقول
+        لمن هو — ولا يُمسّ إلا باسم البرنامج نفسه، ولا ملف كُتب في الدقيقة
+        الأخيرة (قد يكون تصديراً جارياً الآن).
+        """
+        # ساعة الحائط لا الساعة الرتيبة: عمر الملف يُقاس بـmtime، وهو وقت حائط.
+        fresh = time.time() - EXPORT_PARTIAL_GRACE
+        for leftover in directory.glob(f"{EXPORT_PARTIAL_PREFIX}*.part"):
+            try:
+                if leftover.stat().st_mtime > fresh:
+                    continue
+            except OSError:
+                continue
+            with contextlib.suppress(OSError):
+                leftover.unlink(missing_ok=True)
 
     @staticmethod
     def _flatten(picture: Image.Image) -> Image.Image:
