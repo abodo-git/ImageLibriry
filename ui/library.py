@@ -439,10 +439,18 @@ class LibraryScreen(ScreenBase):
                     f"جاري تجهيز المصغرات: {photo_verb('بقي')}"
                     f" {photo_count(pending_thumbs)}."
                 )
+                action = None
             else:
-                said = (
-                    f"بلا مصغرة: {photo_count(pending_thumbs)}، والتجهيز متوقف."
-                    " أعد بناءها من الإعدادات ← «سلامة المكتبة»."
+                # تحذير حالة بلا زر: كان يقول الطريق بكلمات («من الإعدادات ←
+                # سلامة المكتبة») ولا يفعل شيئاً، وهو التحذير الوحيد في الشريط
+                # بلا مخرج يعمل. والزر هنا يفعل ما يقوله، من الشاشة التي رأى
+                # فيها النقص.
+                said = f"بلا مصغرة: {photo_count(pending_thumbs)}، والتجهيز متوقف."
+                action = ft.TextButton(
+                    "أعد بناءها",
+                    icon=ft.Icons.REFRESH,
+                    on_click=self._retry_missing_thumbs,
+                    style=ft.ButtonStyle(color="#334155"),
                 )
             alerts.append(
                 self._alert(
@@ -450,6 +458,7 @@ class LibraryScreen(ScreenBase):
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.AUTO_AWESOME_OUTLINED,
+                    action=action,
                 )
             )
         failures = getattr(self, "_thumb_failures", {})
