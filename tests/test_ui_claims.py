@@ -315,3 +315,38 @@ def test_the_pending_alert_says_whether_the_worker_is_running(tmp_path: Path) ->
         assert "التجهيز متوقف" in stopped, stopped
     finally:
         library.close()
+
+
+def test_the_missing_data_alert_follows_the_folder_back(tmp_path: Path) -> None:
+    """مجلد عاد بعد غيابه: التحذير عنه ادّعاء عن القرص، فيُقاس عند الرسم."""
+    import shutil
+
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=True)
+
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    screen._thumb_failures = {}
+    screen._event_notices = []
+    screen._events_expanded = False
+    screen.no_thumb_only = False
+    screen.guessed_date_only = False
+    screen.on_ui_thread = lambda work: work()
+    try:
+        assert "مجلد البيانات غير موجود" not in " ".join(
+            str(c.value) for c in _alert_texts(screen)
+        )
+        shutil.rmtree(library.data_dir)
+        assert "مجلد البيانات غير موجود" in " ".join(
+            str(c.value) for c in _alert_texts(screen)
+        ), "المجلد غاب ولم يُقل"
+        library.data_dir.mkdir()
+        assert "مجلد البيانات غير موجود" not in " ".join(
+            str(c.value) for c in _alert_texts(screen)
+        ), "المجلد عاد والتحذير باقٍ: ادّعاء عن القرص لم يُقس"
+    finally:
+        library.close()

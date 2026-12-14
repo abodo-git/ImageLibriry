@@ -1821,7 +1821,11 @@ def test_the_unavailable_folder_alert_isolates_the_path(app, monkeypatch) -> Non
     from core import isolate_ltr
 
     instance, _page, library = app
-    monkeypatch.setattr(library, "data_available", False)
+    # الغياب يُصنع على القرص لا بعلم في الذاكرة: التحذير صار يقيس المجلد عند
+    # الرسم، لأن مجلداً أُعيد بعد غيابه كان التحذير يبقى عنه حتى يُفحص.
+    import shutil
+
+    shutil.rmtree(library.data_dir)
     instance.show_library()
 
     said = " ".join(_all_texts(instance.root.content))

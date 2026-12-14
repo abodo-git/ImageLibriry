@@ -358,6 +358,10 @@ class LibraryScreen(ScreenBase):
         if restore:
             self._restore_scroll()
 
+    def _data_folder_present(self) -> bool:
+        """هل مجلد Data موجود الآن؟ سؤال يُسأل عند الرسم لا عند الإقلاع."""
+        return self.library.data_dir.is_dir()
+
     @staticmethod
     def _thumb_failure_message(failures: dict[str, str], reason: str | None) -> str:
         """نصّ تحذير فشل المصغرات: يقول فعل البرنامج، لا حال القرص.
@@ -383,7 +387,9 @@ class LibraryScreen(ScreenBase):
         alerts: list[ft.Control] = []
         if summary is None:
             summary = self.library.summary_counts()
-        if not self.library.data_available:
+        # يُقاس الآن لا عند الإقلاع: مجلد أُعيد بعد أن غاب (قرص وُصل، أو مجلد
+        # أُنشئ) يبقى التحذير عنه حتى يُفحص، وهو ادّعاء عن القرص لا يُقاس.
+        if not self._data_folder_present():
             alerts.append(
                 self._alert(
                     # المسار يُعزل: نص لاتيني داخل جملة عربية يزحزح كلماتها
