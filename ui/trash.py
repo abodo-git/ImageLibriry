@@ -119,7 +119,7 @@ class TrashScreen(ScreenBase):
                 return
             self.page.pop_dialog()
             bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))
-            progress = self.progress_reporter(bar, count, name)
+            progress = self.progress_reporter(bar, count, name, stop)
 
             def finish(report) -> None:
                 self.page.pop_dialog()

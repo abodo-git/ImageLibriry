@@ -186,6 +186,11 @@ class BulkImportScreen(ScreenBase):
         def draw() -> None:
             if self._import_bar is None or self._import_status is None:
                 return
+            stop = getattr(self, "_import_stop", None)
+            if stop is not None and stop.is_set():
+                # سطر «جارٍ الإيقاف …» كتبه ``_cancel_import``؛ نداء فحص بعده
+                # يمحوه ويعيد «جارٍ الفحص: N» فتُقرأ وقفةٌ كأنها لم تُطلب.
+                return
             self._import_bar.value = None
             self._import_status.value = f"جارٍ الفحص: {files_label(found)} وجدتها …"
             with contextlib.suppress(Exception):  # pragma: no cover - أُغلقت
@@ -197,6 +202,9 @@ class BulkImportScreen(ScreenBase):
         """يُنادى من خيط النسخ: الشريط يتقدّم، والنص يقول ما يجري الآن."""
         def draw() -> None:
             if self._import_bar is None or self._import_status is None:
+                return
+            stop = getattr(self, "_import_stop", None)
+            if stop is not None and stop.is_set():
                 return
             self._import_bar.value = (done / total) if total else None
             self._import_status.value = progress_count(done, total) + (

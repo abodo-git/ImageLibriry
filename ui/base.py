@@ -458,6 +458,7 @@ class ScreenBase:
         bar: ft.ProgressBar,
         count: ft.Text,
         name: ft.Text,
+        stop: threading.Event | None = None,
         interval_ms: int = PROGRESS_INTERVAL_MS,
     ):
         """يبلّغ عن التقدّم من خيط العمل إلى الشاشة، عبر حلقة الأحداث.
@@ -477,6 +478,12 @@ class ScreenBase:
         last_drawn = [0.0]
 
         def report(done: int, total: int, label: str) -> None:
+            # بعد الإيقاف لا يُرسم شيء: سطر «جارٍ الإيقاف بعد الصورة الحالية»
+            # يكتبه ``stop_progress``، ونداء تقدّم بعده كان يمحوه ويعيد الرقم
+            # («8 من 8») فيقرأ المستخدم أن العمل بلغ آخره وهو يقف. قيس ذلك في
+            # حوار الاستيراد: بعد الضغط بثانية صار النصّ «8 من 8».
+            if stop is not None and stop.is_set():
+                return
             now = time.monotonic() * 1000.0
             finished = bool(total) and done >= total
             with lock:

@@ -726,6 +726,8 @@ class SettingsScreen(ScreenBase):
             last = [0.0]
 
             def progress(done: int, total: int, _name: str) -> None:
+                if stop is not None and stop.is_set():
+                    return  # سطر «جارٍ الإيقاف …» يبقى، فلا يمحوه عدّ
                 # تحديث العدد مقيَّد: مئة ألف تحديث تزحم الحلقة بلا فائدة
                 now = time.monotonic()
                 if done < total and now - last[0] < RESCAN_STATUS_MS / 1000:

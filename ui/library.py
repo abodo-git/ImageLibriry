@@ -2245,7 +2245,7 @@ class LibraryScreen(ScreenBase):
             return
         self._exit_select_mode()
         bar, count, name, stop = self._batch_progress_dialog("تدوير المحدد", len(entries))
-        progress = self._batch_progress(bar, count, name)
+        progress = self._batch_progress(bar, count, name, stop)
 
         def finish(report) -> None:
             self.page.pop_dialog()
@@ -2309,8 +2309,14 @@ class LibraryScreen(ScreenBase):
     def _stop_batch(self, stop: threading.Event, count: ft.Text) -> None:
         self.stop_progress(stop, count)
 
-    def _batch_progress(self, bar: ft.ProgressBar, count: ft.Text, name: ft.Text):
-        return self.progress_reporter(bar, count, name)
+    def _batch_progress(
+        self,
+        bar: ft.ProgressBar,
+        count: ft.Text,
+        name: ft.Text,
+        stop: threading.Event | None = None,
+    ):
+        return self.progress_reporter(bar, count, name, stop)
 
     def _batch_export(self, _event) -> None:
         entries = self._batch_entries()
@@ -2318,7 +2324,7 @@ class LibraryScreen(ScreenBase):
             return
         self._exit_select_mode()
         bar, count, name, stop = self._batch_progress_dialog("تصدير المحدد", len(entries))
-        progress = self._batch_progress(bar, count, name)
+        progress = self._batch_progress(bar, count, name, stop)
 
         def finish(report) -> None:
             self.page.pop_dialog()
@@ -2615,7 +2621,7 @@ class LibraryScreen(ScreenBase):
             self.page.pop_dialog()
             self._exit_select_mode()
             bar, count, name, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
-            progress = self._batch_progress(bar, count, name)
+            progress = self._batch_progress(bar, count, name, stop)
 
             def finish(report) -> None:
                 self.page.pop_dialog()
@@ -3283,7 +3289,7 @@ class LibraryScreen(ScreenBase):
         count.value = "جارٍ سرد ملفات Data …"
         name.value = ""
 
-        progress = self.progress_reporter(bar, count, name)
+        progress = self.progress_reporter(bar, count, name, stop)
 
         def work() -> None:
             added = self.library.scan(should_stop=stop.is_set, progress=progress)

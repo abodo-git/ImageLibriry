@@ -75,6 +75,8 @@ class DedupeScreen(ScreenBase):
 
         def on_progress(done: int, total: int) -> None:
             def draw() -> None:
+                if stop.is_set():
+                    return  # سطر الإيقاف يبقى كما كتبه ``stop_progress``
                 bar.value = (done / total) if total else None
                 count.value = progress_count(done, total)
                 # رسم الشريط تحسين: النافذة قد تكون أُغلقت، والمسح يكمل لأن
@@ -227,6 +229,8 @@ class DedupeScreen(ScreenBase):
 
             def progress(done: int, label: str) -> None:
                 def draw() -> None:
+                    if stop.is_set():
+                        return  # كما في شريط المسح: سطر الإيقاف لا يُمحى
                     bar.value = (done / total_groups) if total_groups else None
                     count.value = progress_count(done, total_groups)
                     name.value = label
