@@ -4664,6 +4664,10 @@ class Library:
                     "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
                     (new_rel, old_rel),
                 )
+                # وسجلّا الفشل معهما: إعادة تسمية تصنيف تغيّر مسار كل صورة فيه،
+                # وترك السجلّ على المسار القديم يحرم أوّل صورة تسكنه من
+                # مصغرتها، وهي العاقبة نفسها المقيسة في النقل.
+                self._carry_failure_records(old_rel, new_rel)
             moves.append([old_rel, new_rel, thumb_after, new_card, new_fit])
 
         # العقد في ``run_batch``: صورة واحدة تفشل تُسمّى ويُقال سببها، ويكمل
@@ -4971,6 +4975,23 @@ class Library:
         dict.__setitem__(self.entries, new_rel_path, entry)
         return entry
 
+    def _carry_failure_records(self, old_rel_path: str, new_rel_path: str) -> None:
+        """ينقل سجلَّي فشل المصغرة واللون من مسار إلى آخر، داخل معاملة القارئ.
+
+        سجلّ الفشل ادّعاء عن المكان لا عن الملف: ``next_missing_thumbs``
+        يستثني كل مسار له سجل، فسجلّ عالق على مسار يجعل أول صورة تسكنه لاحقاً
+        محرومة من مصغرتها بلا سبب ظاهر. وكاتب واحد هنا لأن النقل وإعادة تسمية
+        التصنيف كلاهما يغيّر المسار، ونسختان تفترقان في عمود.
+        والصفّ في المسار الجديد يُحذف أولاً لأن المسار مفتاح أساسي، وسجلٌّ
+        لمسار بلا صورة يصف شيئاً غير موجود.
+        """
+        for table in ("thumb_failures", "colour_failures"):
+            self.conn.execute(f"DELETE FROM {table} WHERE rel_path = ?", (new_rel_path,))
+            self.conn.execute(
+                f"UPDATE {table} SET rel_path = ? WHERE rel_path = ?",
+                (new_rel_path, old_rel_path),
+            )
+
     def _write_moved_row(
         self,
         old_rel_path: str,
@@ -5002,21 +5023,8 @@ class Library:
                 "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
                 (new_rel_path, old_rel_path),
             )
-            # وسجلّا الفشل مفتاحهما المسار أيضاً: سبب مصغرة أو لون يبقى على
-            # المسار الذي كان. تركه هناك يجعل صورة أخرى تصل إلى ذلك المسار
-            # محرومة من مصغرتها بلا سبب ظاهر (``next_missing_thumbs`` يستثني
-            # كل مسار له سجل فشل): قيس في مسبار - نُقلت صورة فشلت مصغرتها،
-            # ثم وصلت صورة سليمة إلى مسارها القديم فلم تُعرض لبناء مصغرة،
-            # وبقي thumb فارغاً. والصفّ الجديد يُحذف أولاً لأن المسار مفتاح
-            # أساسي، وسجلٌّ لمسار بلا صورة يصف شيئاً غير موجود.
-            for table in ("thumb_failures", "colour_failures"):
-                self.conn.execute(
-                    f"DELETE FROM {table} WHERE rel_path = ?", (new_rel_path,)
-                )
-                self.conn.execute(
-                    f"UPDATE {table} SET rel_path = ? WHERE rel_path = ?",
-                    (new_rel_path, old_rel_path),
-                )
+            # وسجلّا الفشل مفتاحهما المسار أيضاً، ومكانهما دالة واحدة.
+            self._carry_failure_records(old_rel_path, new_rel_path)
 
     def _put_back(
         self,
