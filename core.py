@@ -5043,6 +5043,17 @@ class Library:
                     # الاسم مع السبب: "تعذّر صورتان" وحدها لا تقول أي صورة
                     report.failure_name = entry.name
                 report.failed += 1
+            except Exception as error:  # noqa: BLE001 - صورة واحدة لا تُسقط الدفعة
+                # استثناء غير متوقع في صورة واحدة - صورة قنبلة فكّ ضغط، أو خطأ
+                # من مكتبة الصور - كان يخرج من الدفعة كلها: الصور التالية لا
+                # تُصدَّر، والنافذة تبقى بلا نتيجة لأن المستدعي لا يصل إلى
+                # تقريره. يُقال السبب ويُتجاوز، كما في عامل المصغرات.
+                if not report.failure:
+                    report.failure = (
+                        f"سبب غير متوقع ({isolate_ltr(type(error).__name__)})"
+                    )
+                    report.failure_name = entry.name
+                report.failed += 1
         return report
 
     def export_entry(

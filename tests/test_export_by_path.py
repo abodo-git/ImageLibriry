@@ -184,6 +184,53 @@ def test_a_file_in_the_export_field_says_it_is_a_file(
         library.close()
 
 
+def test_one_bad_photo_does_not_stop_the_whole_export(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """استثناء غير متوقع في صورة واحدة لا يُسقط الدفعة كلها.
+
+    كان يُلتقط OSError وValueError فقط، فصورة قنبلة فكّ ضغط (أو أي خطأ من
+    مكتبة الصور) تخرج من الدفعة: الصور التالية لا تُصدَّر، والنافذة تبقى بلا
+    نتيجة لأن المستدعي لا يصل إلى تقريره.
+    """
+    root = tmp_path / "lib"
+    for index in range(3):
+        path = root / "Data" / "d" / f"2026-09-2{index}_101010.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (120, 80), (40 + index * 60, 40, 40)).save(path)
+    library = Library(root=root, scan_now=False)
+    try:
+        library.scan()
+        entries = list(library.all_entries())
+        assert len(entries) == 3
+
+        real = Library.export_entry
+        seen = {"n": 0}
+
+        def explode_on_the_second(self, entry, *args, **kwargs):
+            seen["n"] += 1
+            if seen["n"] == 2:
+                raise Image.DecompressionBombError("صورة ضخمة تُرفض قبل فكّها")
+            return real(self, entry, *args, **kwargs)
+
+        monkeypatch.setattr(Library, "export_entry", explode_on_the_second)
+        report = library.export_entries(entries)
+        monkeypatch.setattr(Library, "export_entry", real)
+
+        assert report.written == 2, f"توقفت الدفعة: كُتب {report.written} من 3"
+        assert report.failed == 1
+        assert seen["n"] == 3, "لم تُجرَّب الصورة الثالثة بعد الفشل"
+        assert report.failure and report.failure_name
+        assert "DecompressionBombError" in report.failure
+        written = sorted(p.name for p in library.edited_dir.iterdir())
+        assert written == [
+            "2026-09-20_101010-edited.jpg",
+            "2026-09-22_101010-edited.jpg",
+        ], written
+    finally:
+        library.close()
+
+
 def test_a_failed_export_leaves_no_half_written_file(
     tmp_path: Path, monkeypatch
 ) -> None:
