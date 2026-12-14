@@ -2003,6 +2003,8 @@ class Library:
         self.data_available = self.data_dir.is_dir()
         self.network_share = is_network_path(self.root)
         self.notices: list[str] = []
+        # فشل حفظ فهرس التكرار يُقال مرة واحدة، لا في كل تغيير (انظر _save_groups)
+        self._groups_notice_said = False
         # تقرير الفهرس التالف: حالة تُقرأ عند كل رسم، لا رسالة في طابور
         # يمحوها أول بناء لشريط التحذيرات.
         self.corrupt_index_notice: str | None = None
@@ -2931,17 +2933,36 @@ class Library:
         return [members for members in groups.values() if len(members) > 1]
 
     def _save_groups(self) -> None:
-        """يعيد كتابة مجموعات التكرار في الفهرس من الذاكرة (عددها صغير)."""
-        with self.conn:
-            self.conn.execute("DELETE FROM duplicate_members")
-            self.conn.execute("DELETE FROM duplicate_groups")
-            for index, group in enumerate(self.duplicate_groups, start=1):
-                self.conn.execute("INSERT INTO duplicate_groups(id) VALUES(?)", (index,))
-                self.conn.executemany(
-                    "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
-                    "VALUES(?, ?)",
-                    [(index, member) for member in group],
+        """يعيد كتابة مجموعات التكرار في الفهرس من الذاكرة (عددها صغير).
+
+        ولا يرفع: من يناديها بعد عملية وقعت فعلاً (نُقل ملف إلى السلة، أو
+        حُذف صفّ). ورفعُ استثناء هنا يقول للمستخدم «تعذّر» عن عمل نجح، فيعيده
+        أو يظنّ الصورة في مكانها. والجدول مشتقّ من ``duplicate_groups`` في
+        الذاكرة، فيُعاد بناؤه في التغيير التالي؛ وما يضيع بينهما هو عرض
+        المجموعات، لا صورة. ويُقال مرة واحدة في الإشعارات، لا في كل تغيير.
+        """
+        try:
+            with self.conn:
+                self.conn.execute("DELETE FROM duplicate_members")
+                self.conn.execute("DELETE FROM duplicate_groups")
+                for index, group in enumerate(self.duplicate_groups, start=1):
+                    self.conn.execute(
+                        "INSERT INTO duplicate_groups(id) VALUES(?)", (index,)
+                    )
+                    self.conn.executemany(
+                        "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
+                        "VALUES(?, ?)",
+                        [(index, member) for member in group],
+                    )
+        except sqlite3.Error as error:
+            if not self._groups_notice_said:
+                self._groups_notice_said = True
+                self.notices.append(
+                    f"تعذّر حفظ فهرس التكرار: {describe_io_error(error)}."
+                    " صورك في مكانها، وفهرس التكرار يُعاد بناؤه عند التغيير التالي."
                 )
+            return
+        self._groups_notice_said = False
 
     def save(self) -> None:
         """يحفظ أي تغيير معلّق. الكتابة تحدث فوراً مع كل عملية، فالنداء للتوافق."""
