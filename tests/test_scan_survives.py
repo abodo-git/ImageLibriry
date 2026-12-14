@@ -282,7 +282,7 @@ def test_a_partial_refresh_qualifies_the_added_count(
         instance._on_refresh(None)
         said = page.dialogs[-1].content.value
         assert hits["count"] >= 1, hits
-        assert "أضيفت" in said, said
+        assert "أُضيفت" in said, said
         assert "لم تُفحص المكتبة كلها" in said, said
     finally:
         instance.thumbs.stop()

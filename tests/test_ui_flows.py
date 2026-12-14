@@ -1594,7 +1594,10 @@ def test_a_permanent_delete_names_the_photo(app) -> None:
 def test_a_refresh_with_nothing_new_says_so(app) -> None:
     instance, page, library = app
     instance._on_refresh(None)
-    assert page.dialogs[-1].content.value == "تم الفحص: لا صور جديدة"
+    said = page.dialogs[-1].content.value
+    # السطر صار يقول ما فُعل فعلاً: قرأ كم، وأضاف كم (صفر هنا)، وتغيّر كم.
+    assert "قُرئت" in said, said
+    assert "ولم يُضَف شيء" in said, said
 
 
 def test_the_rescan_offers_a_stop_and_says_where_it_stopped(app) -> None:

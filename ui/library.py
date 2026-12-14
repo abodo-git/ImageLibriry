@@ -3437,20 +3437,38 @@ class LibraryScreen(ScreenBase):
                 " وما فُحص محفوظ. أعد التحديث لإكمال الباقي"
             )
             return
+        said = self._refresh_result(added, report)
+        if report is not None and report.trouble:
+            # ما اختفى أو تعذّرت قراءته يُضاف إلى السطر ولا يستبدله: كان
+            # يُستبدل، فيُقرأ تحذير بلا كم قُرئ ولا كم أُضيف.
+            said = f"{said}\n{report.trouble}".strip()
+        self._toast(said)
+
+    @staticmethod
+    def _refresh_result(added: int, report) -> str:
+        """ما فعله التحديث فعلاً: قرأ كم، وأضاف كم، وتغيّر كم.
+
+        كان كل حال له سطره: «تم الفحص: لا صور جديدة» بلا كم قُرئ، و«تم
+        التحديث: أضيفت N» بلا الاثنين، وتحذيرٌ يستبدل الأعداد كلها. والسطر
+        الآن واحد، مثل سطر إعادة القراءة.
+        """
+        checked = getattr(report, "checked", 0) if report is not None else 0
+        planned = getattr(report, "planned", 0) if report is not None else 0
+        head = f"تم الفحص: قُرئت {photo_count(checked)}"
+        if planned and planned != checked:
+            head += f" من {photo_count(planned, accusative=True)}"
+        parts: list[str] = []
+        if added:
+            parts.append(f"أُضيفت {photo_count(added)}")
+        changed = getattr(report, "changed", 0) if report is not None else 0
+        if changed:
+            parts.append(f"تغيّر محتوى {photo_count(changed, accusative=True)}")
         if report is not None and getattr(report, "partial", False):
-            # المكتبة لم تُفحص كلها: عدد «أُضيف» عدد ناقص، فلا يُقال كأنه كامل
-            # ولا يُقال «لا صور جديدة» ومجلد لم يُقرأ قط.
-            head = "لم تُفحص المكتبة كلها."
-            if added:
-                head = f"أضيفت {photo_count(added)}، ولم تُفحص المكتبة كلها."
-            self._toast(f"{head}\n{report.trouble}".strip())
-        elif report is not None and report.trouble:
-            # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
-            self._toast(report.trouble)
-        elif added:
-            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
-        else:
-            self._toast("تم الفحص: لا صور جديدة")
+            # المكتبة لم تُفحص كلها: العدد عددُ ما فُحص، ويُقال إنه ناقص.
+            parts.append("لم تُفحص المكتبة كلها")
+        if not parts:
+            return f"{head}، ولم يُضَف شيء، ولم يتغيّر شيء"
+        return f"{head}، و" + "، و".join(parts)
 
     # ------------------------------------------------------------------
     # إضافة صورة
