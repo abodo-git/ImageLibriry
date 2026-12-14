@@ -5002,6 +5002,21 @@ class Library:
                 "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
                 (new_rel_path, old_rel_path),
             )
+            # وسجلّا الفشل مفتاحهما المسار أيضاً: سبب مصغرة أو لون يبقى على
+            # المسار الذي كان. تركه هناك يجعل صورة أخرى تصل إلى ذلك المسار
+            # محرومة من مصغرتها بلا سبب ظاهر (``next_missing_thumbs`` يستثني
+            # كل مسار له سجل فشل): قيس في مسبار - نُقلت صورة فشلت مصغرتها،
+            # ثم وصلت صورة سليمة إلى مسارها القديم فلم تُعرض لبناء مصغرة،
+            # وبقي thumb فارغاً. والصفّ الجديد يُحذف أولاً لأن المسار مفتاح
+            # أساسي، وسجلٌّ لمسار بلا صورة يصف شيئاً غير موجود.
+            for table in ("thumb_failures", "colour_failures"):
+                self.conn.execute(
+                    f"DELETE FROM {table} WHERE rel_path = ?", (new_rel_path,)
+                )
+                self.conn.execute(
+                    f"UPDATE {table} SET rel_path = ? WHERE rel_path = ?",
+                    (new_rel_path, old_rel_path),
+                )
 
     def _put_back(
         self,
