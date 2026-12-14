@@ -76,3 +76,41 @@ def test_reading_does_not_move_the_counter(tmp_path: Path) -> None:
         assert library.write_version == before, "القراءة حرّكت عدّاد الكتابة"
     finally:
         library.close()
+
+
+def test_closing_a_connection_never_lowers_the_version(tmp_path: Path) -> None:
+    """النسخة رتيبة: إغلاق اتصال لا ينقصها، وإلا مرّ تغيير بلا إبطال.
+
+    مجموع الاتصالات المفتوحة وحده ينقص عند الإغلاق، وقد يستقر على قيمة سابقة
+    في اللحظة التي يُغلق فيها اتصال ويُفتح آخر - فيمرّ تغيير بلا إبطال. فما
+    يُغلَق يُجمَّد في عدّاد منفصل.
+    """
+    library = make_library(tmp_path)
+    try:
+        library.set_date(library.entries["d/IMG_0001.jpg"], datetime(2015, 1, 1), True)
+        before = library.write_version
+        assert before > 0
+
+        # اتصال ثانٍ يكتب، ثم يُغلق: نصيبه يجب أن يبقى في النسخة
+        worker = library._connect()
+        worker.execute(
+            "UPDATE items SET thumb = 'Thumbnails/y.jpg' WHERE rel_path = ?",
+            ("d/IMG_0002.jpg",),
+        )
+        worker.commit()
+        with_worker = library.write_version
+        assert with_worker > before, "كتابة الاتصال الثاني لم تُرَ"
+
+        # الاتصال يُغلق من مسار الخيط نفسه، وهو المسار الحقيقي في التطبيق
+        library._local.conn = worker
+        library.close_thread_connection()
+        after_close = library.write_version
+        assert after_close >= with_worker, (
+            f"إغلاق اتصال أنقص النسخة: {with_worker} -> {after_close}"
+        )
+
+        # وكتابة بعد الإغلاق تُحرّكها من جديد
+        library.set_date(library.entries["d/IMG_0000.jpg"], datetime(2014, 1, 1), True)
+        assert library.write_version > after_close, "كتابة بعد الإغلاق لم تُرَ"
+    finally:
+        library.close()

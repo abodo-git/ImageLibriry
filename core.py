@@ -2223,6 +2223,10 @@ class Library:
         self._local = threading.local()
         self._conns: list[sqlite3.Connection] = []
         self._conns_lock = threading.Lock()
+        # نصيب الاتصالات المغلقة من العدّ: يُجمَّد عند الإغلاق، فالنسخة لا تنقص
+        # أبداً. مجموع الاتصالات المفتوحة وحده كان ينقص عند إغلاق اتصال، وقد
+        # يستقر على قيمة سابقة فيمرّ تغيير بلا إبطال.
+        self._closed_changes = 0
         # هل يستطيع SQLite بناء فهرس البحث، وهل بُني كاملاً؟ يُقرأ من القرص
         # عند الفتح، فمكتبة قديمة تُفتح وتُبحث قبل أن يُبنى.
         self._search_available = False
@@ -2482,7 +2486,8 @@ class Library:
         """
         with self._conns_lock:
             connections = list(self._conns)
-        return sum(connection.total_changes for connection in connections)
+            closed = self._closed_changes
+        return closed + sum(connection.total_changes for connection in connections)
 
     def _connect(self) -> sqlite3.Connection:
         """اتصال جديد لنفس الملف، بإعدادات WAL نفسها، مسجّل حتى يُغلق معنا."""
@@ -3008,10 +3013,17 @@ class Library:
             self.colour_backfill = None
         return filled
 
+    def _freeze_changes(self, conn: sqlite3.Connection) -> None:
+        """يجمّد نصيب اتصال قبل إغلاقه: النسخة رتيبة، لا تنقص أبداً."""
+        with contextlib.suppress(sqlite3.Error):
+            self._closed_changes += conn.total_changes
+
     def close(self) -> None:
         """يغلق كل اتصالات الفهرس (الاختبارات، وعند إغلاق التطبيق)."""
         with self._conns_lock:
             conns, self._conns = list(self._conns), []
+            for conn in conns:
+                self._freeze_changes(conn)
         for conn in conns:
             # إغلاق عند الخروج: اتصال أُغلق سابقاً ليس فشلاً، والمهم أن تُغلق
             # البقية.
@@ -3028,6 +3040,7 @@ class Library:
         with self._conns_lock:
             if conn in self._conns:
                 self._conns.remove(conn)
+                self._freeze_changes(conn)
         # اتصال هذا الخيط قد يكون أُغلق مع مكتبة أُغلقت: لا شيء يُفعل به،
         # والخيط يخرج على أي حال.
         with contextlib.suppress(sqlite3.Error):
