@@ -746,6 +746,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                     # وتوجّه إلى الباب الذي يُصلحه.
                     place="المجلد الذي اخترته" if folder is not None else "مجلد المكتبة",
                     pick_another="من نافذة التصدير",
+                    way_out=self._export_way_out(exc, folder),
                 )
             )
             return False, ""
@@ -766,6 +767,25 @@ class DetailScreen(ZoomPane, ScreenBase):
         if in_place is None:
             self._toast(message)
         return True, ""
+
+    @staticmethod
+    def _export_way_out(exc: BaseException, folder: Path | None) -> str:
+        """المخرج الذي ينفع في هذه الحالة وحدها.
+
+        في التصدير شيئان قد يختفيا: الصورة المصدر، أو المجلد الذي كتبه
+        المستخدم. «أعد التحديث» يُصلح الأولى (فيُقرأ ما بقي) ولا يفعل شيئاً
+        للثانية، و«اختر مجلداً آخر» عكسها. فالمخرج يُختار من الشيء الذي اختفى
+        فعلاً، لا من الجملة العامة.
+        """
+        if folder is None:
+            return ""
+        gone = getattr(exc, "filename", None)
+        if gone is None:
+            return ""
+        with contextlib.suppress(TypeError, ValueError):
+            if Path(gone) == Path(folder):
+                return "اختر مجلداً آخر من نافذة التصدير."
+        return ""
 
     def _rename_dialog(self, entry: Entry) -> None:
         field = ft.TextField(

@@ -160,6 +160,7 @@ def failure_text(
     *,
     place: str = "مجلد المكتبة",
     pick_another: str = "من الإعدادات",
+    way_out: str = "",
 ) -> str:
     """رسالة فشل واحدة: ما جرى، ولماذا بلغة المستخدم، وعلى أي صورة.
 
@@ -171,6 +172,9 @@ def failure_text(
     # والنصّ الخام لمن يقرأه بعد شهور - وهو ما يجعل الجملة العامة قابلة
     # للتشخيص. و``record`` لا يرفع أبداً، فنداؤه هنا آمن.
     failure_log.record(action, error, name)
+    # مخرج يمرّره من يعرف الحالة بعينها: يُقرأ قبل أن يُحسب المخرج العام،
+    # وإلا خلط الاثنان فراغاً زائداً في السطر.
+    given = way_out
     reason = describe_io_error(error, place)
     code = getattr(error, "errno", None)
     if getattr(error, "winerror", None) in (32, 33):
@@ -195,6 +199,10 @@ def failure_text(
     else:
         way_out = ""
     where = f" «{isolate_ltr(name)}»" if name else ""
+    if given:
+        # القاعدة: مخرج واحد ينفع في هذه الحالة وحدها؛ ومخرج لا ينفع يُحذف
+        # ولا يُترك ليملأ السطر.
+        return f"تعذر {action}{where}: {reason}. {given}"
     return f"تعذر {action}{where}: {reason}.{way_out}"
 
 

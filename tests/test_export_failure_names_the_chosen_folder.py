@@ -122,3 +122,43 @@ def test_the_library_export_folder_is_still_created(tmp_path: Path) -> None:
     finally:
         app.thumbs.stop()
         library.close()
+
+
+def test_a_vanished_folder_gets_a_way_out_that_works(tmp_path: Path) -> None:
+    """«أعد التحديث» لا يُصلح مجلداً اختفى: المخرج يقول اختر مجلداً آخر."""
+    app, library, page, target = build(tmp_path)
+    try:
+        entry = next(iter(library.entries.values()))
+        target.rmdir()
+        error = ft.Text("")
+
+        # الحوار نفسه يرفض مساراً غير موجود عند الضغط، فالحالة المقيسة هنا هي
+        # السباق: المجلد كان موجوداً ثم اختفى بين الفحص والكتابة.
+        app._export(entry, target, in_place=error)
+
+        said = error.value
+        assert "اختر مجلداً آخر من نافذة التصدير" in said, said
+        assert "أعد التحديث" not in said, f"مخرج لا ينفع في هذه الحالة: {said}"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_vanished_photo_keeps_the_refresh_way_out(tmp_path: Path) -> None:
+    """ضدّ المبالغة: ما اختفى هنا هو الصورة، فالمخرج هو إعادة القراءة."""
+    app, library, page, target = build(tmp_path)
+    try:
+        entry = next(iter(library.entries.values()))
+        entry.path.unlink()
+        error = ft.Text("")
+        field = ft.TextField(value=str(target))
+
+        app._export_to_path(entry, field, error)
+
+        said = error.value
+        assert "اختفى الملف أو المجلد" in said, said
+        assert "أعد التحديث" in said, said
+        assert "اختر مجلداً آخر" not in said, f"مخرج لحالة أخرى: {said}"
+    finally:
+        app.thumbs.stop()
+        library.close()
