@@ -353,7 +353,8 @@ FIT_QUALITY = 80
 PREVIEW_SIZE = 1600
 PREVIEW_QUALITY = 88
 
-_SCHEMA = """
+_SCHEMA_TABLES = """
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -418,6 +419,11 @@ CREATE TABLE IF NOT EXISTS destructive_log (
     seen     INTEGER NOT NULL DEFAULT 0
 );
 
+"""
+# الفهارس والمشغّلات منفصلة عن الجداول: فهرس على عمود تُضيفه الترقية
+# (مثل folder) لا يُنشأ في قاعدة قديمة قبل أن تُضيفه. تُنفَّذ بعد
+# _ensure_columns، وقبلها لا.
+_SCHEMA_REST = """
 CREATE INDEX IF NOT EXISTS idx_items_status_date ON items(status, date);
 CREATE INDEX IF NOT EXISTS idx_items_folder ON items(folder);
 -- تغطية: GROUP BY folder مع شرط الحالة يُقرأ من الفهرس وحده
@@ -426,6 +432,10 @@ CREATE INDEX IF NOT EXISTS idx_items_hash ON items(content_hash);
 CREATE INDEX IF NOT EXISTS idx_items_thumb ON items(status, thumb);
 CREATE INDEX IF NOT EXISTS idx_members_rel ON duplicate_members(rel_path);
 """
+# النصّ الكامل كما يُقرأ في مكان واحد (والاختبارات تبني مخطّطاً قديماً منه).
+# التنفيذ لا يستعمله: _prepare ينفّذ الجداول، ثم يضيف الأعمدة الناقصة،
+# ثم الفهارس - وإلا فشل إنشاء فهرس على عمود لم تُضفه الترقية بعد.
+_SCHEMA = _SCHEMA_TABLES + _SCHEMA_REST
 
 # فهرس البحث النصي: trigram على الاسم والمسار والتاريخ.
 #
@@ -1029,6 +1039,10 @@ COLOUR_GRID = 4
 # تُظهره المصغرة بدقة، والأكبر تفقد المحتوى حين يتحرك بين الخلايا. القيمة
 # هنا افتراضي فقط، والمحفوظ في ``meta`` هو المرجع.
 COLOUR_GRID_META = "colour_grid"
+# علامات خطوات تعبئة الأعمدة: وجود العمود ليس دليلاً على أن تعبئته وقعت.
+TIME_KNOWN_META = "backfill_time_known"
+DATE_SOURCE_META = "backfill_date_source"
+FOLDER_META = "backfill_folder"
 COLOUR_GRIDS = (4, 8, 12)
 # البصمة تُقرأ من المصغرة لا من الأصل: المصغرة هي ما يراه المستخدم،
 # وأرخص بسبع مرات (0.83 مللي مقابل 6.03). البصمة القديمة من الأصل لا
@@ -2293,8 +2307,12 @@ class Library:
         """يهيّئ الاتصال: الجداول، والأعمدة الجديدة، وفهرس البحث."""
         self._conn = conn
         self._local.conn = conn
-        conn.executescript(_SCHEMA)
+        conn.executescript(_SCHEMA_TABLES)
+        # الأعمدة قبل الفهارس: في قاعدة أُنشئت بنسخة أقدم لا يوجد عمود
+        # ``folder``، وفهرس عليه في نصّ المخطّط كان يُسقط الفتح كله بـ
+        # «no such column: folder» قبل أن تصل الترقية إلى إضافته.
         self._ensure_columns()
+        conn.executescript(_SCHEMA_REST)
         self._search_available = self._init_search(conn)
         self._search_ready = (
             self._search_available and self._meta(_SEARCH_META) == "ready"
@@ -2386,7 +2404,26 @@ class Library:
         return int(count)
 
     def _ensure_columns(self) -> None:
-        """يضيف الأعمدة الجديدة لقواعد بيانات أُنشئت بنسخة أقدم."""
+        """يضيف الأعمدة الجديدة، ويستكمل ما فيها، لقواعد أُنشئت بنسخة أقدم.
+
+        إضافة العمود تُرفَع خطؤها: عمود ناقص يجعل كل استعلام عليه يفشل، فلا
+        معنى لمكتبة تُفتح بدونه. وأما تعبئة العمود فخطوة أخرى، ووجود العمود
+        ليس دليلاً على أنها وقعت - وهذا كان الخلل: عمود يُضاف ثم تفشل تعبئته
+        يبقى موجوداً، فالتشغيل التالي يجد الأعمدة كلها فيمضي، ولا تُعاد التعبئة
+        أبداً. فيبقى ``folder`` فارغاً في كل صفّ (الصور كلها في أعلى المكتبة)،
+        أو ``date_source`` فارغاً (لا يُعرف من أين جاء تاريخ)، أو ``time_known``
+        على قيمته الافتراضية 1 (صورة لا يُعرف وقتها تدّعي أنها في منتصف الليل).
+        ولا واحد من هذه الثلاثة يقول للمستخدم إن شيئاً لم يكتمل.
+
+        فلكل خطوة تعبئة علامة في ``meta`` تُكتب مع عملها في معاملة واحدة:
+        نجحت الخطوة كُتبت العلامة، وفشلت لم تُكتب، فتُعاد في التشغيل التالي.
+        وهذا يصحّ في ``date_source`` و``folder``، لأن كلاً منهما يُشتقّ من
+        المسار ولا يمسّ شيئاً كتبه إنسان. وأما ``time_known`` فحكمه مختلف:
+        يُنفَّذ مرة واحدة عند إضافة عموده، ثم تُكتب علامته وحدها. لأن تمييز
+        «منتصف الليل» عن «وقت مجهول» لا يفرّق بين صفّ قديم جُهل وقته وصفّ
+        اختار صاحبه منتصف الليل بنفسه؛ وإعادة الحكم عليهما معاً تصلح واحدة
+        وتفسد الأخرى، وبيانات المستخدم لا تُخمَّن مرتين.
+        """
         conn = self.conn
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
         if "card" not in columns:
@@ -2407,38 +2444,85 @@ class Library:
             conn.execute(
                 "ALTER TABLE items ADD COLUMN time_known INTEGER NOT NULL DEFAULT 1"
             )
+            conn.commit()
+
+        def mark_unknown_times() -> None:
             # الصفوف القديمة لا تعرف الفرق بين منتصف الليل ووقت مجهول؛ ما
             # خُزّن على 00:00:00 نعدّه مجهولاً، وهذا أوضح من ادّعاء معرفته.
-            conn.execute("UPDATE items SET time_known = 0 WHERE date LIKE '% 00:00:00'")
-            conn.commit()
+            self.conn.execute("UPDATE items SET time_known = 0 WHERE date LIKE '% 00:00:00'")
+
+        if "time_known" in columns:
+            # العمود موجود من قبل، فتمييزه وقع حين أُضيف. وإعادته الآن تخطئ في
+            # صفّ ضبط صاحبه منتصف الليل بيده (has_time_of_day صادق على «00:00»)،
+            # ولا شيء يفرّق بينه وبين صفّ قديم جُهل وقته. فيُكتب العلم وحده:
+            # الخطأ في صفّ من بيانات المستخدم أسوأ من ادّعاء قديم يظهر على
+            # الشاشة («· 00:00») ويستطيع تصحيحه بنفسه.
+            self._mark_backfill_done(TIME_KNOWN_META)
+        else:
+            self._backfill_once(
+                TIME_KNOWN_META,
+                mark_unknown_times,
+                what="تمييز الصور التي لا يُعرف وقتها",
+                effect=(
+                    "ما خُزّن على منتصف الليل يظهر بوقت معروف، ويُعاد التمييز"
+                    " في التشغيل التالي."
+                ),
+            )
+
         if "date_source" not in columns:
             # من أين جاء التاريخ: يُضاف فارغاً ثم يُملأ ما يمكن إثباته فقط -
             # تاريخ الاسم. صفّ لا نعرف مصدره يبقى NULL، فلا يُدَّعى عنه شيء.
             conn.execute("ALTER TABLE items ADD COLUMN date_source TEXT")
             conn.commit()
-            for row in conn.execute("SELECT rel_path, date FROM items").fetchall():
+
+        def record_date_sources() -> None:
+            # الصفوف التي عُرف مصدرها لا تُمسّ: إعادة الكتابة كانت تقلب
+            # «exif» إلى «name» لو وافق تاريخُ الاسم تاريخَ الصفّ، وهو ما لم
+            # يظهر قبل إعادة المحاولة لأن العمود كان جديداً وكل صفوفه NULL.
+            rows = list(
+                self.conn.execute(
+                    "SELECT rel_path, date FROM items WHERE date_source IS NULL"
+                )
+            )
+            for row in rows:
                 parts = parse_timestamp_parts(Path(row["rel_path"]).stem)
                 if parts is None:
                     continue
                 if parts[0].isoformat(sep=" ") != row["date"]:
                     continue
-                conn.execute(
+                self.conn.execute(
                     "UPDATE items SET date_source = 'name' WHERE rel_path = ?",
                     (row["rel_path"],),
                 )
-            conn.commit()
+
+        self._backfill_once(
+            DATE_SOURCE_META,
+            record_date_sources,
+            what="تسجيل مصدر التواريخ",
+            effect="لا يُدَّعى مصدر لا نعرفه، ويُعاد التسجيل في التشغيل التالي.",
+        )
+
         if "colour" not in columns:
             # لا تُحسب هنا: مكتبة فيها آلاف الصور كانت ستُجمّد الإقلاع.
             # العمود يُضاف فارغاً، والحساب يجري في الخلف مرة واحدة.
             conn.execute("ALTER TABLE items ADD COLUMN colour BLOB")
             conn.commit()
-        if self._meta(COLOUR_SOURCE_META) != COLOUR_SOURCE_THUMB:
+        def drop_old_colour_signatures() -> None:
             # البصمة صارت من المصغرة (انظر colour_source_path). بصمة قديمة من
             # الأصل وبصمة جديدة من المصغرة تفترقان 5.1 وسيطاً على شبكة 4x4،
             # أي نصف الحد الافتراضي: خلطهما يجعل نسخة قريبة تبدو بعيدة.
-            conn.execute("UPDATE items SET colour = NULL")
-            self._set_meta(COLOUR_SOURCE_META, COLOUR_SOURCE_THUMB)
-            conn.commit()
+            self.conn.execute("UPDATE items SET colour = NULL")
+
+        self._backfill_once(
+            COLOUR_SOURCE_META,
+            drop_old_colour_signatures,
+            value=COLOUR_SOURCE_THUMB,
+            what="إسقاط بصمات اللون القديمة",
+            effect=(
+                "نسخة قريبة قد تبدو بعيدة حتى تُحسب البصمات من جديد، ويُعاد"
+                " الإسقاط في التشغيل التالي."
+            ),
+        )
         if "thumb_stamp" not in columns:
             # تُضاف فارغة: القيمة تُكتب عند بناء المصغرة التالية، وما لم تُبنَ
             # بعد يبقى NULL ويُعدّه الفحص «لم تُقس» لا «سليم».
@@ -2446,12 +2530,62 @@ class Library:
             conn.commit()
         if "folder" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
-            rows = list(conn.execute("SELECT rel_path FROM items"))
-            conn.executemany(
+            conn.commit()
+
+        def fill_folders() -> None:
+            # الصفوف التي عُبّئت لا تُعاد: التعبئة الكاملة كانت تكتب كل صفّ في
+            # المكتبة كلها عند كل محاولة.
+            rows = list(
+                self.conn.execute(
+                    "SELECT rel_path FROM items WHERE folder IS NULL OR folder = ''"
+                )
+            )
+            self.conn.executemany(
                 "UPDATE items SET folder = ? WHERE rel_path = ?",
                 [(folder_of(row["rel_path"]), row["rel_path"]) for row in rows],
             )
-            conn.commit()
+
+        self._backfill_once(
+            FOLDER_META,
+            fill_folders,
+            what="تعبئة مجلدات الصور",
+            effect="الصور تظهر في أعلى المكتبة بدل مجلداتها، ويُعاد في التشغيل التالي.",
+        )
+
+    def _mark_backfill_done(self, flag: str) -> None:
+        """يكتب علامة خطوة تعبئة لم يبقَ لها عمل: وقعت في تشغيل سابق."""
+        with self.conn:
+            self._set_meta(flag, "done")
+
+    def _backfill_once(
+        self,
+        flag: str,
+        work: Callable[[], None],
+        *,
+        what: str,
+        effect: str,
+        value: str = "done",
+    ) -> bool:
+        """ينفّذ خطوة تعبئة مرة واحدة، وعلامتها تُكتب مع عملها في معاملة واحدة.
+
+        ``what`` اسم الخطوة في جملة «تعذّر ...»، و``effect`` ما يراه المستخدم
+        حين تفشل. ويعيد True إذا كانت الخطوة منتهية، سواء وقعت الآن أو وقعت
+        في تشغيل سابق.
+
+        والفشل لا يُسقط الفتح: المكتبة تعمل بعمود لم تُعبَّأ، وصورها في مكانها.
+        وأما علامة لا تُكتب مع العمل فهي أسوأ من لا علامة، لأنها تقول «تمّ» عن
+        عمل لم يقع.
+        """
+        if self._meta(flag) == value:
+            return True
+        try:
+            with self.conn:
+                work()
+                self._set_meta(flag, value)
+        except sqlite3.Error as error:
+            self.notices.append(f"تعذّر {what}: {describe_io_error(error)}. {effect}")
+            return False
+        return True
 
     def _fill_colour_from(
         self, rel_path: str, source: Path, *, replace: bool = False
@@ -2757,7 +2891,19 @@ class Library:
                 dict.__setitem__(target, row["rel_path"], self.entry_from_row(row))
 
     def _migrate_legacy(self) -> None:
-        """يستورد library.json مرة واحدة عند إنشاء الفهرس، ثم يزيله من الطريق."""
+        """يستورد library.json مرة واحدة عند إنشاء الفهرس، ثم يزيله من الطريق.
+
+        تحذير لمن يكتب الترحيل التالي: التراجع النظيف الذي يمحو ما وصل من
+        بيانات المستخدم ليس سلامة، بل خسارة باسم حسن. ملف قديم فيه ألف صفّ
+        يُستورد منها 999 ثم يفشل واحد: إسقاط المعاملة كلها يعيد الفهرس فارغاً
+        ويقول «لم يتغيّر شيء» - وهو صادق عن قاعدة البيانات، كاذب عن العمل الذي
+        وقع. ولهذا صار كل صفّ يُستورد على حِدته، والصفّ الذي يفشل يُقال باسمه.
+
+        والسؤال الثاني ليس «هل هناك معاملة؟» بل «ماذا تغطّي؟»: المعاملة تغطّي
+        ما في قاعدة البيانات وحدها. نسخة ``library.json`` الاحتياطية ونقلُه
+        جانباً يقعان خارجها، فيمكن أن ينجح الالتزام ويفشل ما بعده. ما يخرج من
+        قاعدة البيانات يُقال عن فشله في الإشعار، لا يُفترض نجاحه.
+        """
         legacy = self.legacy_file
         if not legacy.exists():
             return
