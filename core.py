@@ -43,6 +43,7 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1730,6 +1731,49 @@ def describe_io_error(error: BaseException) -> str:
     if isinstance(error, UserFacingError):
         return str(error)
     return "خطأ غير متوقع لم يعرفه البرنامج"
+
+
+REASON_LIMIT = 300
+# الألف التي تلي لاماً تُرسم معها في بعض المحارف (لا): قطعٌ بينهما يترك لاماً
+# وحدها، وهي حرف مكسور لا كلمة مقصوصة.
+_LAM = "\u0644"
+_ALEF_FORMS = "\u0622\u0623\u0625\u0627"
+
+
+def _cut_safe(text: str, limit: int) -> int:
+    """موضع قطع لا يفصل حرفاً عن علاماته ولا لاماً عن ألفها."""
+    cut = min(limit, len(text))
+    while cut > 0:
+        following = text[cut] if cut < len(text) else ""
+        if following and unicodedata.combining(following):
+            cut -= 1
+            continue
+        if following and following in "\u200c\u200d\ufe0e\ufe0f":
+            cut -= 1
+            continue
+        if following and text[cut - 1] == _LAM and following in _ALEF_FORMS:
+            cut -= 1
+            continue
+        break
+    return cut
+
+
+def shorten_reason(text: str, limit: int = REASON_LIMIT) -> str:
+    """يقصّ سبباً طويلاً عند حدّ كلمة، بلا حرف مكسور، ويقول إنه مقصوص.
+
+    الأسباب في هذا التطبيق نصوص نظام تحمل المسار الكامل: مسار عربي عميق يبلغ
+    300 حرف فعلاً (قيس: 8 مجلدات ← 304، وسبب اللون المركّب ← 409)، فالقصّ
+    ليس نظرياً. والقطع في منتصف كلمة أو بين لام وألفها يُظهر حرفاً مكسوراً،
+    وهو أسوأ من سبب مختصر: من يقرأ السجل بعد شهور يحكم على السبب لا على القصّ.
+    """
+    if len(text) <= limit:
+        return text
+    cut = _cut_safe(text, limit)
+    # حدّ كلمة: آخر مسافة قبل موضع القطع، ما لم تُذهب معظم السبب.
+    space = text.rfind(" ", 0, cut)
+    if space >= cut // 2:
+        cut = space
+    return text[:cut].rstrip() + "…"
 
 
 def failure_record(error: BaseException) -> str:
@@ -5546,7 +5590,11 @@ class Library:
             self.conn.execute(
                 "INSERT OR REPLACE INTO thumb_failures(rel_path, error, at)"
                 " VALUES(?, ?, ?)",
-                (rel_path, error[:300], datetime.now().isoformat(sep=" ", timespec="seconds")),
+                (
+                    rel_path,
+                    shorten_reason(error),
+                    datetime.now().isoformat(sep=" ", timespec="seconds"),
+                ),
             )
 
     def thumb_failure_map(self) -> dict[str, str]:
@@ -5624,7 +5672,7 @@ class Library:
                 " VALUES(?, ?, ?)",
                 (
                     rel_path,
-                    error[:300],
+                    shorten_reason(error),
                     datetime.now().isoformat(sep=" ", timespec="seconds"),
                 ),
             )
