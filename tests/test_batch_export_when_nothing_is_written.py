@@ -66,7 +66,7 @@ def test_the_line_starts_with_the_failure_when_nothing_was_written(
         assert any(name in said for name in ("IMG_0001", "IMG_0002", "IMG_0003")), (
             f"لم تُسمَّ الصورة: {said}"
         )
-        assert "اختفى" in said, f"لم يُقل السبب: {said}"
+        assert "ملفها غائب من القرص" in said, f"لم يُقل السبب: {said}"
     finally:
         library.close()
 
@@ -80,7 +80,9 @@ def test_a_partial_batch_still_says_what_was_written_first(tmp_path: Path) -> No
         said = export_and_read(app)
 
         assert said.startswith("صُدّرت صورة واحدة"), said
-        assert "تعذّرت صورة واحدة" in said, said
+        # الغائبة تُتخطّى ولا تُعدّ فاشلة: الفشل كان يوحي بمحاولة وقعت.
+        assert "تُخطّيت صورة واحدة" in said, said
+        assert "ملفها غائب من القرص" in said, said
         assert "IMG_0001" in said or "IMG_0002" in said, said
     finally:
         library.close()

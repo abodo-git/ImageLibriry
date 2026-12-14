@@ -39,7 +39,14 @@ from core import (
     run_batch,
     save_setting,
 )
-from ui.base import ScreenBase, failure_text, file_is_there
+from ui.base import (
+    GONE_FILE,
+    ScreenBase,
+    failure_text,
+    file_is_there,
+    gone_batch_text,
+    photo_label,
+)
 from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
 from ui.colour_tool import ColourPickFlow, ColourToolView
@@ -2280,11 +2287,41 @@ class LibraryScreen(ScreenBase):
         self.select_mode = False
         self.selected.clear()
 
+    def _split_present(self, entries: list) -> tuple[list, list]:
+        """يفصل ما ملفه في مكانه عمّا ذهب ملفه.
+
+        الفعل على صورة غائبة لا يمكن أن ينجح (تدوير يحتاج قراءة، وتصدير يحتاج
+        ملفاً، ونقل إلى السلة يحتاج ملفاً). فيُفصل قبل العمل، ويُقال في آخر
+        السطر بالجملة نفسها التي تقولها البطاقة، بدل أن يفشل واحداً واحداً
+        بصيغ مختلفة أو «ينجح» على صورة ليست هناك.
+        """
+        present = [entry for entry in entries if file_is_there(entry)]
+        gone = [entry for entry in entries if not file_is_there(entry)]
+        return present, gone
+
+    @staticmethod
+    def _gone_note(gone: list) -> str:
+        if not gone:
+            return ""
+        verb = photo_verb("تُخطّي")
+        if len(gone) == 1:
+            return (
+                f"، و{verb} {photo_count(1)} «{photo_label(gone[0])}»: {GONE_FILE}"
+            )
+        return (
+            f"، و{verb} {photo_count(len(gone))}: {GONE_FILE}"
+            f"، أوّلها «{photo_label(gone[0])}»"
+        )
+
     def _batch_rotate(self, _event) -> None:
         entries = self._batch_entries()
         if not entries:
             return
+        entries, gone = self._split_present(entries)
         self._exit_select_mode()
+        if not entries:
+            self._error(gone_batch_text("تدوير", gone))
+            return
         bar, count, name, stop = self._batch_progress_dialog("تدوير المحدد", len(entries))
         progress = self._batch_progress(bar, count, name, stop)
 
@@ -2313,6 +2350,7 @@ class LibraryScreen(ScreenBase):
                 )
             else:
                 message = f"دُوّرت {photo_count(report.rotated)}"
+            message += self._gone_note(gone)
             if report.failed:
                 self._error(message)
             else:
@@ -2363,7 +2401,11 @@ class LibraryScreen(ScreenBase):
         entries = self._batch_entries()
         if not entries:
             return
+        entries, gone = self._split_present(entries)
         self._exit_select_mode()
+        if not entries:
+            self._error(gone_batch_text("تصدير", gone))
+            return
         bar, count, name, stop = self._batch_progress_dialog("تصدير المحدد", len(entries))
         progress = self._batch_progress(bar, count, name, stop)
 
@@ -2393,6 +2435,7 @@ class LibraryScreen(ScreenBase):
                 )
             else:
                 message = f"صُدّرت {photo_count(report.written)} إلى مجلد Edited"
+            message += self._gone_note(gone)
             if report.renamed:
                 # اسم في مجلد Edited لا يعرفه المستخدم: يُقال بدل أن يبحث عن
                 # ملف باسم لا وجود له ويظنّ التصدير نقص.
@@ -2661,7 +2704,11 @@ class LibraryScreen(ScreenBase):
         def confirm(_event) -> None:
             self.close_dialog()
             self._exit_select_mode()
-            bar, count, name, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
+            present, gone = self._split_present(entries)
+            if not present:
+                self._error(gone_batch_text("النقل إلى السلة", gone))
+                return
+            bar, count, name, stop = self._batch_progress_dialog("حذف المحدد", len(present))
             progress = self._batch_progress(bar, count, name, stop)
 
             def finish(report) -> None:
@@ -2686,12 +2733,13 @@ class LibraryScreen(ScreenBase):
                     )
                 else:
                     message = f"نُقلت {photo_count(report.trashed)} إلى السلة"
+                message += self._gone_note(gone)
                 # التراجع يستعيد ما نُقل فعلاً، لا كل ما كان محدداً.
                 self._toast_undo(message, lambda: self._undo_batch_trash(report.done))
 
             def work() -> None:
                 report = self.library.trash_entries(
-                    entries, progress=progress, should_stop=stop.is_set
+                    present, progress=progress, should_stop=stop.is_set
                 )
                 self.on_ui_thread(lambda: finish(report))
 

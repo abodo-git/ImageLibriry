@@ -318,6 +318,15 @@ def gone_action_text(action: str, entry) -> str:
     )
 
 
+def gone_batch_text(action: str, gone: list) -> str:
+    """كل ما اختير ملفه غائب: العدد، والجملة الواحدة، وأوّل اسم، والمخرج."""
+    first = f"، أوّلها «{photo_label(gone[0])}»" if gone else ""
+    return (
+        f"تعذّر {action} {photo_count(len(gone))}: {GONE_FILE}{first}."
+        " أعد التحديث ليُقرأ ما بقي."
+    )
+
+
 def photo_label(entry) -> str:
     """اسم ملف الصورة كما هو على القرص، لا الاسم المعروض في الشبكة.
 
