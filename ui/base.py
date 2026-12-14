@@ -7,6 +7,7 @@ import errno
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,121 @@ def rtl_progress_bar(value: float | None = 0) -> ft.ProgressBar:
     احتاج حوار جديد شريطاً لم يعد إلى الاتجاه المعاكس سهواً.
     """
     return ft.ProgressBar(value=value, color=PRIMARY, bgcolor=BORDER, rtl=True)
+
+
+@dataclass(frozen=True)
+class IntegrityRow:
+    """سطر واحد في تقرير المكتبة: ما وجده، وما يعنيه، والزرّ الذي يصلحه.
+
+    ثلاثة أجزاء لا أقل: بلا «ما يعنيه» يصير السطر رقماً يُقلق بلا سبب، وبلا
+    زرّ يبقى القارئ يعرف ولا يستطيع أن يفعل. والسطر الذي لا معنى له ولا زرّ
+    يُحذف أو يُدمج في سطر آخر، لا يُترك ليكثر العدد.
+    """
+
+    found: str
+    meaning: str
+    fix: str | None = None
+    action: str | None = None
+
+
+# زرّ لكل إصلاح موجود فعلاً في البرنامج، بالاسم لا بالوصف: الحارس يسأل
+# ``hasattr`` عن الدالة، فزرّ يشير إلى لا شيء يُسقط الاختبار.
+THUMBNAIL_FIX = "أعِد بناء المصغرات"
+RECHECK_FIX = "افحص مرة أخرى"
+RESCAN_FIX = "أعِد القراءة من القرص"
+
+
+def integrity_rows(report) -> list[IntegrityRow]:
+    """تقرير المكتبة سطراً سطراً، أو لا سطر حين لا شيء خطأ.
+
+    المصغرات كلها في سطر واحد لأن معناها واحد والزرّ واحد: التفريق بين
+    «ناقصة» و«قديمة» و«لم تُقس» يعطي ثلاثة أسطر تفعل الشيء نفسه.
+    """
+    rows: list[IntegrityRow] = []
+
+    blind = list(getattr(report, "unreadable", None) or []) + list(
+        getattr(report, "lost_folders", None) or []
+    )
+    if blind:
+        unchecked = len(getattr(report, "unchecked", None) or [])
+        meaning = "ما فيها لم يُنظر إليه أصلاً، فالأعداد أدناه أقلّ من الحقيقة"
+        if unchecked:
+            meaning += f"، ومنها {photo_count(unchecked)} في الفهرس لم تُقَس"
+        rows.append(
+            IntegrityRow(
+                found=f"تعذّر فحص {spot_count(len(blind))} من المكتبة",
+                meaning=meaning,
+                fix=RECHECK_FIX,
+                action="_start_integrity",
+            )
+        )
+
+    if report.missing or report.known_missing:
+        known = len(report.known_missing or [])
+        if report.missing:
+            found = (
+                f"{photo_count(len(report.missing))} في الفهرس بلا ملف،"
+                f" أوّلها «{report.missing[0]}»"
+            )
+            if known:
+                found += f"، و{photo_count(known)} معروفة بأن ملفها غاب من قبل"
+        else:
+            found = (
+                f"{photo_count(known)} معروفة بأن ملفها غائب من فحص سابق،"
+                f" أوّلها «{report.known_missing[0]}»"
+            )
+        rows.append(
+            IntegrityRow(
+                found=found,
+                meaning="بياناتها محفوظة: الاسم والقص والدوران، وملفها ليس في"
+                " مكانه. لا شيء يعيده من هنا، فالقرار قرارك",
+            )
+        )
+
+    if report.untracked:
+        rows.append(
+            IntegrityRow(
+                found=f"{photo_count(len(report.untracked))} في المجلد بلا صفّ"
+                f" في الفهرس، أوّلها «{report.untracked[0]}»",
+                meaning="ستدخل صوراً جديدة إن أعدت قراءة المجلد، وتعديلاتك"
+                " القديمة عليها لا تعود معها",
+                fix=RESCAN_FIX,
+                action="_rescan_from_disk",
+            )
+        )
+
+    if report.missing_in_trash:
+        rows.append(
+            IntegrityRow(
+                found=f"{photo_count(len(report.missing_in_trash))} في السلة بلا"
+                f" ملف، أوّلها «{report.missing_in_trash[0]}»",
+                meaning="لا يمكن استعادتها، وما بقي منها هو بياناتها في الفهرس",
+            )
+        )
+
+    derived = (
+        list(report.no_thumbnail or [])
+        + list(report.no_card or [])
+        + list(report.stale_derived or [])
+        + list(report.stale_settings or [])
+        + list(report.unmeasured or [])
+        + list(report.orphan_backups or [])
+    )
+    if derived:
+        unmeasured = len(report.unmeasured or [])
+        found = f"{photo_count(len(derived))} مصغرة ناقصة أو قديمة"
+        if unmeasured:
+            found += f"، منها {photo_count(unmeasured)} لم تُقس بعد"
+        rows.append(
+            IntegrityRow(
+                found=found,
+                meaning="الشبكة تعرض فراغاً أو صورة بمظهر قديم، والصورة الأصلية"
+                " سليمة ومكانها معروف",
+                fix=THUMBNAIL_FIX,
+                action="_start_rebuild",
+            )
+        )
+    return rows
 
 
 def integrity_sentence(report) -> str:

@@ -38,7 +38,12 @@ from core import (
     settings_file,
 )
 from thumbs import ThumbWorker
-from ui.base import ScreenBase, failure_text, integrity_sentence
+from ui.base import (
+    ScreenBase,
+    failure_text,
+    integrity_rows,
+    integrity_sentence,
+)
 from ui.labels import photo_verb, size_label
 from ui.library import reason_text
 from ui.theme import ACCENT, BORDER, DANGER, MUTED, TEXT
@@ -251,7 +256,10 @@ class SettingsScreen(ScreenBase):
             visible=False,
             on_click=self._start_rebuild,
         )
+        # سطر لكل ما وجده الفحص: ما وجده، وما يعنيه لصوره، والزرّ الذي يصلحه.
+        rows_box = ft.Column([], tight=True, spacing=8)
         self._integrity_controls = (status, start, rebuild)
+        self._integrity_rows_box = rows_box
         return [
             ft.Divider(height=1, color=BORDER),
             ft.Text("سلامة المكتبة", size=12, weight=ft.FontWeight.W_600, color=TEXT),
@@ -263,7 +271,33 @@ class SettingsScreen(ScreenBase):
             ),
             ft.Row([start, rebuild], spacing=6),
             status,
+            rows_box,
         ]
+
+    def _render_integrity_rows(self, report) -> None:
+        """يُرسم سطر لكل ما وجده الفحص، وزرّه إن كان له إصلاح في البرنامج."""
+        box = getattr(self, "_integrity_rows_box", None)
+        if box is None:  # pragma: no cover - قسم لم يُبنَ بعد
+            return
+        box.controls.clear()
+        for row in integrity_rows(report):
+            line: list[ft.Control] = [
+                ft.Column(
+                    [
+                        ft.Text(row.found, size=12, color=TEXT),
+                        ft.Text(row.meaning, size=11, color=MUTED),
+                    ],
+                    tight=True,
+                    spacing=2,
+                    expand=True,
+                )
+            ]
+            handler = getattr(self, row.action, None) if row.action else None
+            if row.fix is not None and handler is not None:
+                line.append(ft.TextButton(row.fix, on_click=handler))
+            box.controls.append(
+                ft.Row(line, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            )
 
     def _start_integrity(self, _event: ft.ControlEvent | None = None) -> None:
         running = getattr(self, "_integrity_thread", None)
@@ -295,6 +329,7 @@ class SettingsScreen(ScreenBase):
             self.page.update()
             return
         status.value = integrity_sentence(report)
+        self._render_integrity_rows(report)
         rebuild.visible = bool(
             report.unmeasured
             or report.stale_settings
@@ -389,6 +424,7 @@ class SettingsScreen(ScreenBase):
                 f" و{photo_verb('تعذّر')} {photo_count(len(failed))}:"
                 f" «{name}» — {reason}"
             )
+        self._render_integrity_rows(report)
         rebuild.visible = bool(
             report.unmeasured
             or report.stale_settings
