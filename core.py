@@ -5373,24 +5373,43 @@ class Library:
         self._delete_previews(entry)
         shutil.move(str(entry.path), str(target))
 
+        # المصغرة مشتقّة تُبنى من الأصل: فشل نقلها (مقفولة في برنامج آخر) لا
+        # يجوز أن يُسقط نقل الصورة كلها. قبل هذا كان الاستثناء يخرج قبل كتابة
+        # الصفّ، فيبقى الصفّ على المسار القديم والملف في الجديد — أي صورة لا
+        # تظهر في المكتبة وملف في تصنيف بلا صفّ. الآن يُكتب الصفّ بلا مصغرة،
+        # والعمل الخلفي يبنيها.
         new_thumb: Path | None = None
         if old_thumb is not None and old_thumb.exists():
             candidate = self.thumbnail_path_for(new_rel_path)
             candidate.parent.mkdir(parents=True, exist_ok=True)
             if candidate != old_thumb:
-                shutil.move(str(old_thumb), str(candidate))
-            new_thumb = candidate
+                try:
+                    shutil.move(str(old_thumb), str(candidate))
+                    new_thumb = candidate
+                except OSError:
+                    # البقايا القديمة تُزال إن أمكن، وإلا بقيت مشتقّاً يتيماً
+                    # يعيد الفحص بناء بديله. ولا صفّ يشير إليها.
+                    with contextlib.suppress(OSError):
+                        old_thumb.unlink()
+                    new_thumb = None
+            else:
+                new_thumb = candidate
 
         # البطاقة والمصغرة الكاملة اسمهما مشتق من اسم المصغرة، وهو مشتق من
         # المسار. تركهما في مكانهما كان يبقي في Thumbnails ملفات لا تخصّ صورة
         # (عشرات الكيلوبايت لكل صورة منقولة) ويترك الفهرس يشير إلى اسم لا علاقة
         # له بالمسار الجديد.
-        new_card, new_fit, moves = self._carry_derived(
-            old_rel_path,
-            new_rel_path,
-            row["card"] if row is not None else None,
-            row["fit"] if row is not None else None,
-        )
+        try:
+            new_card, new_fit, moves = self._carry_derived(
+                old_rel_path,
+                new_rel_path,
+                row["card"] if row is not None else None,
+                row["fit"] if row is not None else None,
+            )
+        except OSError:
+            # نفس القاعدة للبطاقة والمعاينة: مشتقّات. الصفّ يُكتب بلاها،
+            # ويُعاد بناؤها، ولا يُترك ملف بلا صفّ في تصنيف جديد.
+            new_card, new_fit, moves = None, None, []
 
         try:
             self._write_moved_row(

@@ -77,3 +77,48 @@ def test_a_locked_move_leaves_the_row_and_the_files_where_they_were(
         assert library.count("ok") == 1
     finally:
         library.close()
+
+
+def test_a_locked_thumbnail_does_not_leave_the_row_on_the_old_path(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الصورة تنتقل والمصغرة مقفولة: الصفّ يتبع الصورة، والمصغرة تُبنى.
+
+    قيس قبل الإصلاح: الاستثناء يخرج قبل كتابة الصفّ، فيبقى الصفّ على المسار
+    القديم والملف في الجديد — صورة لا تظهر في المكتبة، وملف في تصنيف بلا صفّ
+    (يُضيفه فحص تالٍ صورةً جديدة بلا اسمه ولا قصّه).
+    """
+    library, path = library_with_photo(tmp_path)
+    while library.fill_missing_thumbs(50):
+        pass
+    entry = library.entries["a/قطة.jpg"]
+    real_move = shutil.move
+
+    def refuse(_src, _dst):
+        raise locked_error()
+
+    def move_everything_but_the_thumbnail(src, dst):
+        if "Thumbnails" in str(src) or "Thumbnails" in str(dst):
+            return refuse(src, dst)
+        return real_move(src, dst)
+
+    monkeypatch.setattr(shutil, "move", move_everything_but_the_thumbnail)
+    try:
+        moved = library.move_to_category(entry, "ب")
+    finally:
+        monkeypatch.setattr(shutil, "move", real_move)
+
+    try:
+        assert moved.rel_path == "ب/قطة.jpg"
+        row = library.row("ب/قطة.jpg")
+        assert row is not None and row["status"] == "ok", "الصفّ لم يتبع الصورة"
+        assert library.row("a/قطة.jpg") is None, "صفّ بقي على المسار القديم"
+        assert (tmp_path / "Data" / "ب" / "قطة.jpg").exists()
+        assert not path.exists()
+        assert row["thumb"] is None, "الصفّ يدّعي مصغرة لم تُنقل"
+        assert "ب/قطة.jpg" in library.next_missing_thumbs(10), "المصغرة لن تُعاد"
+        assert library.conn.execute(
+            "SELECT COUNT(*) FROM items WHERE folder = 'ب'"
+        ).fetchone()[0] == 1
+    finally:
+        library.close()
