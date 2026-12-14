@@ -700,16 +700,28 @@ class DetailScreen(ZoomPane, ScreenBase):
             return
         # الحوار لا يُغلق قبل أن ينجح التصدير: مسار موجود لكنه غير قابل
         # للكتابة (قرص ممتلئ، صلاحية) كان يُغلق الحوار ويُبلّغ برسالة عابرة.
-        if self._export(entry, folder, in_place=error):
-            self.page.pop_dialog()
+        ok, caveat = self._export(entry, folder, in_place=error)
+        if not ok:
+            return
+        self.page.pop_dialog()
+        if caveat:
+            # بعد الإغلاق لا قبله: التحذير كان يُكتب في سطر الحوار ثم يُغلق
+            # الحوار في اللحظة نفسها، فلا يقرأه أحد، ويبقى المستخدم يبني على
+            # ملف نُزعت بياناته بلا أن يعلم.
+            self._error(caveat)
 
     def _export(
         self, entry: Entry, folder: Path | None, in_place: ft.Text | None = None
-    ) -> bool:
+    ) -> tuple[bool, str]:
         """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار.
 
         ``in_place`` هو سطر الخطأ في حوار مفتوح: الفشل يُكتب فيه ويبقى الحوار،
         فلا يفقد من كتب مساراً ما كتبه ولا يقرأ سبباً عابراً اختفى.
+
+        ويعيد (نجح؟، تحذيراً يجب أن يُقرأ بعد نجاح الكتابة). التحذير لا يُكتب
+        في ``in_place``: ذاك سطر حوار يُغلق بعد النجاح فوراً، فما يُكتب فيه
+        يُمحى في اللحظة نفسها. ومن كتب مساراً ونجح تصديره لا بد أن يعرف أن
+        بياناته لم تُنقل قبل أن يبني على الملف.
         """
         lost: list[str] = []
 
@@ -724,21 +736,24 @@ class DetailScreen(ZoomPane, ScreenBase):
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
             complain(failure_text("التصدير", exc, photo_label(entry)))
-            return False
+            return False, ""
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
         else:
             message = f"تم التصدير إلى {target.parent}: {target.name}"
         if lost:
             # "تم التصدير" وحدها تجعل المستخدم يظن أن كل شيء انتقل
-            complain(
+            caveat = (
                 f"{message}، ولم تُنقل بيانات EXIF: {lost[0]}."
                 " الأصل لم يُمسّ، وبياناته كما هي فيه."
             )
-            return True
+            if in_place is None:
+                self._error(caveat)
+                return True, ""
+            return True, caveat
         if in_place is None:
             self._toast(message)
-        return True
+        return True, ""
 
     def _rename_dialog(self, entry: Entry) -> None:
         field = ft.TextField(
