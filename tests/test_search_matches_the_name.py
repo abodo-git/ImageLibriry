@@ -23,6 +23,12 @@ def library_with(tmp_path: Path) -> Library:
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (40, 30), (10, 20, 30)).save(path)
     library = Library(root=tmp_path, scan_now=True)
+    # تاريخ ثابت لا يحمل 3: البحث عن رقم في الاسم يجب أن يُقاس على الاسم وحده،
+    # ولا يكون رهناً بدقيقة التشغيل (سقط هذا الاختبار على ويندوز لأن الساعة
+    # كانت 16:13 فصار «3» يطابق تاريخ كل صورة).
+    library.conn.execute("UPDATE items SET date = '2020-01-01 00:00:00'")
+    library.conn.commit()
+    library.load()
     library.ensure_search_index()
     return library
 
@@ -32,15 +38,22 @@ def names_for(library: Library, query: str) -> list[str]:
 
 
 def test_the_seconds_fraction_is_not_searchable(tmp_path: Path) -> None:
+    """أجزاء الثانية ليست شيئاً يراه أحد: تاريخ فيه .799039 لا يُطابَق بـ«79»."""
     library = library_with(tmp_path)
     try:
-        stored = library.conn.execute("SELECT date FROM items LIMIT 1").fetchone()["date"]
-        fraction = stored.split(".")[-1]
-        assert fraction, stored
-        # محرفان: المسار النصّي. كان يطابق الصور كلها بأجزاء الثانية.
-        assert names_for(library, fraction[:2]) == [], (
-            f"بحث {fraction[:2]!r} يطابق أجزاء الثانية"
+        library.conn.execute(
+            "UPDATE items SET date = '2020-01-01 00:00:00.799039'"
         )
+        library.conn.commit()
+        library._set_meta(core._SEARCH_META, "ready")
+        library.conn.commit()
+        library._search_ready = False
+        assert library.ensure_search_index() is not None
+
+        assert names_for(library, "79") == [], "المسار النصّي يطابق أجزاء الثانية"
+        assert names_for(library, "799") == [], "فهرس المحارف يطابق أجزاء الثانية"
+        # والتاريخ نفسه ما زال يُبحث كما يُعرض.
+        assert names_for(library, "2020-01-01 00:00") == sorted(NAMES)
     finally:
         library.close()
 
