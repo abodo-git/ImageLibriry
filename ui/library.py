@@ -24,6 +24,7 @@ from core import (
     category_count,
     describe_io_error,
     event_count,
+    format_date_ltr,
     group_count,
     isolate_ltr,
     isolate_rtl,
@@ -765,6 +766,23 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
+    def _library_count_tooltip(self, summary: dict[str, int]) -> str:
+        """على أي شيء يستند رقم «الكل»: الفهرس، وآخر فحص للقرص.
+
+        الرقم يُقرأ من صفوف الفهرس لا من القرص، وصورة حُذفت من خارج البرنامج
+        تبقى معدودة حتى يُفحص. فيُقال مصدره ووقته، بدل رقم يُقرأ «هذا ما في
+        مكتبتي» وهو ما في فهرسي آخر مرة فُحص.
+        """
+        scanned = self.library.last_scan_at()
+        if scanned is None:
+            basis = "القرص لم يُفحص بعد، فالعدد من الفهرس وحده."
+        else:
+            basis = f"آخر فحص للقرص: {format_date_ltr(scanned)}."
+        lines = [f"في الفهرس: {photo_count(summary['ok'])}.", basis]
+        if summary["missing"]:
+            lines.append(f"ومنها معروفة الغياب: {photo_count(summary['missing'])}.")
+        return "\n".join(lines)
+
     @staticmethod
     def _dupe_count_text(state) -> str:
         """رقم الشريط: المكرر كما أُعلن، ومنه ما لم يبق كذلك.
@@ -862,6 +880,7 @@ class LibraryScreen(ScreenBase):
             "الكل",
             summary["ok"],
             ft.Icons.PHOTO_LIBRARY_OUTLINED,
+            tooltip=self._library_count_tooltip(summary),
         )
         texts["all"] = self._count_text_of(all_tile)
         tiles: list[ft.Control] = [all_tile]
@@ -1106,6 +1125,7 @@ class LibraryScreen(ScreenBase):
         depth: int = 0,
         has_children: bool = False,
         expanded: bool = False,
+        tooltip: str | None = None,
     ) -> ft.Container:
         """بطاقة تصنيف في الشجرة: النقر على الاسم يُرشّح، والسهم وحده يفتح ويطوي.
 
@@ -1117,7 +1137,7 @@ class LibraryScreen(ScreenBase):
         نقرة الآخر.
         """
         selected = self.active_category == category
-        count_text = ft.Text(str(count), size=11, color=MUTED)
+        count_text = ft.Text(str(count), size=11, color=MUTED, tooltip=tooltip)
         tile = ft.Container(
             border_radius=10,
             bgcolor="#EFF6FF" if selected else None,

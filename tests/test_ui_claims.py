@@ -78,3 +78,36 @@ def test_the_count_line_says_what_it_counts(tmp_path: Path) -> None:
         assert "نتيجة" in line
     finally:
         library.close()
+
+
+def test_the_library_count_says_what_it_rests_on(tmp_path: Path) -> None:
+    """رقم «الكل» من الفهرس: يُقال مصدره، ووقت آخر فحص، أو أنه لم يُفحص."""
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=False)
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    try:
+        assert library.last_scan_at() is None
+        tip = LibraryScreen._library_count_tooltip(screen, library.summary_counts())
+        assert "لم يُفحص" in tip, tip
+        assert "الفهرس" in tip, tip
+
+        library.scan()
+        scanned = library.last_scan_at()
+        assert scanned is not None, "الفحص لم يُسجّل وقته"
+        tip = LibraryScreen._library_count_tooltip(screen, library.summary_counts())
+        assert "آخر فحص" in tip, tip
+        assert "صورة" in tip, tip
+    finally:
+        library.close()
+
+    # الوقت يبقى بعد إعادة التشغيل: التلميح لا يعتمد على ذاكرة الجلسة.
+    reopened = Library(root=tmp_path / "lib", scan_now=False)
+    try:
+        assert reopened.last_scan_at() is not None
+    finally:
+        reopened.close()

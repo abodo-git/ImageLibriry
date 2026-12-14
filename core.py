@@ -3309,6 +3309,24 @@ class Library:
             self._set_meta(COLOUR_GRID_META, str(grid))
         return cleared
 
+    LAST_SCAN_META = "last_scan_at"
+
+    def last_scan_at(self) -> datetime | None:
+        """وقت آخر فحص كامل للقرص، أو None إن لم يُفحص بعد.
+
+        عدّ «الكل» يُقرأ من الفهرس، والفهرس يتبع آخر فحص: صورة حُذفت من خارج
+        البرنامج تبقى معدودة حتى يُفحص. فالسؤال «على أي شيء يستند هذا الرقم»
+        جوابه هذا الوقت، ولا يُخزَّن في الذاكرة لأنه يُقرأ بعد إعادة التشغيل.
+        """
+        value = self._meta(self.LAST_SCAN_META)
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            # قيمة قديمة أو مكتوبة بيد: «لا يُعرف» أصدق من وقت مخترع.
+            return None
+
     def _meta(self, key: str) -> str | None:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else None
@@ -4325,6 +4343,13 @@ class Library:
             self.notices.append(report.trouble)
         report.lost_dirs = lost
         self.last_scan = report
+        if not report.cancelled:
+            # فحص أُوقف في منتصفه لا يشهد للمكتبة كلها: وقتُه لا يُكتب، وإلا
+            # قال الشريط «فُحصت الساعة 3» عن نصف فحص.
+            self._set_meta(
+                self.LAST_SCAN_META, datetime.now().isoformat(sep=" ", timespec="seconds")
+            )
+            self.conn.commit()
         # الفحص يضيف صفوفاً ويغيّر تواريخ: العدّ المخزَّن لم يبقَ صادقاً.
         self._date_disagreements = None
 
