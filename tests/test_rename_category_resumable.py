@@ -156,8 +156,38 @@ def test_a_finished_repair_says_it_was_a_repair(tmp_path: Path, monkeypatch) -> 
             for item in page.dialogs
             if isinstance(item, ft.SnackBar) and isinstance(item.content, ft.Text)
         ]
-        assert any("أكملت إعادة تسمية كانت انقطعت" in text for text in texts), texts
+        assert any("استُكملت إعادة تسمية كانت قد انقطعت" in text for text in texts), texts
         assert all(rel.startswith("b/") for rel in rows_by_rel(library))
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_renaming_a_category_with_no_photos_does_not_say_zero(tmp_path: Path) -> None:
+    """تصنيف بلا صور: تُقال حالته، لا «وانتقلت معه لا صور»."""
+    import flet as ft
+    from test_ui_flows import FakePage
+
+    import main as app_module
+
+    (tmp_path / "Data" / "فارغ").mkdir(parents=True)
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    instance.thumbs.stop()
+    try:
+        instance._rename_category_dialog("فارغ")
+        dialog = page.dialogs[-1]
+        dialog.content.controls[0].value = "ممتلئ"
+        dialog.actions[1].on_click(None)
+        texts = [
+            item.content.value
+            for item in page.dialogs
+            if isinstance(item, ft.SnackBar) and isinstance(item.content, ft.Text)
+        ]
+        assert any("ولا صور فيه" in text for text in texts), texts
+        assert not any("لا صور" in text and "وانتقلت" in text for text in texts), texts
+        assert (library.data_dir / "ممتلئ").is_dir()
     finally:
         instance.thumbs.stop()
         library.close()

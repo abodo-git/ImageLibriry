@@ -1188,13 +1188,19 @@ class LibraryScreen(ScreenBase):
             self.page.pop_dialog()
             self._refresh_sidebar()
             self.show_library(restore=False)
-            said = f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}"
+            if moved:
+                said = f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}"
+            else:
+                # تصنيف بلا صور: «وانتقلت معه لا صور» تُقرأ كفشل في نهاية
+                # إعادة تسمية نجحت، ولها حالتها.
+                said = f"أصبح اسم التصنيف «{new_name}»، ولا صور فيه"
             # إعادة تسمية أكملت محاولة انقطعت ليست كالتي نجحت أول مرة: الصور
             # التي وجدت في مكانها الجديد تُقال، وإلا صار الإصلاح غير مرئي ولا
-            # تاريخ لانقطاعه يُقرأ.
+            # تاريخ لانقطاعه يُقرأ. والفعل مبني للمجهول كما في بقية كلام
+            # التطبيق («نُقلت»، «حُذفت»، «أُعيد»)، فلا يُسأل من أكمل.
             report = getattr(self.library, "last_rename", None)
             if report is not None and report.already:
-                said += " (أكملت إعادة تسمية كانت انقطعت)"
+                said += " (استُكملت إعادة تسمية كانت قد انقطعت)"
             self._toast(said)
 
         self.page.show_dialog(
