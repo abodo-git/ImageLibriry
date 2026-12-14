@@ -169,6 +169,34 @@ def integrity_rows(report) -> list[IntegrityRow]:
     return rows
 
 
+def matters_sentence(count: int) -> str:
+    """كم أمراً يحتاج نظره، بصيغة عربية صحيحة وبأرقام لاتينية.
+
+    واحد واثنان لهما صيغتهما، و3-10 جمع، و11+ مفرد منصوب. والسطر لا يسمّي
+    شيئاً: الأسماء والأعداد التفصيلية في الأسطر تحته، والقول مرتين يجعل
+    القارئ يشكّ أن الاثنين يقولان شيئين مختلفين.
+    """
+    if count == 1:
+        return "أمر واحد يحتاج نظرتك"
+    if count == 2:
+        return "أمران يحتاجان نظرتك"
+    if 3 <= count <= 10:
+        return f"{count} أمور تحتاج نظرتك"
+    return f"{count} أمراً يحتاج نظرتك"
+
+
+def integrity_headline(report) -> str:
+    """السطر الواحد فوق الأسطر: عدد ما يحتاج نظره، أو جملة الاتفاق وحدها.
+
+    لا يُقال في السطر ما تقوله الأسطر تحته. مكتبة سليمة: جملة الاتفاق وحدها
+    ولا أسطر.
+    """
+    rows = integrity_rows(report)
+    if not rows:
+        return integrity_sentence(report)
+    return matters_sentence(len(rows))
+
+
 def integrity_sentence(report) -> str:
     """جملة واحدة تقول ما وجده فحص المكتبة، أو أن الفهرس والقرص اتفقا.
 

@@ -11,9 +11,27 @@ import errno
 import os
 from pathlib import Path
 
+import flet as ft
 from PIL import Image
 
 from core import Library
+
+
+def _all_texts(control) -> list[ft.Text]:
+    """كل نصوص عنصر وما تحته: السطر العلوي للصفّ يحمل الجزأين معاً."""
+    found: list[ft.Text] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ft.Text):
+            found.append(node)
+        for attr in ("content", "controls", "actions"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None and child is not node:
+                stack.append(child)
+    return found
 
 
 def library_with_photos(tmp_path: Path, count: int = 2) -> Library:
@@ -203,10 +221,17 @@ def test_the_settings_dialog_runs_the_check_and_says_what_it_found(
         app._integrity_thread.join(timeout=10)
         status, start, _rebuild = app._integrity_controls
         said = status.value
-        assert "بلا ملف" in said, said
-        assert "بلا صفّ" in said, said
-        assert "a/2026-09-01_101010.jpg" in said, said
-        assert "لا يصلح شيئاً" in said, said
+        # السطر فوق الأسطر يقول العدد ولا يكرّر ما تحته (قرار 23:39): التفاصيل
+        # في الأسطر وحدها، والأسماء فيها لا في السطر العلوي.
+        assert said == "أمران يحتاجان نظرتك", said
+        rows = [
+            text.value
+            for control in app._integrity_rows_box.controls
+            for text in _all_texts(control)
+        ]
+        assert any("بلا ملف" in text for text in rows), rows
+        assert any("بلا صفّ" in text for text in rows), rows
+        assert any("a/2026-09-01_101010.jpg" in text for text in rows), rows
         assert start.disabled is False
         assert not any(ch in said for ch in "٠١٢٣٤٥٦٧٨٩"), said
     finally:

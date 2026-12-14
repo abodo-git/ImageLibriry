@@ -10,11 +10,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import flet as ft
+import pytest
 from PIL import Image
 
 import main as app_module
 from core import IntegrityReport, Library
-from ui.base import integrity_rows, integrity_sentence
+from ui.base import integrity_headline, integrity_rows, integrity_sentence
 
 
 def report_with(**fields) -> IntegrityReport:
@@ -105,6 +106,8 @@ def test_the_section_draws_a_button_only_for_rows_that_have_a_fix(tmp_path: Path
     try:
         app._integrity_section()
         app._integrity_done(report_with(no_thumbnail=["a/1.jpg"]), "")
+        status = app._integrity_controls[0]
+        assert status.value == "أمر واحد يحتاج نظرتك", status.value
         box = app._integrity_rows_box
         assert len(box.controls) == 1
         labels = [
@@ -125,5 +128,43 @@ def test_the_section_draws_a_button_only_for_rows_that_have_a_fix(tmp_path: Path
 
         app._integrity_done(report_with(), "")
         assert app._integrity_rows_box.controls == [], "مكتبة سليمة: لا سطر"
+        assert status.value.endswith("بلا خلل."), status.value
     finally:
         library.close()
+
+
+def test_the_line_above_the_rows_counts_and_does_not_repeat_them() -> None:
+    """سطر واحد قصير فوق الأسطر يقول كم أمراً، ولا يسمّي شيئاً ممّا تحته."""
+    report = report_with(
+        missing=["a/خ.jpg"], untracked=["a/ط.jpg"], no_thumbnail=["c/ع.jpg"]
+    )
+    headline = integrity_headline(report)
+    assert headline == "3 أمور تحتاج نظرتك", headline
+    # لا اسم ولا تفصيل: ما تحته يقول التفاصيل.
+    for row in integrity_rows(report):
+        assert row.found not in headline
+    assert "بلا ملف" not in headline
+    assert "خ.jpg" not in headline
+
+
+def test_a_sound_library_gets_the_agreement_sentence_alone() -> None:
+    report = report_with()
+    assert integrity_headline(report) == integrity_sentence(report)
+    assert integrity_headline(report).endswith("بلا خلل.")
+
+
+@pytest.mark.parametrize(
+    "count,expected",
+    [
+        (1, "أمر واحد يحتاج نظرتك"),
+        (2, "أمران يحتاجان نظرتك"),
+        (3, "3 أمور تحتاج نظرتك"),
+        (10, "10 أمور تحتاج نظرتك"),
+        (11, "11 أمراً يحتاج نظرتك"),
+        (25, "25 أمراً يحتاج نظرتك"),
+    ],
+)
+def test_the_count_reads_in_arabic_and_in_latin_digits(count: int, expected: str) -> None:
+    from ui.base import matters_sentence
+
+    assert matters_sentence(count) == expected

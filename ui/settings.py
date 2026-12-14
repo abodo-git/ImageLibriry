@@ -41,8 +41,8 @@ from thumbs import ThumbWorker
 from ui.base import (
     ScreenBase,
     failure_text,
+    integrity_headline,
     integrity_rows,
-    integrity_sentence,
 )
 from ui.labels import photo_verb, size_label
 from ui.library import reason_text
@@ -328,7 +328,9 @@ class SettingsScreen(ScreenBase):
             status.value = error or "تعذّر الفحص."
             self.page.update()
             return
-        status.value = integrity_sentence(report)
+        # سطر واحد فوق الأسطر: عدد ما يحتاج نظره. والتفاصيل في الأسطر وحدها،
+        # فلا جملة تكرّر ما تحتها.
+        status.value = integrity_headline(report)
         self._render_integrity_rows(report)
         rebuild.visible = bool(
             report.unmeasured
@@ -411,7 +413,7 @@ class SettingsScreen(ScreenBase):
             status.value = error or "تعذّرت إعادة البناء."
             self.page.update()
             return
-        status.value = f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}."
+        status.value = f"أُعيد بناء {photo_count(built)}. {integrity_headline(report)}"
         if failed:
             # الاسم والسبب: «تعذّر 1» تترك صاحب المكتبة يفتحها واحدة واحدة.
             name = Path(failed[0]).name
@@ -420,9 +422,9 @@ class SettingsScreen(ScreenBase):
             if reason is None:
                 reason = "السبب غير معروف، وتفاصيله في تلميح البطاقة"
             status.value = (
-                f"{integrity_sentence(report)} أُعيد بناء {photo_count(built)}،"
+                f"أُعيد بناء {photo_count(built)}،"
                 f" و{photo_verb('تعذّر')} {photo_count(len(failed))}:"
-                f" «{name}» — {reason}"
+                f" «{name}» — {reason}. {integrity_headline(report)}"
             )
         self._render_integrity_rows(report)
         rebuild.visible = bool(
