@@ -2719,7 +2719,14 @@ class LibraryScreen(ScreenBase):
                 " وما فُحص محفوظ. أعد التحديث لإكمال الباقي"
             )
             return
-        if report is not None and report.trouble:
+        if report is not None and getattr(report, "partial", False):
+            # المكتبة لم تُفحص كلها: عدد «أُضيف» عدد ناقص، فلا يُقال كأنه كامل
+            # ولا يُقال «لا صور جديدة» ومجلد لم يُقرأ قط.
+            head = "لم تُفحص المكتبة كلها."
+            if added:
+                head = f"أضيفت {photo_count(added)}، ولم تُفحص المكتبة كلها."
+            self._toast(f"{head}\n{report.trouble}".strip())
+        elif report is not None and report.trouble:
             # ما اختفى أثناء الفحص أهم من عدد ما أُضيف.
             self._toast(report.trouble)
         elif added:

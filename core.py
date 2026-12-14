@@ -1560,6 +1560,15 @@ class ScanReport:
     # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
     trouble: str = ""
 
+    @property
+    def partial(self) -> bool:
+        """هل الفحص لم ينظر إلى المكتبة كلها؟
+
+        عدد «أُضيف» يُبنى على ما مشى عليه الفحص؛ ومنطقة لم تُقرأ تجعله عدداً
+        ناقصاً يقرأه المستخدم كأنه كامل («0 أُضيف» ومجلد لم يُقرأ قط).
+        """
+        return bool(self.unreadable_dirs or self.unreadable_entries or self.lost_dirs)
+
 
 @dataclass
 class IntegrityReport:

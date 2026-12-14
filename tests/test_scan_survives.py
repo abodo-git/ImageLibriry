@@ -220,3 +220,70 @@ def test_an_entry_that_really_vanished_is_still_marked_missing(
     assert library.count("ok") == 1
     assert "تعذّر فحص" not in report.trouble, report.trouble
     library.close()
+
+
+def _app_with_page(tmp_path: Path):
+    from test_ui_flows import FakePage
+
+    import main as app_module
+
+    library = Library(root=tmp_path)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    return instance, page, library
+
+
+def test_a_partial_refresh_never_says_no_new_photos(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مجلد لم يُقرأ: لا يُقال «لا صور جديدة»، ويُقال إن المكتبة لم تُفحص كلها."""
+    make_image(tmp_path / "Data" / "a" / "2026-01-01_101010.jpg")
+    instance, page, library = _app_with_page(tmp_path)
+    hits = {"count": 0}
+    real_scandir = os.scandir
+
+    def refuse_folder(path):
+        if Path(path).resolve() == (tmp_path / "Data" / "a").resolve():
+            hits["count"] += 1
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(core.os, "scandir", refuse_folder)
+    try:
+        instance._on_refresh(None)
+        said = page.dialogs[-1].content.value
+        assert hits["count"] >= 1, hits
+        assert "لم تُفحص المكتبة كلها" in said, said
+        assert "لا صور جديدة" not in said, said
+        assert "لم يُقرأ" in said, said
+    finally:
+        instance.thumbs.stop()
+        library.close()
+
+
+def test_a_partial_refresh_qualifies_the_added_count(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """العدد يُقال مع تأهيله: أُضيفت صور، ولم تُفحص المكتبة كلها."""
+    make_image(tmp_path / "Data" / "a" / "2026-01-01_101010.jpg")
+    instance, page, library = _app_with_page(tmp_path)
+    make_image(tmp_path / "Data" / "b" / "2026-01-02_101010.jpg", (200, 40, 40))
+    hits = {"count": 0}
+    real_scandir = os.scandir
+
+    def refuse_folder(path):
+        if Path(path).resolve() == (tmp_path / "Data" / "a").resolve():
+            hits["count"] += 1
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(core.os, "scandir", refuse_folder)
+    try:
+        instance._on_refresh(None)
+        said = page.dialogs[-1].content.value
+        assert hits["count"] >= 1, hits
+        assert "أضيفت" in said, said
+        assert "لم تُفحص المكتبة كلها" in said, said
+    finally:
+        instance.thumbs.stop()
+        library.close()

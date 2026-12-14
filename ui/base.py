@@ -62,18 +62,18 @@ def integrity_sentence(report) -> str:
     """
     if report.clean:
         return f"الفهرس والقرص متفقان: {photo_count(report.rows)} بلا خلل."
+    # سطر لكل فكرة، لا أربع أفكار في سطر واحد: القارئ هنا قلق أصلاً. التأهيل
+    # أولاً، ثم ما ينطبق عليه، ثم الطمأنة آخراً.
     parts: list[str] = []
     if getattr(report, "unreadable", None):
-        # يُقال أولاً: كل عدد بعده أقلّ من الحقيقة، والقارئ يجب أن يعرف ذلك
-        # قبل أن يقرأ الأعداد لا بعدها.
         parts.append(
             f"تعذّر فحص {spot_count(len(report.unreadable))} من المكتبة، فما فيه"
-            " لم يُفحص والأعداد التالية أقلّ من الحقيقة"
+            " لم يُفحص والأعداد التالية أقلّ من الحقيقة."
         )
     if getattr(report, "unchecked", None):
         parts.append(
             f"{photo_count(len(report.unchecked))} في الفهرس داخل موضع لم يُفحص،"
-            f" فلا يُقال إن ملفها غائب، أوّلها «{report.unchecked[0]}»"
+            f" أوّلها «{report.unchecked[0]}»، ولا يُقال عن ملفها إنه غائب."
         )
     if report.missing:
         parts.append(
@@ -132,7 +132,7 @@ def integrity_sentence(report) -> str:
             f"لا خلل جديد، و{photo_count(len(report.known_missing))} معروفة"
             " بأن ملفها غائب. الفحص لا يصلح شيئاً."
         )
-    return "؛ ".join(parts) + ". الفحص لا يصلح شيئاً ولا يمسّ صورة."
+    return "\n".join(parts) + "\nالفحص لا يصلح شيئاً ولا يمسّ صورة."
 
 
 def photo_label(entry) -> str:

@@ -246,7 +246,7 @@ class ImageLibraryApp(
     def _finish_background_scan(self, added: int, built: int | None, report) -> None:
         """ما يلمس الشاشة بعد الفحص، على خيط الواجهة."""
         self.scanning = False
-        self._refresh_after_background(added)
+        self._refresh_after_background(added, report)
         if report is not None and report.trouble:
             self._toast(report.trouble)
         if built is not None:
@@ -263,11 +263,14 @@ class ImageLibraryApp(
         self._toast("جارٍ بناء فهرس البحث…")
         return self.library.ensure_search_index()
 
-    def _refresh_after_background(self, added: int) -> None:
+    def _refresh_after_background(self, added: int, report=None) -> None:
         """يحدّث شاشة المكتبة من خيط خلفي دون سحب الشاشة من المستخدم."""
         if self.current is None:
             self.show_library()
-        if added:
+        if added and report is not None and getattr(report, "partial", False):
+            # العدد ناقص لأن المكتبة لم تُفحص كلها، فيُقال معه لا وحده.
+            self._toast(f"أضيفت {photo_count(added)}، ولم تُفحص المكتبة كلها.")
+        elif added:
             self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
 
     # ------------------------------------------------------------------
