@@ -298,6 +298,11 @@ class LibraryScreen(ScreenBase):
         # قبل بناء التحذيرات: تحذير الفشل يقرأ هذه الخريطة، وإلا ظهر متأخراً
         # برسمة واحدة عند فتح مكتبة فيها صور تعذّرت.
         self._thumb_failures = self.library.thumb_failure_map()
+        # آخر عدد معروف لـ«بلا مصغرة»، وحالة الحساب الجاري. الرسم يقرأ الأول
+        # ولا يحسب: الحساب على خيط (انظر _start_missing_thumbs_count).
+        if not hasattr(self, "_missing_count"):
+            self._missing_count: int | None = None
+            self._missing_busy = False
         # أحداث الجلسة (ترقية، سجل حذف، خطأ إقلاع): تُنسخ مرة إلى الشاشة،
         # ولا تُمحى بإعادة بناء. أما ما يصف حالة فيُقرأ من المكتبة كل بناء.
         # القائمة تعيش الجلسة، وهذه الشاشة تُبنى من جديد عند كل عودة من
@@ -602,13 +607,14 @@ class LibraryScreen(ScreenBase):
         تحته.
         """
         count = ft.Container(content=self.count_text)
+        self._no_thumb_chip = ft.Switch(
+            label=self._no_thumb_label(),
+            value=self.no_thumb_only,
+            active_color=PRIMARY,
+            on_change=self._on_toggle_no_thumb,
+        )
         switches = [
-            ft.Switch(
-                label=self._no_thumb_label(),
-                value=self.no_thumb_only,
-                active_color=PRIMARY,
-                on_change=self._on_toggle_no_thumb,
-            ),
+            self._no_thumb_chip,
             ft.Switch(
                 label=self._guessed_date_label(),
                 value=self.guessed_date_only,
@@ -1370,11 +1376,12 @@ class LibraryScreen(ScreenBase):
             self.search_field.update()
 
     def _no_thumb_paths(self) -> list[str]:
-        """الصور بلا مصغرة على القرص.
+        """الصور بلا مصغرة: آخر رقم معروف، بلا قياس على القرص في كل رسم.
 
-        لا تُحفظ في ذاكرة: الملف قد يُحذف أو يُصنع خارج الفهرس، وذاكرة
-        مفتاحية بعدّاد تغييرات الفهرس لا ترى ذلك فتخفي صورة ناقصة أو تُبقي
-        صورة صُنعت. المسح نفسه شجرة واحدة (انظر _existing_thumbnails).
+        القياس على القرص يقع عند تفعيل الشريحة (``_on_toggle_no_thumb``)،
+        لأن ذاك هو حيث يهمّ المستخدم أن يرى ما حُذف فعلاً. وبين التفعيل وحذف
+        ملف من خارج التطبيق يمكن أن يكون الرقم قديماً - مقايضة مكتوبة في
+        ``core.paths_without_thumbnail`` لا متروكة لتُكتشف.
         """
         return self.library.paths_without_thumbnail()
 
@@ -1419,7 +1426,46 @@ class LibraryScreen(ScreenBase):
         self._refresh_alerts()
 
     def _no_thumb_label(self) -> str:
-        return f"بلا مصغرة ({photo_count(len(self._no_thumb_paths()))})"
+        """آخر عدد معروف. والحساب لا يجري في الرسم بل على خيط (انظر أدناه)."""
+        if self._missing_count is None:
+            return "بلا مصغرة (…)"
+        return f"بلا مصغرة ({photo_count(self._missing_count)})"
+
+    def _start_missing_thumbs_count(self) -> None:
+        """يحسب عدد «بلا مصغرة» على خيط، والرسم يعرض آخر عدد معروف.
+
+        القياس على القرص 27.1 مللي على ويندوز لـ3,000 صفّ (نحو 217 لـ24,000).
+        فلو جرى في الرسم لانتقل التجميد من كل نقرة إلى أول رسم بعد كل تغيير -
+        وهو ليس إصلاحاً. فالحساب هنا، والنتيجة تصل حين تصل.
+        """
+        if self._missing_busy:
+            return
+        self._missing_busy = True
+
+        def work() -> None:
+            paths: list[str] | None = None
+            try:
+                paths = self.library.paths_without_thumbnail(verify_disk=True)
+            except Exception:  # noqa: BLE001 - فشل القياس يُبقي العدد القديم
+                paths = None
+
+            def done() -> None:
+                self._missing_busy = False
+                if paths is not None:
+                    self._missing_count = len(paths)
+                    chip = getattr(self, "_no_thumb_chip", None)
+                    if chip is not None:
+                        with contextlib.suppress(Exception):
+                            chip.label = self._no_thumb_label()
+                            chip.update()
+
+            self.on_ui_thread(done)
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # pragma: no cover - صفحة بلا خيوط
+            work()
+        else:
+            runner(work)
 
     def _guessed_date_label(self) -> str:
         return f"تاريخ مخمَّن ({photo_count(len(self._guessed_date_paths()))})"
@@ -1454,6 +1500,9 @@ class LibraryScreen(ScreenBase):
 
     def _on_toggle_no_thumb(self, event) -> None:
         self.no_thumb_only = bool(event.control.value)
+        # هنا تُستعاد حقيقة القرص، لكن على خيط: التفاعل يهمّه الرقم الصادق،
+        # والرسم لا ينتظر القياس.
+        self._start_missing_thumbs_count()
         event.control.label = self._no_thumb_label()
         self._refresh_list(keep_position=False)
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت

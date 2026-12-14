@@ -2227,6 +2227,9 @@ class Library:
         # أبداً. مجموع الاتصالات المفتوحة وحده كان ينقص عند إغلاق اتصال، وقد
         # يستقر على قيمة سابقة فيمرّ تغيير بلا إبطال.
         self._closed_changes = 0
+        # مخزن «بلا مصغرة»: (النسخة التي حُسب عندها، المسارات). مفتاحه
+        # write_version لا الوقت، ولا يُبطل من كل موضع نداء.
+        self._missing_thumbs: tuple[int, list[str]] | None = None
         # هل يستطيع SQLite بناء فهرس البحث، وهل بُني كاملاً؟ يُقرأ من القرص
         # عند الفتح، فمكتبة قديمة تُفتح وتُبحث قبل أن يُبنى.
         self._search_available = False
@@ -6460,7 +6463,23 @@ class Library:
         self._date_disagreements = (disagreeing, considered)
         return self._date_disagreements
 
-    def paths_without_thumbnail(self) -> list[str]:
+    def paths_without_thumbnail(self, *, verify_disk: bool = False) -> list[str]:
+        """الصور بلا مصغرة على القرص، من المخزن ما لم تتغيّر المكتبة.
+
+        والمقايضة مكتوبة لا متروكة لتُكتشف: المخزن مفتاحه ``write_version``،
+        فحذف ملف مصغرة من خارج التطبيق لا يحرّكه. فبين آخر ``verify_disk=True``
+        ولحظة الحذف يمكن أن يقول الرقم شيئاً قديماً. والتفعيل - فتح الشريحة -
+        هو حيث تُستعاد حقيقة القرص، والرسم يقرأ آخر رقم معروف فلا ينتظر.
+        """
+        cached = self._missing_thumbs
+        if not verify_disk and cached is not None and cached[0] == self.write_version:
+            return list(cached[1])
+        version = self.write_version
+        paths = self._find_missing_thumbs()
+        self._missing_thumbs = (version, paths)
+        return list(paths)
+
+    def _find_missing_thumbs(self) -> list[str]:
         """الصور التي لا مصغرة لها على القرص، ومنها ما سُجّل فشله.
 
         الشرط الصادق هو الملف على القرص لا عمود ``thumb``: العمود قد يقول

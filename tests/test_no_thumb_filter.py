@@ -83,10 +83,12 @@ def test_the_filter_shows_only_those_photos_with_its_count(tmp_path: Path) -> No
         gone = "d/2026-09-01_101010.jpg"
         library.thumbnail_path_for(gone).unlink()
         app.show_library()
-        assert app._no_thumb_label() == "بلا مصغرة (صورة واحدة)"
 
+        # الرسم يقرأ آخر رقم معروف، والقياس على القرص يقع عند تفعيل الشريحة
+        # (core.paths_without_thumbnail: مقايضة مكتوبة). فالحكم هنا بعد التفعيل.
         event = SimpleNamespace(control=SimpleNamespace(value=True, label=""))
         app._on_toggle_no_thumb(event)
+        assert app._no_thumb_label() == "بلا مصغرة (صورة واحدة)"
         assert app.no_thumb_only is True
         assert len(app.grid.controls) == 1, "الفلتر لم يُبقِ إلا الناقصة"
         assert "بلا مصغرة" in app.count_text.value
@@ -106,9 +108,14 @@ def test_the_list_follows_the_disk_after_the_thumbnail_is_made(
     try:
         gone = "d/2026-09-02_101010.jpg"
         library.thumbnail_path_for(gone).unlink()
+        # حذف ملف لا يكتب في الفهرس، فالرقم المخزَّن لا يراه: الحساب يُطلب
+        # صراحةً (وهو على خيط في التطبيق، وعلى هذه الصفحة يجري فوراً)
+        app._start_missing_thumbs_count()
         assert app._no_thumb_label() == "بلا مصغرة (صورة واحدة)"
         assert library.fill_missing_thumbs(10) == 0, "العمل الخلفي لا يمسح الشجرة"
         assert library.fill_missing_thumbs(10, include_vanished=True) == 1
+        # والعدد يتبع القرص حين يُطلب حسابه من جديد
+        app._start_missing_thumbs_count()
         assert app._no_thumb_label() == "بلا مصغرة (لا صور)"
     finally:
         app.thumbs.stop()
