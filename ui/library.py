@@ -2134,7 +2134,11 @@ class LibraryScreen(ScreenBase):
             try:
                 self.library.restore_from_trash(entry)
                 restored += 1
-            except (OSError, ValueError) as error:
+            except Exception as error:  # noqa: BLE001 - صورة واحدة لا تُسقط التراجع
+                # سببٌ متوقّع أو غير متوقّع: يُقال ويُتجاوز. قيس أن قفلاً عابراً
+                # في الفهرس على الصورة الثانية أوقف التراجع: استُعيدت واحدة من
+                # ثلاث، وبقيت اثنتان في السلة بلا كلمة لأن الاستثناء خرج من
+                # هنا ولم يقرأه أحد.
                 failures.append(f"«{entry.name}»: {describe_io_error(error)}")
         self._refresh_list()
         if not failures:

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import flet as ft
@@ -124,3 +125,37 @@ def test_the_delete_confirm_is_modal_so_its_count_cannot_go_stale(app) -> None:
     instance.select_mode = True
     instance._batch_delete(None)
     assert page.dialogs[-1].modal is True, "حوار حذف غير حاجب: العدد قد يكذب"
+
+
+def test_a_locked_index_does_not_stop_the_undo(app, monkeypatch) -> None:
+    """قفلٌ عابر في الفهرس على صورة واحدة لا يُسقط التراجع كله بلا كلمة.
+
+    قيس قبل التغيير: ثلاث صور، قفل على الثانية، فاستُعيدت واحدة وبقيت اثنتان
+    في السلة، والاستثناء خرج من معالج الواجهة بلا رسالة.
+    """
+    instance, page, library = app
+    entries = library.all_entries()[:3]
+    instance._refresh_list = lambda update=True: None
+    report = library.trash_entries(entries)
+    assert report.trashed == 3
+
+    real = Library.restore_from_trash
+    calls = {"n": 0}
+
+    def locked_on_the_second(self, entry):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, entry)
+
+    monkeypatch.setattr(Library, "restore_from_trash", locked_on_the_second)
+    instance._undo_batch_trash(report.done)
+    monkeypatch.setattr(Library, "restore_from_trash", real)
+
+    assert len(library.trashed_entries()) == 1, "توقف التراجع عند أول خطأ"
+    said = " ".join(
+        item.content.value
+        for item in page.dialogs
+        if isinstance(item, ft.SnackBar) and isinstance(item.content, ft.Text)
+    )
+    assert "مشغول" in said, f"لم يُقل سبب تعذّر الصورة: {said!r}"
