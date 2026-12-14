@@ -4621,9 +4621,18 @@ class Library:
                 full = full.convert("RGB")
             output = self.fit_thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
-            return self._write_fit_view(entry, full, output)
+            row = self.row(entry.rel_path)
+            stamp = self._thumb_stamp(row) if row is not None else None
+            return self._write_fit_view(entry, full, output, stamp=stamp)
 
-    def _write_fit_view(self, entry: Entry, picture: Image.Image, fit: Path) -> Path:
+    def _write_fit_view(
+        self,
+        entry: Entry,
+        picture: Image.Image,
+        fit: Path,
+        *,
+        stamp: str | None = None,
+    ) -> Path | None:
         """نسخة عرض من المصغرة الكاملة، باسم يحمل بصمة محتواها.
 
         Flet يخزّن الصورة حسب مصدرها: باسم ثابت كان القصّ الجديد لا يظهر حتى
@@ -4634,6 +4643,14 @@ class Library:
         picture.save(buffer, "JPEG", quality=FIT_QUALITY, optimize=True)
         data = buffer.getvalue()
         digest = hashlib.sha1(data).hexdigest()[:10]
+        # الحارس نفسه الذي على البطاقة: نسخة العرض مشتقة من مصغرةٍ ما، ويجب
+        # أن تكون تلك المصغرة هي الحالية لحظة الكتابة، وإلا كُتبت نسخة من قصٍّ
+        # قديم ووُضع مسارها في الصفّ.
+        if stamp is not None:
+            row = self.row(entry.rel_path)
+            current = self._thumb_stamp(row) if row is not None else None
+            if current != stamp:
+                return None
         target = fit.with_name(f"{fit.stem}-{digest}{fit.suffix}")
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
@@ -4823,7 +4840,10 @@ class Library:
             # فالتفاصيل تعرض المربّعة، ولا يجوز أن يُفشل ذلك بناء المصغرة.
             with contextlib.suppress(OSError):
                 self._write_fit_view(
-                    entry, full, self.fit_thumbnail_path_for(entry.rel_path)
+                    entry,
+                    full,
+                    self.fit_thumbnail_path_for(entry.rel_path),
+                    stamp=thumb_stamp,
                 )
 
         entry.thumb_path = output

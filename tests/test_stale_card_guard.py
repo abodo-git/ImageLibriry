@@ -61,3 +61,45 @@ def test_a_card_built_from_a_stale_thumbnail_is_refused(tmp_path: Path) -> None:
         assert after_files == before_files, "كُتب ملف بطاقة رغم الرفض"
     finally:
         library.close()
+
+
+def test_a_fit_view_built_from_a_stale_thumbnail_is_refused(tmp_path: Path) -> None:
+    """نسخة العرض من نفس العائلة: مصغرة تُقرأ، ثم قصّ، ثم كتابة قديمة.
+
+    الضبط سالب هنا أيضاً: لا يكفي أن يمرّ الطريق السليم، بل يجب أن تُرفض
+    الكتابة القديمة ويبقى الملف على القرص كما هو.
+    """
+    make_image(tmp_path / "Data" / "d" / "2026-08-02_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        fit = library.ensure_fit_thumbnail(entry)
+        assert fit is not None and fit.exists()
+
+        stale_stamp = library._thumb_stamp(library.row(entry.rel_path))
+        with Image.open(fit) as image:
+            old_picture = image.convert("RGB").copy()
+
+        library.make_thumbnail(entry, (0.2, 0.2, 0.8, 0.8))
+        current_fit = entry.fit_view
+        before_files = {p for p in fit.parent.iterdir() if p.is_file()}
+
+        refused = library._write_fit_view(
+            entry,
+            old_picture,
+            library.fit_thumbnail_path_for(entry.rel_path),
+            stamp=stale_stamp,
+        )
+
+        assert refused is None, "قُبلت نسخة عرض مبنية من مصغرة قديمة"
+        assert entry.fit_view == current_fit, "نسخة العرض في الذاكرة تغيّرت"
+        row = library.row(entry.rel_path)
+        expected = Path(row["fit"]).name if row["fit"] else None
+        assert expected == (current_fit.name if current_fit else None), (
+            f"الصفّ يشير إلى {row['fit']} لا إلى {current_fit}"
+        )
+        after_files = {p for p in fit.parent.iterdir() if p.is_file()}
+        assert after_files == before_files, "كُتب ملف نسخة عرض رغم الرفض"
+    finally:
+        library.close()
