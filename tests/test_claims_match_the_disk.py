@@ -146,6 +146,44 @@ def test_purging_one_photo_removes_the_file_from_disk(tmp_path: Path) -> None:
         library.close()
 
 
+def test_a_file_at_a_trashed_photo_path_is_not_absorbed_into_its_record(
+    tmp_path: Path,
+) -> None:
+    """ملف ظهر في مسار صورة في السلة ليس ملفها: لا يُكتب على سجلها ولا يصمت الفحص.
+
+    كان الفحص يقرأ الملف الجديد ويضع بصمته وحجمه على سجل الصورة التي في السلة،
+    ويُسقط مصغرتها، ويترك الصورة الجديدة غير مرئية بلا كلمة. فسجل السلة صار
+    يصف صورة أخرى، والاستعادة بعده تُعيد صورة ببصمة ليست لها.
+    """
+    library, path = one_photo(tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        before = library.row(entry.rel_path)
+        assert before is not None and before["thumb"] is not None
+        library.trash(entry)
+        trashed = library.row(entry.rel_path)
+        assert trashed is not None
+
+        # صورة أخرى بالاسم نفسه، بحجم مختلف
+        make_image(path, color=(200, 20, 20), size=(120, 80))
+        library.scan()
+
+        row = library.row(entry.rel_path)
+        assert row is not None and row["status"] == "trashed"
+        assert row["content_hash"] == trashed["content_hash"], (
+            "سجل صورة السلة كُتب من ملف آخر"
+        )
+        assert row["thumb"] == trashed["thumb"], "أُسقطت مصغرة صورة السلة"
+        assert library.last_scan is not None
+        trouble = library.last_scan.trouble
+        assert entry.rel_path in trouble, (
+            f"لم يُقل إن الملف محجوز بمسار صورة في السلة: {trouble!r}"
+        )
+    finally:
+        library.close()
+
+
 def test_a_permanent_delete_leaves_no_derived_file_behind(tmp_path: Path) -> None:
     """«حُذفت نهائياً»: لا مصغرة ولا بطاقة ولا معاينة تبقى في Thumbnails.
 

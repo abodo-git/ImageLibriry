@@ -2944,6 +2944,9 @@ class Library:
 
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         report.planned = len(found)
+        # ملفات ظهرت في مسار محجوز لصورة في السلة: ليست صورها، ولا تُدمج في
+        # سجلها. تُعدّ وتُسمّى، فلا يبقى ملف في مجلد المكتبة بلا كلمة.
+        blocked_by_trash: list[str] = []
         with self.conn:
             for rel_path, path in found.items():
                 if should_stop is not None and should_stop():
@@ -3031,6 +3034,14 @@ class Library:
                         ),
                     )
                     report.added += 1
+                    continue
+
+                if row["status"] == "trashed":
+                    # ملف في مسار صورة في السلة ليس ملفها: ملفها في Trash.
+                    # تحديث الصفّ منه كان يكتب بصمة صورة أخرى على سجلها،
+                    # ويُسقط مصغرتها (content_changed ⇒ _drop_thumbs)، ويترك
+                    # الصورة الجديدة غير مرئية بلا كلمة.
+                    blocked_by_trash.append(rel_path)
                     continue
 
                 entry = self.entries.get(rel_path)
@@ -3131,6 +3142,15 @@ class Library:
                 f"اختفى {file_count(report.vanished)} بين سرده وقراءته فتُخطّي،"
                 " ولم يُضف إلى المكتبة. أعد الفحص ليجده إن عاد."
             )
+        if blocked_by_trash:
+            line = (
+                f"{file_count(len(blocked_by_trash))} في مجلد المكتبة مسارها محجوز"
+                " لصورة في السلة، فلم تُضف. استرجع تلك الصورة من السلة أو احذفها"
+                " نهائياً، ثم أعد الفحص:\n\u2066"
+                + blocked_by_trash[0]
+                + "\u2069"
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
         for lost_dir in lost:
             line = (
                 "اختفى مجلد أثناء الفحص فتُخطّي مع ما فيه:\n\u2066"
