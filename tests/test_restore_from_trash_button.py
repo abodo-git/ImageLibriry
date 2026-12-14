@@ -145,11 +145,14 @@ def test_a_restore_that_fails_says_why_and_writes_nothing(tmp_path: Path) -> Non
     try:
         entry = library.all_entries()[0]
         library.trash(entry)
-        # ملف السلة اختفى من تحت الصفّ: الاستعادة مستحيلة، والصفّ ما زال في السلة.
+        # الحوار يُبنى والملف ما زال موجوداً، ثم يذهب بين الرسم والضغط: هذه هي
+        # الحالة التي يبقى لها زرّ «استعادة» ويجب أن تقول لماذا لم تُستعد.
+        # (حالة الملف الذاهب قبل فتح السلة صار لها سطر في الحوار بلا زرّ،
+        # انظر tests/test_trash_claims.py.)
+        app._trash_dialog()
         for trashed in library.trashed_entries():
             trashed.path.unlink()
 
-        app._trash_dialog()
         row_button(page.dialogs[-1], entry.name, "استعادة").on_click(None)
 
         said = last_snack(page).content.value

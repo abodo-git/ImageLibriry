@@ -72,16 +72,27 @@ class TrashScreen(ScreenBase):
 
     def _trash_dialog(self) -> None:
         entries = self.library.trashed_entries()
+        # ما في السلة يُقاس على القرص: صفٌّ بقي وملفه ذهب من خارج البرنامج
+        # كان يُعرض بجانب زرّ «استعادة» لا يفعل شيئاً غير «ملف السلة غير موجود»،
+        # وتحت سطر يقول إن صور السلة «لم تُحذف من القرص بعد» — وهو كذب عن تلك
+        # الصورة. يُقرأ العدد من القرص عند كل فتح، لا من عدّاد في الذاكرة.
+        state = self.library.trash_state()
+        lost = set(state.lost)
         rows: list[ft.Control] = []
         for entry in entries:
+            restore: ft.Control = (
+                ft.Text("ملفها غير موجود على القرص", size=11, color=DANGER)
+                if self.library.data_rel_path(entry.rel_path) in lost
+                else ft.TextButton(
+                    "استعادة",
+                    on_click=lambda _e, item=entry: self._restore_from_trash_dialog(item),
+                )
+            )
             rows.append(
                 ft.Row(
                     [
                         ft.Text(entry.name, size=12, color=TEXT, expand=True),
-                        ft.TextButton(
-                            "استعادة",
-                            on_click=lambda _e, item=entry: self._restore_from_trash_dialog(item),
-                        ),
+                        restore,
                         ft.TextButton(
                             "حذف نهائي",
                             on_click=lambda _event, item=entry: self._purge_from_trash_dialog(item),
@@ -181,7 +192,7 @@ class TrashScreen(ScreenBase):
                     content=ft.Column(
                         [
                             ft.Text(
-                                "الصور هنا خارج المكتبة ولم تُحذف من القرص بعد.",
+                                self._trash_intro(state),
                                 size=11,
                                 color=MUTED,
                             ),
@@ -201,6 +212,21 @@ class TrashScreen(ScreenBase):
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
             )
+        )
+
+    def _trash_intro(self, state) -> str:
+        """سطر السلة الأول: يقول ما في السلة فعلاً، ومنها ما ذهب ملفه.
+
+        السطر كان واحداً في كل حال: «الصور هنا خارج المكتبة ولم تُحذف من القرص
+        بعد». وهو صحيح في الحالة العادية، وكذب على صورة حُذف ملفها من خارج
+        البرنامج: صفّها في السلة وملفها ليس على القرص.
+        """
+        if not state.lost:
+            return "الصور هنا خارج المكتبة ولم تُحذف من القرص بعد."
+        return (
+            f"الصور هنا خارج المكتبة، إلا {photo_count(len(state.lost))}"
+            f" ذهب ملفها من القرص فلا تُستعاد، أوّلها «{state.lost[0]}»."
+            " حذفها النهائي يزيل صفّها من الفهرس."
         )
 
     def _restore_from_trash_dialog(self, entry: Entry) -> None:

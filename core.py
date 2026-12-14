@@ -1884,6 +1884,16 @@ class RenameReport:
 
 
 @dataclass
+class TrashState:
+    """ما في السلة: صفوف، ومنها ما ملفه موجود فعلاً، وما ملفه ذهب."""
+
+    rows: int = 0
+    restorable: int = 0
+    # أسماء الصور التي بقي صفّها في السلة وذهب ملفها من القرص.
+    lost: list[str] = field(default_factory=list)
+
+
+@dataclass
 class IntegrityReport:
     """ما يقوله الفهرس وما يقوله القرص، بلا إصلاح.
 
@@ -5734,6 +5744,30 @@ class Library:
         if len(parts) >= 3 and parts[0] == self.trash_dir.name:
             return "/".join(parts[2:])
         return rel_path
+
+    def trash_state(self) -> TrashState:
+        """ما في السلة الآن، مقيساً على القرص لا على الصفوف وحدها.
+
+        السلة تُقرأ من صفوف الفهرس، وملف أحدها قد يُحذف من خارج البرنامج
+        (مجلد السلة يُنسخ أو يُنظَّف). الصفّ يبقى، والملف يذهب، فتقول الشاشة
+        «في السلة» عن صورة لا تُستعاد: زرّ الاستعادة يعطي «ملف السلة غير
+        موجود». ولا يُخزَّن هذا العدد في ذاكرة: الحذف من خارج البرنامج لا
+        يُغيّر ``write_version``، فمخزونٌ مفتاحه النسخة يقول «سليمة» عن ملف
+        ذهب. ثمنه إحصاء ملفات عند فتح السلة، وهو موضع لا يُنادى في حلقة رسم.
+        """
+        state = TrashState()
+        for row in self.conn.execute(
+            "SELECT rel_path, trash_path FROM items WHERE status = 'trashed'"
+            " ORDER BY date DESC, rel_path ASC"
+        ):
+            state.rows += 1
+            trash_path = row["trash_path"]
+            if trash_path and (self.root / trash_path).exists():
+                state.restorable += 1
+            else:
+                # الاسم الذي يعرفه المستخدم هو اسم الصورة، لا مسارها في السلة.
+                state.lost.append(self.data_rel_path(row["rel_path"]))
+        return state
 
     def trashed_entries(self) -> list[Entry]:
         rows = self.conn.execute(
