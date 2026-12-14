@@ -4399,8 +4399,13 @@ class Library:
                 variants = spelling_variants(word)
                 parts = []
                 for variant in variants:
+                    # التاريخ يُبحث كما يُعرض (إلى الدقيقة) لا كما يُخزَّن: المخزَّن
+                    # يحمل أجزاء الثانية، فكان بحث «3» يطابق ثماني صور من عشر
+                    # لأن «844178» فيها 3 — نتيجة لا علاقة لها بالاسم ولا يقول
+                    # شيء إنها جاءت من الطابع الزمني.
                     parts.append(
-                        "(instr(lower(name), ?) > 0 OR instr(lower(date), ?) > 0"
+                        "(instr(lower(name), ?) > 0"
+                        " OR instr(lower(substr(date, 1, 16)), ?) > 0"
                         " OR instr(lower(rel_path), ?) > 0)"
                     )
                     params += [variant, variant, variant]
