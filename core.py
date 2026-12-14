@@ -4577,19 +4577,30 @@ class Library:
         return report
 
     def reread_date(self, entry: Entry) -> datetime:
-        """يقرأ التاريخ من اسم الملف من جديد (إجراء صريح فقط)."""
+        """يقرأ التاريخ من اسم الملف من جديد (إجراء صريح فقط).
+
+        واسمٌ بلا تاريخ: وقت الملف بديلٌ عن التاريخ لا تاريخ تصوير، وساعته
+        ليست ساعة التقاط - فتُكتب مع ``time_known=False``، كما يكتبها الاستيراد
+        بالمصدر نفسه. وكُتبت هنا «معلومة الوقت» مرة، فكان الصفّ يقول إن ساعته
+        معروفة بعد أن قُرئت من وقت النسخ. (لا يصل إليها زرٌّ في الواجهة اليوم،
+        لأن الزرّ لا يُعرض إلا إذا كان في الاسم تاريخ - لكنها دالة عامة،
+        وأول مستدعٍ جديد كان سيرث الادّعاء.)
+
+        وإن تعذّرت قراءة وقت الملف فلا يُكتب شيء: نسبة تاريخ قديم إلى مصدر
+        «mtime» ادّعاء عن مصدر لم يأتِ منه، والخطأ يُقال بدل أن يُخزَّن.
+        """
         parts = parse_timestamp_parts(Path(entry.rel_path).stem)
-        if parts is None:
-            try:
-                parsed, time_known = datetime.fromtimestamp(entry.path.stat().st_mtime), True
-            except OSError:
-                parsed, time_known = entry.date, entry.time_known
-            # السقوط إلى وقت الملف يبقى وقتَ الملف في العمود أيضاً.
-            source = "mtime"
-        else:
+        if parts is not None:
             parsed, time_known = parts
-            source = "name"
-        self.set_date(entry, parsed, time_known, source)
+            self.set_date(entry, parsed, time_known, "name")
+            return parsed
+        try:
+            parsed = datetime.fromtimestamp(entry.path.stat().st_mtime)
+        except OSError as error:
+            raise UserFacingValueError(
+                "لا تاريخ في اسم الملف، وتعذّرت قراءة وقت الملف، فلم يتغيّر التاريخ"
+            ) from error
+        self.set_date(entry, parsed, False, "mtime")
         return parsed
 
     def _clean_category(self, name: str) -> str:
@@ -5143,7 +5154,9 @@ class Library:
         stored.date_source = source
         self._touch(
             entry.rel_path,
-            date=date.isoformat(sep=" "),
+            # الثانية دقة العمود في كل كاتب آخر، ووقت الملف يأتي بأجزاء من
+            # الثانية: كتابته كما هي تُدخل في العمود شكلين لقيمة واحدة.
+            date=date.isoformat(sep=" ", timespec="seconds"),
             time_known=1 if time_known else 0,
             date_source=source,
         )
