@@ -52,7 +52,8 @@ def old_way(library: Library) -> list[str]:
             continue
         # بلا as_posix: حارس المسارات في test_windows_paths يمنعه في الاختبارات
         parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
-        name = f"{parent}/{core.thumb_file_name(rel_path)}" if parent else core.thumb_file_name(rel_path)
+        thumb_name = core.thumb_file_name(rel_path)
+        name = f"{parent}/{thumb_name}" if parent else thumb_name
         if name not in existing:
             paths.append(rel_path)
     return paths
@@ -67,8 +68,12 @@ def test_measure_both_ways(tmp_path: Path) -> None:
         start = time.perf_counter()
         new = library.paths_without_thumbnail()
         new_ms = (time.perf_counter() - start) * 1000
-        print(f"PROBE-OLD {old_ms:.1f} ms ({len(old)} rows) platform={__import__('sys').platform}")
-        print(f"PROBE-NEW {new_ms:.1f} ms ({len(new)} rows)")
-        print(f"PROBE-PER-ROW old {old_ms / ROWS * 1000:.1f} us, new {new_ms / ROWS * 1000:.1f} us")
+        platform = __import__("sys").platform
+        # يفشل عمداً: pytest يبتلع المطبوعات في الاختبار الناجح، والفشل يُظهرها
+        raise AssertionError(
+            f"PROBE platform={platform} OLD {old_ms:.1f} ms ({len(old)} rows)"
+            f" NEW {new_ms:.1f} ms ({len(new)} rows)"
+            f" per-row old {old_ms / ROWS * 1000:.1f} us new {new_ms / ROWS * 1000:.1f} us"
+        )
     finally:
         library.close()
