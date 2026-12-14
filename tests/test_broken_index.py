@@ -113,12 +113,13 @@ def test_the_write_ahead_log_is_carried_aside_with_the_index(
 ) -> None:
     """ملفا الجانب يُنقلان مع الفهرس، ولا يبقيان بجانب الفهرس الجديد.
 
-    يُنادى النقل نفسه مباشرة، وإغلاق الاتصالات يُعطَّل: إغلاق آخر اتصال
-    يُفرّغ ``-wal`` ويحذفه، فلو تُرك يعمل لما بقي ملف جانبي يُنقل أصلاً.
+    يُنادى النقل نفسه مباشرة بعد إغلاق الاتصالات بنداء صريح: إغلاق آخر اتصال
+    يُفرّغ ``-wal`` ويحذفه، فلو تُرك للنقل لما بقي ملف جانبي يُنقل أصلاً. ولا
+    يُتراجع عن الإغلاق: ويندوز لا ينقل ملفاً مفتوحاً (WinError 32).
     """
     root = library_with_one_photo(tmp_path)
     library = Library(root=root, scan_now=False)
-    monkeypatch.setattr(Library, "_drop_connections", lambda self: None)
+    library._drop_connections()
     try:
         (root / "library.db-wal").write_bytes(b"wal bytes" * 40)
         library._set_aside_broken_index(sqlite3.DatabaseError("file is not a database"))
@@ -159,7 +160,7 @@ def test_a_failed_move_leaves_the_index_in_place(
             raise OSError(13, "Permission denied")
         return real_replace(self, target)
 
-    monkeypatch.setattr(Library, "_drop_connections", lambda self: None)
+    library._drop_connections()
     try:
         (root / "library.db-wal").write_bytes(b"wal bytes" * 40)
         monkeypatch.setattr(Path, "replace", replace_or_fail)
