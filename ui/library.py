@@ -2259,6 +2259,15 @@ class LibraryScreen(ScreenBase):
                     f"أُوقف التصدير بعد {photo_count(report.written, accusative=True)}"
                     f" من {photo_count(report.planned, accusative=True)}. ما صُدّر مكتوب كما هو"
                 )
+            elif report.failed and not report.written:
+                # لم يُكتب ملف واحد: «صُدّرت لا صور، وتعذّرت 3 صور» جملة تقول
+                # ما لم يقع أولاً وتدفن السبب آخره، والفعل فيها لا يوافق
+                # معدوده. حين لا يُكتب شيء يبدأ السطر بالفشل وسببه.
+                message = (
+                    f"تعذّر تصدير {photo_count(report.failed)}:"
+                    f" {_failed_name(report)}"
+                    f" — {report.failure}"
+                )
             elif report.failed:
                 message = (
                     f"صُدّرت {photo_count(report.written)}،"
