@@ -148,11 +148,14 @@ def test_back_restores_the_scroll_offset(app, monkeypatch) -> None:
     instance._on_grid_scroll(SimpleNamespace(pixels=1234, max_scroll_extent=9000))
 
     offsets: list[float] = []
-
-    def recorder(self, offset=None, **_kwargs):
-        offsets.append(offset)
-
-    monkeypatch.setattr(ft.GridView, "scroll_to", recorder)
+    # الأمر يُسلَّم إلى حلقة الأحداث لا يُنادى مباشرة: `scroll_to` غير متزامنة،
+    # ونداؤها بلا انتظار كان يبني كائناً ويُسقطه فلا يتحرك شيء (قيس 21:22).
+    monkeypatch.setattr(
+        _page,
+        "run_task",
+        lambda handler, **kwargs: offsets.append(kwargs.get("offset")),
+        raising=False,
+    )
     instance.show_detail(library.all_entries()[3])
     instance.show_library()
 
@@ -173,7 +176,10 @@ def test_the_place_we_return_to_is_the_position_the_screen_reported(
 
     offsets: list[float] = []
     monkeypatch.setattr(
-        ft.GridView, "scroll_to", lambda self, offset=None, **kw: offsets.append(offset)
+        _page,
+        "run_task",
+        lambda handler, **kwargs: offsets.append(kwargs.get("offset")),
+        raising=False,
     )
 
     instance.show_detail(library.all_entries()[3])

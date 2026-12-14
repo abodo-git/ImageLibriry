@@ -485,10 +485,7 @@ class LibraryScreen(ScreenBase):
         # اللحظة التي يُقرأ فيها، وهي اللحظة الوحيدة التي تهمّ. فالشريط يطلب
         # الحساب من نفسه بدل أن ينتظر إعادة رسم الشبكة — وهي قد لا تقع بعد
         # انتهاء العامل إطلاقاً، فيبقى «بلا مصغرة: 40» على مكتبة مكتملة.
-        if (
-            hasattr(self, "page")
-            and self._missing_count_version != self.library.write_version
-        ):
+        if hasattr(self, "page") and self._missing_count_version != self.library.write_version:
             self._start_missing_thumbs_count()
         # عدد واحد لادّعاء واحد: الشريحة والشعار يتحدثان عن الشيء نفسه على
         # الشاشة نفسها. وكان الشعار يعدّ من الفهرس («لها مصغرة» في العمود)
@@ -2763,14 +2760,23 @@ class LibraryScreen(ScreenBase):
         الرقم هو آخر ما أبلغ عنه العميل في on_scroll (pixels)، أي آخر موضع رُسم
         فعلاً، لا موضعاً نحسبه من عدد البطاقات. و``scroll_interval=120`` يعني أن
         الإبلاغ يُجمَّع كل 120ms، فالموضع قد يتأخر عن آخر بكسل رآه بمقدار تمريرة
-        سريعة واحدة. أما أين تهبط الشبكة بعد scroll_to فلا يُقرأ من هنا: Flet
-        يرسل الأمر بلا قيمة مرتجعة، وهذا وحده ما بقي غير مُثبت.
+        سريعة واحدة.
+
+        و``scroll_to`` في هذه النسخة من Flet دالة غير متزامنة: نداؤها بلا
+        انتظار يبني كائن coroutine ويُسقطه، فلا يتحرك شيء — وقد قِيس ذلك
+        بالتحذير الذي يرفعه المترجم: «coroutine 'ScrollableControl.scroll_to'
+        was never awaited». أي أن العودة من التفاصيل كانت تهبط في أول الشبكة
+        دائماً، وكل ما حُمّل قبلها يضيع. الأمر يُسلَّم إلى ``run_task`` الذي
+        يملك الحلقة، ولا يُنتظر هنا: إعادة الرسم لا تنتظر التمرير.
         """
         offset = getattr(self, "_scroll_offset", 0.0)
         if not offset:
             return
-        with contextlib.suppress(Exception):  # pragma: no cover - صفحة بلا حلقة
-            self.grid.scroll_to(offset=offset)
+        runner = getattr(self.page, "run_task", None)
+        if runner is None:  # pragma: no cover - صفحة بلا حلقة أحداث
+            return
+        with contextlib.suppress(Exception):  # pragma: no cover - صفحة أُغلقت
+            runner(self.grid.scroll_to, offset=offset)
 
     def _empty_state(self) -> ft.Control:
         """يقول سبب الفراغ الحقيقي، لا أشهر سبب.
