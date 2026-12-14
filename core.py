@@ -2058,6 +2058,9 @@ class ExportReport:
     # آخر، بعد أن يكون الملف قد انتقل. يُعدّ ويُسمّى سببه.
     exif_lost: int = 0
     exif_note: str = ""
+    # أسماء الملفات التي أُضيف لها رقم لأن الاسم كان مشغولاً: المستخدم يبحث
+    # عن «IMG_0002.jpg» فيجد «IMG_0002_2.jpg»، فلا بد أن يُقال.
+    renamed: list[str] = field(default_factory=list)
 
 
 class Library:
@@ -5867,7 +5870,10 @@ class Library:
 
         def one(entry: Entry) -> None:
             lost: list[str] = []
-            self.export_entry(entry, lost=lost)
+            target = self.export_entry(entry, lost=lost)
+            expected = export_file_name(entry.path.stem, target.suffix)
+            if target.name != expected:
+                report.renamed.append(target.name)
             report.written += 1
             if lost:
                 report.exif_lost += 1

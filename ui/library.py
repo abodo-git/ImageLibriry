@@ -1960,6 +1960,13 @@ class LibraryScreen(ScreenBase):
                 )
             else:
                 message = f"صُدّرت {photo_count(report.written)} إلى مجلد Edited"
+            if report.renamed:
+                # اسم في مجلد Edited لا يعرفه المستخدم: يُقال بدل أن يبحث عن
+                # ملف باسم لا وجود له ويظنّ التصدير نقص.
+                message += (
+                    f"، منها {photo_count(len(report.renamed))} باسم آخر لأن الاسم"
+                    f" كان مشغولاً، أوّلها {isolate_ltr(report.renamed[0])}"
+                )
             if report.exif_lost:
                 # الصورة تُكتب وبياناتها لا: الصمت هنا يعني أن المستخدم يبني
                 # على ملف ناقص لا يعرف بنقصه.
