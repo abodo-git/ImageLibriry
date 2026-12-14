@@ -107,8 +107,11 @@ def test_the_count_reaching_the_screen_rebuilds_the_strip(tmp_path: Path, monkey
             if thumb.is_file():
                 thumb.unlink()
         disk_count = len(library.paths_without_thumbnail(verify_disk=True))
+        # الحقنة تُقرأ والشريط لا يرى نسخة قديمة: هكذا يُقاس أن الشريط يقرأ
+        # `_missing_count` فعلاً. (نسخة قديمة تجعل الشريط يعيد الحساب بنفسه،
+        # وهو ما يقيسه الاختبار التالي.)
         app._missing_count = 999
-        app._missing_count_version = -1
+        app._missing_count_version = library.write_version
         app._rebuild_alerts()
         assert "999" in alert_said(app, "بلا مصغرة"), "الحقنة لم تقع"
 
