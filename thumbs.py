@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 
@@ -42,6 +43,11 @@ class ThumbWorker:
         self.on_failed = on_failed
         self.entry_for = entry_for or (lambda rel: library.entries.get(rel))
         self.batch = batch
+        # فشل عابر (قفل فهرس) يُعاد بعد مهلة، لا فوراً: الإعادة الفورية قاست
+        # 75,793 محاولة في 1.5 ثانية على صورة واحدة، تُحرق نواة وتزحم الخيط
+        # الوحيد الذي يخدم مصغرات المكتبة كلها.
+        self.retry_delay = 0.5
+        self._retry: dict[str, float] = {}
 
         self._queue: deque[str] = deque()
         self._queued: set[str] = set()
@@ -97,7 +103,7 @@ class ThumbWorker:
 
     def _report_failure(
         self, rel_path: str, error: BaseException | None, note: str = ""
-    ) -> None:
+    ) -> bool:
         """يسجّل الفشل ويبلّغ الواجهة، فلا تبقى صورة فاشلة بلا سبب ظاهر.
 
         استثناء واحد: قفل مؤقت في الفهرس. صورة سليمة تعذّرت لأن كاتباً آخر
@@ -111,11 +117,11 @@ class ThumbWorker:
         raw = failure_record(error) if error is not None else note
         if is_transient_index_error(raw):
             with self._lock:
-                if rel_path not in self._queued:
-                    self._queued.add(rel_path)
-                    self._queue.append(rel_path)
+                # يبقى في ``_queued`` (فهو في العمل)، ويُعاد بعد مهلة قصيرة.
+                self._queued.add(rel_path)
+                self._retry[rel_path] = time.monotonic() + self.retry_delay
             self._event.set()
-            return
+            return True
         self.failed += 1
         # تسجيل الفشل في الفهرس: لو تعذّر (فهرس مغلق أو مشغول) فالشاشة قالت
         # السبب بالفعل، وإسقاط العامل لا يُصلح سجلاً.
@@ -124,12 +130,33 @@ class ThumbWorker:
         if self.on_failed is not None:
             with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
                 self.on_failed(rel_path, raw, error)
+        return False
 
     def pending(self) -> int:
         with self._lock:
             return len(self._queue)
 
     # -- الحلقة -----------------------------------------------------------
+
+    def _promote_retries(self) -> None:
+        """يعيد إلى الطابور ما حان وقته من فشل عابر، فلا يُعاد فوراً."""
+        now = time.monotonic()
+        with self._lock:
+            due = [rel for rel, at in self._retry.items() if at <= now]
+            for rel_path in due:
+                del self._retry[rel_path]
+                if rel_path not in self._queue:
+                    self._queue.append(rel_path)
+        if due:
+            self._event.set()
+
+    def _wait_seconds(self) -> float:
+        """مدة انتظار العامل: أقرب إعادة مستحقة، أو ثانية كاملة."""
+        with self._lock:
+            if not self._retry:
+                return 1.0
+            soonest = min(self._retry.values())
+        return max(0.01, min(1.0, soonest - time.monotonic()))
 
     def _take(self) -> str | None:
         with self._lock:
@@ -176,23 +203,28 @@ class ThumbWorker:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self._promote_retries()
             rel_path = self._take()
             if rel_path is None:
                 if not self._refill():
-                    self._event.wait(1.0)
+                    self._promote_retries()
+                    self._event.wait(self._wait_seconds())
                     self._event.clear()
                     continue
                 rel_path = self._take()
                 if rel_path is None:
                     continue
+            retrying = False
             try:
                 # العقد في ``run_batch``: عنصر يفشل يُسمّى ويُقال سببه ويُتجاوز،
                 # فلا يُسقط صورةً واحدة عاملَ المصغرات عن كل الصور بعدها.
                 run = run_batch([rel_path], self._process_one)
                 for failure in run.failures:
-                    self._report_failure(rel_path, failure.error)
+                    retrying = self._report_failure(rel_path, failure.error) or retrying
             finally:
                 with self._lock:
-                    self._queued.discard(rel_path)
+                    # فشل عابر يبقى في العمل حتى يحين وقته؛ غيره يخرج.
+                    if not retrying:
+                        self._queued.discard(rel_path)
         # اتصال الفهرس الذي فتحه هذا الخيط يُغلق معه
         self.library.close_thread_connection()
