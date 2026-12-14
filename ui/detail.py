@@ -22,6 +22,7 @@ from core import (
 )
 from ui import colour_list
 from ui.base import ScreenBase, failure_text, photo_label
+from ui.library import file_is_there
 from ui.theme import (
     BORDER,
     CARD,
@@ -215,6 +216,18 @@ class DetailScreen(ZoomPane, ScreenBase):
                                         + (self.library.folder_of(entry.rel_path) or "بدون تصنيف"),
                                         size=12,
                                         color=MUTED,
+                                    ),
+                                    # الملف ليس في مكانه: الشاشة كانت تعرض
+                                    # مصغرة قديمة ومساراً وزرّ تصدير، ولا كلمة
+                                    # عن أن الصورة نفسها ليست هناك. قيس ذلك:
+                                    # 14 نصاً في الشاشة، ولا واحد يذكر الغياب.
+                                    ft.Text(
+                                        "ملفها غائب من القرص: الاسم والتاريخ"
+                                        " والقص محفوظة، والصورة نفسها ليست في"
+                                        " مكانها، فلا تُعرض ولا تُصدَّر حتى يعود",
+                                        size=12,
+                                        color=DANGER,
+                                        visible=not file_is_there(entry),
                                     ),
                                 ],
                                 spacing=2,
