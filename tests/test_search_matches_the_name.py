@@ -211,3 +211,36 @@ def test_a_bare_digit_asks_about_the_name_not_the_date(tmp_path: Path) -> None:
         assert "قطة" in names_for(library, "2020-01-01")
     finally:
         library.close()
+
+
+def test_the_path_is_asked_only_when_the_query_looks_like_one(tmp_path: Path) -> None:
+    """ما يُرى على البطاقة هو الاسم؛ المسار يُسأل لمن يكتب مساراً أو امتداداً.
+
+    قيس على 250 صورة اسمها «صورة 0»… ومسارها «a/IMG_0000»…: بحث «0» يعطي 43
+    (ما في اسمه 0) لا 250، وبحث «1» يعطي 133، وبحث «a/» يعطي 250 (مسار).
+    """
+    library = library_with(tmp_path)
+    try:
+        assert core.looks_like_a_path("a/IMG_1")
+        assert core.looks_like_a_path("صور/قديمة")
+        assert core.looks_like_a_path("jpg")
+        assert core.looks_like_a_path(".png")
+        assert not core.looks_like_a_path("1")
+        assert not core.looks_like_a_path("قطة")
+        # «a/» مسار المجلد: يطابق كل ما فيه.
+        assert sorted(names_for(library, "a/")) == sorted(NAMES)
+        # ورقم من الاسم لا يجلب ما في مساره رقم: «3» تجد «قطة 3» وحدها.
+        assert names_for(library, "3") == ["قطة 3"]
+        # وامتداد الصور يُوجد صور المكتبة.
+        assert sorted(names_for(library, "jpg")) == sorted(NAMES)
+
+        # صورة في مجلد اسمه فيه رقم، واسمها بلا رقم: رقم الاستعلام لا يجلبها
+        # من مسارها، وكتابة المسار نفسه تجلبها.
+        extra = tmp_path / "Data" / "f1" / "جبل.jpg"
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (40, 30), (1, 2, 3)).save(extra)
+        library.scan()
+        assert "جبل" not in names_for(library, "1"), "المسار سُئل عن رقم من الاسم"
+        assert "جبل" in names_for(library, "f1/"), "المسار لم يُسأل حين كُتب مساراً"
+    finally:
+        library.close()

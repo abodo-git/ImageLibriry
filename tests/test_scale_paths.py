@@ -82,7 +82,9 @@ def test_page_with_total_matches_separate_queries(library: Library) -> None:
 
 def test_page_with_total_reports_total_beyond_the_page(library: Library) -> None:
     seed(library, count=200)
-    page, total = library.page_with_total(0, 10, None, "c")
+    # «00» في الاسم لا في المسار: المسار صار يُسأل حين يُكتب مساراً (قرار
+    # Main 18:58)، فاختبار التقطيع لا يعتمد عليه.
+    page, total = library.page_with_total(0, 10, None, "00")
     assert len(page) == 10
     assert total == 200
 
@@ -158,7 +160,7 @@ def test_search_cache_skips_oversized_results(library: Library, monkeypatch) -> 
     """بحث يطابق كل الصور لا يُحفظ كاملاً في الذاكرة."""
     seed(library, count=60, categories=1)
     monkeypatch.setattr(type(library), "SEARCH_CACHE_LIMIT", 10)
-    paths = library.filtered_paths(None, "c0")
+    paths = library.filtered_paths(None, "00")
     assert len(paths) == 60
     assert library._filtered_cache is None
 

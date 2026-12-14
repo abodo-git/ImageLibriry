@@ -888,6 +888,20 @@ def looks_like_a_date(word: str) -> bool:
     return bool(DATE_QUERY.match(word))
 
 
+def looks_like_a_path(word: str) -> bool:
+    """هل هذه الكلمة تسأل عن مسار؟ («a/IMG_1»، «صور/قديمة»، «jpg»).
+
+    ما يراه صاحب المكتبة على البطاقة هو الاسم، والمسار في شاشة التفاصيل لمن
+    يطلبه. فالمسار يُسأل حين يكتب مساراً (فيه فاصل) أو امتداداً، لا حين يكتب
+    رقماً أو كلمة من الاسم.
+    """
+    if "/" in word or "\\" in word:
+        return True
+    # امتداد وحده («jpg») أو اسم ملف بامتداده («p.jpg»): كلاهما كتابة مسار.
+    suffix = word[word.rfind(".") :] if "." in word else f".{word}"
+    return suffix.lower() in IMAGE_EXTENSIONS
+
+
 def spelling_variants(word: str) -> list[str]:
     """كل الكتابات الشائعة للكلمة، والكلمة كما كُتبت أولاً.
 
@@ -4434,21 +4448,22 @@ class Library:
                 # كتبه صاحب المكتبة وسط نتائج لا علاقة لها به. والكلمة التي
                 # تُسأل عن التاريخ هي رقمية بفواصل، أربعة محارف فأكثر («2026»،
                 # «2026-09»، «09-01»).
+                # ثلاثة حقول، ولكل واحد شرطه: الاسم يُسأل دائماً (هو ما يُرى على
+                # البطاقة)، والتاريخ يُسأل بكلمة تشبه تاريخاً، والمسار يُسأل حين
+                # يبدو الاستعلام مساراً أو امتداداً. والسؤال الذي كُتب يُجاب عن
+                # نفسه: «1» لا تطابق «IMG_0001» لأن أحداً لم يكتب مساراً.
                 ask_date = looks_like_a_date(word)
+                ask_path = looks_like_a_path(word)
                 for variant in variants:
+                    clause = "(instr(lower(name), ?) > 0"
+                    params.append(variant)
                     if ask_date:
-                        parts.append(
-                            "(instr(lower(name), ?) > 0"
-                            " OR instr(lower(substr(date, 1, 16)), ?) > 0"
-                            " OR instr(lower(rel_path), ?) > 0)"
-                        )
-                        params += [variant, variant, variant]
-                    else:
-                        parts.append(
-                            "(instr(lower(name), ?) > 0"
-                            " OR instr(lower(rel_path), ?) > 0)"
-                        )
-                        params += [variant, variant]
+                        clause += " OR instr(lower(substr(date, 1, 16)), ?) > 0"
+                        params.append(variant)
+                    if ask_path:
+                        clause += " OR instr(lower(rel_path), ?) > 0"
+                        params.append(variant)
+                    parts.append(clause + ")")
                 clauses.append("(" + " OR ".join(parts) + ")")
         if exclude:
             clauses.append(
