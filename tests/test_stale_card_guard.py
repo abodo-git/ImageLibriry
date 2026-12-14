@@ -103,3 +103,46 @@ def test_a_fit_view_built_from_a_stale_thumbnail_is_refused(tmp_path: Path) -> N
         assert after_files == before_files, "كُتب ملف نسخة عرض رغم الرفض"
     finally:
         library.close()
+
+
+def test_a_refused_card_leaves_no_stale_reference_and_rebuilds_right(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """بطاقة مرفوضة لا تُترك قديمة معلّقة: تُسقط، ويُبنى الصحيح تالياً.
+
+    الرفض يُوقَع داخل المسار الحقيقي: `_record_thumb_stamp` يعيد بصمة لا
+    تطابق الصفّ، فيرفض `_write_card` الكتابة، ويجب أن يجد المنادي نفسه بلا
+    بطاقة بدل بطاقة قصٍّ سابق معلّقة إلى ما لا نهاية.
+    """
+    make_image(tmp_path / "Data" / "d" / "2026-08-03_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        old_card = entry.card_thumb
+        assert old_card is not None and old_card.exists()
+
+        real_record = library._record_thumb_stamp
+
+        def stale_record(target):
+            real_record(target)
+            return "بصمة-قديمة"
+
+        monkeypatch.setattr(library, "_record_thumb_stamp", stale_record)
+        library.make_thumbnail(entry, (0.3, 0.3, 0.7, 0.7))
+
+        assert entry.card_thumb is None, "بقيت إشارة إلى بطاقة قديمة"
+        row = library.row(entry.rel_path)
+        assert row is not None and row["card"] is None, (
+            f"الصفّ ما زال يشير إلى {row['card']}"
+        )
+
+        monkeypatch.setattr(library, "_record_thumb_stamp", real_record)
+        rebuilt = library.ensure_thumbnail(entry)
+        assert rebuilt is not None
+        assert entry.card_thumb is not None and entry.card_thumb.exists()
+        assert entry.card_thumb != old_card, "أُعيدت البطاقة القديمة"
+        with Image.open(entry.card_thumb) as card_image:
+            assert card_image.size == (320, 240)
+    finally:
+        library.close()

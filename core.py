@@ -4741,6 +4741,23 @@ class Library:
             previous.unlink(missing_ok=True)
         return card
 
+    def _drop_card(self, entry: Entry) -> None:
+        """يسقط البطاقة وحدها: المصغرة تغيّرت، فالبطاقة القديمة لم تعد تصفها.
+
+        بعد رفض كتابة بطاقة (تغيّرت المصغرة بين القراءة والكتابة) كانت الإشارة
+        إلى البطاقة القديمة تبقى، و`ensure_thumbnail` لا يبني إلا عند غيابها،
+        فتُعرض بطاقة قصٍّ سابق بجانب مصغرة جديدة بلا نهاية.
+        """
+        previous = entry.card_thumb
+        entry.card_thumb = None
+        self._stored(entry).card_thumb = None
+        self.conn.execute(
+            "UPDATE items SET card = NULL WHERE rel_path = ?", (entry.rel_path,)
+        )
+        self.conn.commit()
+        if previous is not None and previous.exists():
+            previous.unlink(missing_ok=True)
+
     def _drop_thumbs(self, rel_path: str, entry: Entry | None = None) -> None:
         """يسقط مصغرة الصورة وبطاقتها بعد أن تغيّر محتوى الأصل.
 
@@ -4848,7 +4865,10 @@ class Library:
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output
-        self._write_card(entry, output, cropped, stamp=thumb_stamp)
+        card = self._write_card(entry, output, cropped, stamp=thumb_stamp)
+        if card is None:
+            # المصغرة تغيّرت في أثناء البناء: لا تبقى إشارة إلى بطاقة قديمة.
+            self._drop_card(entry)
         self._touch(entry.rel_path, thumb=self._thumb_rel(output))
         self._fill_colour_from(entry.rel_path, output)
         # نجحت المصغرة: لا سبب لبقاء الصورة في قائمة الفشل
@@ -5361,7 +5381,11 @@ class Library:
 
         old_thumb = entry.thumb_path
         stored = self._stored(entry)
-        self._write_card(entry, output, cropped, stamp=thumb_stamp)
+        card = self._write_card(entry, output, cropped, stamp=thumb_stamp)
+        if card is None:
+            # رُفضت البطاقة لأن المصغرة تغيّرت في الأثناء: تُسقط القديمة كي
+            # يبنيها العامل من المصغرة الجديدة، بدل أن تبقى بطاقة قصٍّ سابق.
+            self._drop_card(entry)
         entry.thumb_path = output
         entry.crop = list(pixels)
         entry.rotate = rotation
