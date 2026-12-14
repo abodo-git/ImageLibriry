@@ -477,6 +477,8 @@ END;
 # مفتاح meta الذي يقول إن الفهرس بُني كاملاً. غيابه يعني بناءً لم يكتمل،
 # والبحث يعمل بالمسار القديم حتى يكتمل.
 _SEARCH_META = "search_index"
+# أقصى عدد مسارات في استعلام IN واحد (حدّ SQLite أقل من هذا، والدفعات تكفيه).
+_IN_CHUNK = 500
 
 
 # ---------------------------------------------------------------------------
@@ -4891,17 +4893,39 @@ class Library:
         return result
 
     def dedupe_excluded(self) -> list[str]:
-        """المسارات التي يخفيها فلتر «إخفاء المكرر»: كل عضو ليس الأحدث في مجموعته."""
+        """المسارات التي يخفيها فلتر «إخفاء المكرر»: كل عضو ليس الأحدث في مجموعته.
+
+        استعلام واحد للأعضاء كلهم، لا استعلام لكل عضو: يُنادَى عند كل إعادة
+        بناء للشاشة حين يكون الفلتر مفتوحاً، وكان يكلّف استعلاماً لكل صورة في
+        كل مجموعة في كل رسم - قراءة بطيئة لا خاطئة، فلا رسالة تُقال عنها.
+        والتواريخ تُقرأ من الفهرس لا من جدول ``duplicate_members``، لأن ذلك
+        الجدول نسخة مشتقّة قد تكون قديمة (حفظه لا يرفع، انظر ``_save_groups``)
+        و``duplicate_groups`` في الذاكرة هو الأصل.
+        """
+        members = [rel_path for group in self.duplicate_groups for rel_path in group]
+        if not members:
+            return []
+        dates: dict[str, str] = {}
+        # دفعات: عدد معاملات الاستعلام الواحد محدود في SQLite، ومكتبة فيها
+        # مجموعة كبيرة تمرّ الحد.
+        for start in range(0, len(members), _IN_CHUNK):
+            chunk = members[start : start + _IN_CHUNK]
+            marks = ",".join("?" * len(chunk))
+            dates.update(
+                {
+                    row["rel_path"]: row["date"]
+                    for row in self.conn.execute(
+                        f"SELECT rel_path, date FROM items WHERE rel_path IN ({marks})",
+                        chunk,
+                    )
+                }
+            )
         excluded: list[str] = []
         for group in self.duplicate_groups:
-            dated = []
-            for rel_path in group:
-                row = self.conn.execute(
-                    "SELECT date FROM items WHERE rel_path = ?", (rel_path,)
-                ).fetchone()
-                if row is not None:
-                    dated.append((row["date"], rel_path))
-            dated.sort(reverse=True)
+            dated = sorted(
+                ((dates[rel_path], rel_path) for rel_path in group if rel_path in dates),
+                reverse=True,
+            )
             excluded.extend(rel_path for _, rel_path in dated[1:])
         return excluded
 

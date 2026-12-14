@@ -737,6 +737,32 @@ def test_dedupe_filter_hides_all_but_the_newest(tmp_path: Path) -> None:
     assert [entry.rel_path for entry in page] == [paths[2]]
 
 
+def test_the_dedupe_filter_reads_all_members_in_one_query(tmp_path: Path) -> None:
+    """استعلام واحد للأعضاء كلهم: هذه قراءة تُنادى عند كل إعادة بناء للشاشة.
+
+    تُقاس بعدد الاستعلامات لا بجملة: الخطأ بطء لا خبر خاطئ، فلا رسالة تكشفه.
+    """
+    for day in range(5):
+        make_image(tmp_path / "Data" / "d" / f"2026-12-0{day + 1}_022624.jpg",
+                   color=(day, day, day))
+    library = Library(root=tmp_path)
+    try:
+        paths = sorted(entry.rel_path for entry in library.all_entries())
+        library.link_duplicates(paths)
+
+        statements: list[str] = []
+        library.conn.set_trace_callback(statements.append)
+        excluded = library.dedupe_excluded()
+        library.conn.set_trace_callback(None)
+
+        reads = [line for line in statements if "FROM items" in line]
+        assert len(reads) == 1, f"استعلام لكل عضو: {len(reads)} استعلاماً لخمسة أعضاء"
+        # والمعنى كما كان: كل عضو ليس الأحدث، والخمسة كلهم معروفون
+        assert sorted(excluded) == paths[:4]
+    finally:
+        library.close()
+
+
 def test_stored_date_wins_over_a_renamed_file(tmp_path: Path) -> None:
     image = make_image(tmp_path / "Data" / "d" / "2026-12-07_022624.jpg")
     library = Library(root=tmp_path)
