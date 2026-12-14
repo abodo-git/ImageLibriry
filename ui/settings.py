@@ -618,10 +618,19 @@ class SettingsScreen(ScreenBase):
 
     def _clear_previews(self, _event) -> None:
         """يحذف المعاينات المؤقتة: تُبنى عند الطلب، فحذفها لا يفقد صورة."""
-        count, size = self.library.clear_previews()
+        report = self.library.clear_previews()
         self.page.pop_dialog()
         self.open_library_dialog()
-        self._toast(f"حُذفت {preview_count(count)} وتحرّر {size_label(size)}")
+        said = f"حُذفت {preview_count(report.deleted)} وتحرّر {size_label(report.freed)}"
+        if report.failed:
+            # ملف معاينة مفتوح في نافذة عرض لا يُحذف، وهو ليس عطلاً: يُقال
+            # الذي تعذّر مع الذي حُذف، فلا تبدو الكلمة كأنها نجحت كلها.
+            said = (
+                f"تعذّر حذف {preview_count(report.failed)} من المعاينات، أوّلها"
+                f" «{report.failure_name}»: {report.failure}."
+                f" {said}"
+            )
+        self._toast(said)
 
     def _rescan_from_disk(self, _event) -> None:
         """القراءة الكاملة: تتجاهل قياس الحجم والتاريخ، وهو قياس يكذب أحياناً."""

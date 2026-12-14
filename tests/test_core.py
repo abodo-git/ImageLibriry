@@ -1154,7 +1154,8 @@ def test_clearing_the_preview_cache_frees_space_and_spares_the_photos(
 
     count, size = library.preview_stats()
     assert count == 1 and size > 0
-    assert library.clear_previews() == (count, size)
+    cleared = library.clear_previews()
+    assert (cleared.deleted, cleared.freed) == (count, size)
     assert library.preview_stats() == (0, 0)
     assert entry.path.exists()  # الأصل لم يُمسّ
     # ويُعاد بناؤها عند الطلب

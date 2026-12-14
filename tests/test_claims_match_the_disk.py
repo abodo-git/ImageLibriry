@@ -286,7 +286,8 @@ def test_clearing_previews_really_frees_the_files(tmp_path: Path) -> None:
         library.preview_path(entry)
         assert library.preview_stats()[0] >= 1
 
-        count, freed = library.clear_previews()
+        report = library.clear_previews()
+        count, freed = report.deleted, report.freed
 
         assert count >= 1
         assert freed > 0

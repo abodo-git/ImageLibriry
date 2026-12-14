@@ -1572,6 +1572,22 @@ class ScanReport:
 
 
 @dataclass
+class PreviewReport:
+    """ما جرى في تنظيف المعاينات: كم حُذفت، وكم تحرّر، وما تعذّر.
+
+    ملف المعاينة قد يكون مفتوحاً في نافذة العرض (ويندوز يقفل الملف المعروض)،
+    فحذفه يفشل بلا أن يكون شيء تالفاً. الحلقة كانت بلا حارس: أول ملف مقفول
+    يُسقط التنظيف كله، فلا يُحذف ما بعده ولا تُقال كلمة.
+    """
+
+    deleted: int = 0
+    freed: int = 0
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+
+
+@dataclass
 class RenameReport:
     """ما جرى في إعادة تسمية تصنيف: كم صورة انتقلت، وكم كانت منتقلة أصلاً، وما فشل.
 
@@ -5003,19 +5019,44 @@ class Library:
         if not self.preview_dir.is_dir():
             return (0, 0)
         files = [path for path in self.preview_dir.glob("*") if path.is_file()]
-        return (len(files), sum(path.stat().st_size for path in files))
+        sizes: list[int] = []
 
-    def clear_previews(self) -> tuple[int, int]:
-        """يحذف كل المعاينات المؤقتة ويعيد (العدد، البايتات المحررة).
+        def measure(path: Path) -> None:
+            sizes.append(path.stat().st_size)
+
+        # ملف اختفى بين السرد والقياس يُترك، والقياس يكمل: هذا عدٌّ لعرضه،
+        # وإسقاطه كله من أجل معاينة واحدة يجعل الزر يقول «تعذّر» بلا سبب.
+        run_batch(files, measure)
+        return (len(sizes), sum(sizes))
+
+    def clear_previews(self) -> PreviewReport:
+        """يحذف كل المعاينات المؤقتة، ويقول ما حُذف وما تعذّر.
 
         المعاينة تُبنى عند الطلب من الأصل، فحذفها لا يفقد شيئاً: هو فقط
-        الإجابة على "مجلد المكتبة صار أكبر من صوري".
+        الإجابة على "مجلد المكتبة صار أكبر من صوري". والعدد والبايتات تُقاس
+        عمّا حُذف فعلاً لا عمّا كان مرشّحاً للحذف: معاينة مفتوحة في نافذة عرض
+        لا تُحذف، وعدّها محذوفة يجعل الرسالة تكذب.
         """
-        count, size = self.preview_stats()
-        for path in self.preview_dir.glob("*"):
-            if path.is_file():
-                path.unlink(missing_ok=True)
-        return (count, size)
+        report = PreviewReport()
+        files = (
+            [path for path in self.preview_dir.glob("*") if path.is_file()]
+            if self.preview_dir.is_dir()
+            else []
+        )
+
+        def drop(path: Path) -> None:
+            size = path.stat().st_size
+            path.unlink(missing_ok=True)
+            report.deleted += 1
+            report.freed += size
+
+        # العقد في ``run_batch``: معاينة واحدة مقفولة لا تُسقط التنظيف.
+        run = run_batch(files, drop)
+        report.failed = len(run.failures)
+        if run.failures:
+            report.failure = run.failures[0].reason
+            report.failure_name = run.failures[0].item.name
+        return report
 
     def thumbnail_path_for(self, rel_path: str) -> Path:
         """مسار المصغرة لصورة، لا يتشاركه ملفان أبداً.

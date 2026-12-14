@@ -135,7 +135,8 @@ def test_the_freed_size_is_the_bytes_that_left_the_disk(tmp_path: Path) -> None:
 
         before = files_under(library.preview_dir, "*.jpg")
         measured = sum(path.stat().st_size for path in before)
-        count, freed = library.clear_previews()
+        cleared = library.clear_previews()
+        count, freed = cleared.deleted, cleared.freed
 
         assert count == len(before) >= 2
         assert freed == measured, "الحجم المعلن ليس مجموع ما حُذف"
