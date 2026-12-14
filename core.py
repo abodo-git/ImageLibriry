@@ -499,6 +499,37 @@ def parse_timestamp_parts(value: str) -> tuple[datetime, bool] | None:
     return (parsed, match.group("hour") is not None)
 
 
+def exif_taken_at(path: Path) -> datetime | None:
+    """وقت التصوير كما تقوله الصورة عن نفسها، أو None.
+
+    الأسماء التي لا تحمل تاريخاً كانت تُؤرَّخ بتاريخ تعديل الملف، وهو تاريخ
+    النسخ لا التصوير: صورة من 2019 نُسخت اليوم تُؤرَّخ اليوم وتُعرض كأنها
+    جديدة. وEXIF هو ما تعرفه الصورة عن لحظة التقاطها، فيُقرأ قبل التخمين.
+    """
+    tags = (36867, 36868, 306)  # DateTimeOriginal، DateTimeDigitized، DateTime
+    try:
+        with open_photo(path) as handle, Image.open(handle) as image:
+            exif = image.getexif()
+            for tag in tags:
+                raw = exif.get(tag)
+                if not raw:
+                    with contextlib.suppress(Exception):
+                        raw = exif.get_ifd(0x8769).get(tag)
+                if not raw:
+                    continue
+                text = str(raw).strip()
+                for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+                    # صيغة EXIF بالفواصل المنقّطة، وبعض الكاميرات تكتبها
+                    # بالشرطات؛ كلتاهما تُقرأ.
+                    try:
+                        return datetime.strptime(text, fmt)
+                    except ValueError:
+                        continue
+    except Exception:  # pragma: no cover - صورة لا تُفتح تُترك لمن يجرّب بعدها
+        return None
+    return None
+
+
 def parse_timestamp(value: str) -> datetime | None:
     """يستخرج التاريخ والوقت من اسم ملف أو نص، أو يعيد None."""
     parts = parse_timestamp_parts(value)
@@ -2980,10 +3011,18 @@ class Library:
                     # التاريخ يُقرأ من اسم الملف هنا مرة واحدة فقط، ثم يبقى
                     # التاريخ المحفوظ هو المرجع (انظر قاعدة التاريخ أعلى الملف).
                     parts = parse_timestamp_parts(path.stem)
-                    if parts is None:
-                        date, time_known = datetime.fromtimestamp(stat.st_mtime), True
-                    else:
+                    if parts is not None:
                         date, time_known = parts
+                    else:
+                        taken = exif_taken_at(path)
+                        if taken is not None:
+                            # الصورة تقول متى التُقطت: تاريخ معروف بوقته
+                            date, time_known = taken, True
+                        else:
+                            # آخر ملاذ: تاريخ تعديل الملف، وهو تاريخ النسخ لا
+                            # التصوير. تاريخ مُخمَّن لا يُعرض كأنه معروف،
+                            # فالوقت لا يُقال (والفحص التالي لا يغيّره).
+                            date, time_known = datetime.fromtimestamp(stat.st_mtime), False
                     name = default_name(path, date)
                     adopted = orphans.pop(digest, None) if digest else None
                     if adopted is not None:
