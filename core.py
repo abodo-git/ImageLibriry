@@ -5015,9 +5015,44 @@ class Library:
                 new_fit = self._thumb_rel(destination)
         return new_card, new_fit, moves
 
-    def move_to_category(self, entry: Entry, category: str) -> Entry:
-        """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث الفهرس."""
+    def identical_photo_in(self, entry: Entry, category: str) -> str | None:
+        """مسار ملف في التصنيف الهدف بمحتوى هذه الصورة نفسها، أو None.
+
+        النقل إلى تصنيف فيه الصورة نفسها ليس نقلاً: يُنشئ نسخة ثانية على
+        القرص باسم آخر، فتظهر «مكرّرة» بعد أسبوع ولا يعرف صاحبها من أين جاءت.
+        والمقارنة بالبصمة نفسها التي يعرف بها البرنامج التكرار (حجم + أول
+        128 كيلوبايت)، فلا يفترق حكمان على صورتين.
+        """
         category = category.strip("/")
+        target_dir = self.data_dir / Path(category) if category else self.data_dir
+        candidate = target_dir / entry.path.name
+        if candidate == entry.path or not candidate.exists():
+            return None
+        row = self.row(entry.rel_path)
+        mine = (row["content_hash"] if row is not None else None) or file_hash(
+            entry.path
+        )
+        if not mine:
+            return None
+        theirs = file_hash(candidate)
+        if not theirs or theirs != mine:
+            return None
+        return candidate.relative_to(self.data_dir).as_posix()
+
+    def move_to_category(self, entry: Entry, category: str) -> Entry:
+        """ينقل ملف الصورة (ومصغرتها) إلى تصنيف آخر ويحدّث الفهرس.
+
+        والاسم المشغول يُفحص قبل كل شيء: إن كان فيه الصورة نفسها فالنقل يُنتج
+        نسخة مكرّرة بصمت، فيُرفض ويُقال الاسم الموجود. وإن كان فيه صورة أخرى
+        فالملف يُنقل باسم جديد ويبقى الموجود كما هو.
+        """
+        category = category.strip("/")
+        twin = self.identical_photo_in(entry, category)
+        if twin is not None:
+            raise UserFacingValueError(
+                f"الصورة نفسها موجودة في «{category or 'الجذر'}» باسم"
+                f" {Path(twin).name}، فلم تُنقل"
+            )
         target_dir = self.data_dir / Path(category) if category else self.data_dir
         target_dir.mkdir(parents=True, exist_ok=True)
 

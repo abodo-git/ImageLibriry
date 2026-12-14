@@ -1034,6 +1034,15 @@ class DetailScreen(ZoomPane, ScreenBase):
         # والاسم المعروض لا يتغيّر: فيُقارن اسم الملف لا المسار - المسار
         # يتغيّر في كل نقل لأن التصنيف جزء منه، فالمقارنة به تقول «تغيّر الاسم»
         # عن كل نقل.
+        # الصورة نفسها موجودة في الهدف: نقلها يُنشئ نسخة ثانية على القرص،
+        # فلا يُقال «نُقلت» ولا تُنسخ. الاسمُ اسمان: الصورة والملف الموجود.
+        twin = self.library.identical_photo_in(entry, target)
+        if twin is not None:
+            self._toast(
+                f"«{entry.name}» نفسها موجودة في «{target or 'الجذر'}»:"
+                f" لم تُنقل، والملف الموجود {isolate_ltr(Path(twin).name)}"
+            )
+            return False
         before = entry.rel_path
         try:
             self.library.move_to_category(entry, target)
@@ -1051,7 +1060,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         if Path(entry.rel_path).name != Path(before).name:
             said += (
                 f" باسم {isolate_ltr(Path(entry.rel_path).name)}"
-                " لأن الاسم كان مشغولاً"
+                f" لأن الاسم {isolate_ltr(Path(before).name)} كان مشغولاً بملف آخر"
             )
         self._toast(said)
         return True
