@@ -2349,9 +2349,14 @@ class Library:
             stat = destination.stat()
             parts = parse_timestamp_parts(destination.stem)
             if parts is None:
-                date, time_known = datetime.fromtimestamp(stat.st_mtime), True
+                # اسم بلا تاريخ: آخر ملاذ وقت النسخ، وهو تاريخ مُخمَّن وساعته
+                # ليست ساعة تصوير. يُقال ذلك في العمود كما يُقال في الفحص،
+                # وإلا نُسب تاريخ النسخ إلى الاسم واختفى من شريحة «مخمَّن».
+                date, time_known = datetime.fromtimestamp(stat.st_mtime), False
+                date_source = "mtime"
             else:
                 date, time_known = parts
+                date_source = "name"
             rel_path = destination.relative_to(self.data_dir).as_posix()
             self._insert_entry(
                 rel_path,
@@ -2361,6 +2366,7 @@ class Library:
                 size=stat.st_size,
                 mtime=stat.st_mtime,
                 time_known=time_known,
+                date_source=date_source,
                 # لا تُحسب هنا: البصمة تُقرأ من المصغرة (colour_source_path)،
                 # والمصغرة تُصنع بعد الإضافة بقليل. حسابها الآن من الأصل
                 # يخزّن بصمة من مصدر آخر تفترق 5.1 وسيطاً عن الباقي.
