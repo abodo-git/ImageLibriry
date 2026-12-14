@@ -734,7 +734,9 @@ class SettingsScreen(ScreenBase):
                             color=MUTED,
                         ),
                         ft.Text(
-                            "العدد يعني ما قُرئ من صور الفهرس، لا ما سيبقى بعد الانتهاء.",
+                            "العدد يعني ما قُرئ من صور الفهرس، لا ما سيبقى بعد الانتهاء. "
+                            "والعدد الكلي يُثبَّت من لحظة البدء، فلا يتحرك تحتك أثناء"
+                            " القراءة؛ وإن تغيّرت المكتبة في أثنائها يُقال في النهاية.",
                             size=11,
                             color=MUTED,
                         ),
@@ -801,7 +803,16 @@ class SettingsScreen(ScreenBase):
             self._error(error)
             return
         self.show_library()
-        self._toast(self._rescan_result(report))
+        said = self._rescan_result(report)
+        # مقام يتحرك تحت عين القارئ بلا كلمة كذب. والمقروء M ثُبِّت في البدء،
+        # فإن اختلف عدّ المكتبة في النهاية يُقال مرة واحدة: كانت M وصارت M′.
+        now = self.library.count("ok")
+        if report.planned and now != report.planned:
+            said += (
+                f"، والمكتبة كانت {photo_count(report.planned)} في البدء"
+                f" وصارت {photo_count(now)} في النهاية"
+            )
+        self._toast(said)
 
     @staticmethod
     def _rescan_result(report) -> str:
