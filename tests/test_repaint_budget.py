@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,8 @@ QUERY_BUDGET = 3
 # فيه بستة أضعاف. قيس على مشغّل ويندوز 47.0 مللي (15.7 ميكرو للصفّ) حيث كان
 # لينكس 7.2، فميزانية واحدة كانت ستُسقط ويندوز دائماً أو تمرّر لينكس دائماً.
 TIME_BUDGET_MS = 60.0 if os.name == "nt" else 30.0
+# عدد المحاولات، والأرخص هو المُقاس: قياس واحد على مشغّل مزدحم يقيس الازدحام.
+RUNS = 3
 
 
 def make_library(root: Path, rows: int = ROWS) -> Library:
@@ -79,16 +82,64 @@ def test_the_two_chips_cost_three_queries_at_most(tmp_path: Path) -> None:
         library.close()
 
 
+def best_of(library: Library, runs: int = RUNS) -> tuple[float, int, list[float]]:
+    """أرخص قياس من عدة محاولات، وكلها في الرسالة.
+
+    ضجيج المشغّل يزيد الوقت ولا ينقصه، فالأرخص أقرب إلى كلفة الكود؛ وارتفاع
+    الأرخص أيضاً هو ما يمسك تراجعاً حقيقياً. وأول مرة فشل هذا الاختبار كانت
+    على مشغّل ويندوز مزدحم: 66.5 مللي والميزانية 60، والقياس الأصلي 47 — أي
+    أن الحارس أمسك ازدحام المشغّل لا الكود. والقائمة في الرسالة تجعل الفرق
+    بين الحالتين مقروءاً: ثلاثة أرقام متقاربة ضجيج، وثلاثة مرتفعة تراجع.
+    """
+    samples: list[float] = []
+    queries = 0
+    for _ in range(runs):
+        elapsed, queries = measure(library)
+        samples.append(elapsed)
+    return min(samples), queries, samples
+
+
 def test_the_two_chips_stay_inside_the_time_budget(tmp_path: Path) -> None:
     library = make_library(tmp_path / "lib")
     try:
-        elapsed, _queries = measure(library)
+        elapsed, _queries, samples = best_of(library)
         per_row = elapsed / ROWS
         assert elapsed < TIME_BUDGET_MS, (
             f"عدّ الشريحتين {elapsed:.1f} مللي لـ{ROWS} صفّاً"
             f" ({per_row * 1000:.1f} ميكرو للصفّ، أي نحو"
             f" {per_row * 24000:.0f} مللي لـ24,000)، والميزانية"
-            f" {TIME_BUDGET_MS:.0f} مللي"
+            f" {TIME_BUDGET_MS:.0f} مللي."
+            f" المحاولات: {', '.join(f'{value:.1f}' for value in samples)}"
         )
+    finally:
+        library.close()
+
+
+def test_the_best_of_three_ignores_a_slow_run_but_not_a_slow_code(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الضابط: محاولة واحدة مزدحمة لا تُسقط الحارس، وثلاث مرتفعة تُسقطه.
+
+    الأرخص هو ما يُقاس، فمحاولة أُضيف إليها تأخّر صناعي لا تغيّر النتيجة؛ وإن
+    كانت الثلاث جميعاً فوق الميزانية فالكود هو السبب، والأرخص فوقها أيضاً.
+    """
+    library = make_library(tmp_path / "lib", rows=10)
+    try:
+        readings = iter([90.0, 12.0, 15.0])
+
+        def noisy(_library):
+            return next(readings), 1
+
+        monkeypatch.setattr(sys.modules[__name__], "measure", noisy)
+        elapsed, _queries, samples = best_of(library, runs=3)
+        assert samples == [90.0, 12.0, 15.0]
+        assert elapsed == 12.0, "أُخذ القياس المزدحم"
+
+        slow = iter([90.0, 95.0, 88.0])
+        monkeypatch.setattr(
+            sys.modules[__name__], "measure", lambda _library: (next(slow), 1)
+        )
+        elapsed, _queries, _samples = best_of(library, runs=3)
+        assert elapsed > TIME_BUDGET_MS, "ثلاث محاولات بطيئة يجب أن تُسقط الحارس"
     finally:
         library.close()
