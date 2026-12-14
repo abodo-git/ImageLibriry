@@ -13,6 +13,7 @@ from pathlib import Path
 import flet as ft
 from PIL import Image
 from test_back_to_your_place import FakePage
+from test_windows_paths import same_file
 
 import main as app_module
 from core import Library
@@ -120,13 +121,20 @@ def test_restoring_where_the_name_is_taken_does_not_write_over_it(
         assert squatter.read_bytes() == squatter_bytes, "كُتب فوق ملف أخذ الاسم"
         taken = library.row(rel_path)
         assert taken is None or taken["status"] != "ok", "الصفّ عاد إلى مسار ليس له"
-        new_rel = str(Path(rel_path).with_name(f"{Path(rel_path).stem}_2.jpg"))
-        back = library.row(new_rel)
-        assert back is not None and back["status"] == "ok", new_rel
-        assert (tmp_path / "lib" / "Data" / new_rel).read_bytes() == original_bytes
+        # الصفّ الذي عاد يُوجد بالحالة لا ببناء اسم: بناء الاسم في الاختبار
+        # يفرض فاصلاً واحداً، ومسارات البرنامج تُقارن بـsame_file لا بكتابة.
+        back = [
+            row["rel_path"]
+            for row in library.conn.execute(
+                "SELECT rel_path FROM items WHERE status = 'ok'"
+            )
+        ]
+        assert len(back) == 1, back
+        assert not same_file(back[0], rel_path), f"عاد إلى المسار نفسه: {back[0]}"
+        assert (tmp_path / "lib" / "Data" / back[0]).read_bytes() == original_bytes
         said = last_snack(page).content.value
         assert "لأن الاسم كان مشغولاً" in said, said
-        assert "_2" in said, f"الاسم الجديد لم يُقل: {said}"
+        assert Path(back[0]).name in said, f"الاسم الجديد لم يُقل: {said}"
     finally:
         app.thumbs.stop()
         library.close()
