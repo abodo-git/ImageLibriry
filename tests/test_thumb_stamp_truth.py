@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PIL import Image
@@ -127,6 +128,69 @@ def test_a_preview_built_before_a_crop_is_not_recorded_as_current(
         assert row is not None and row["fit"] is not None
         assert Path(library.root / row["fit"]).name == fit.name, (
             f"الصفّ يشير إلى {row['fit']} لا إلى {fit.name}"
+        )
+        assert library.integrity_report().stale_settings == []
+    finally:
+        library.close()
+
+
+def test_a_give_up_preview_is_flagged_so_it_is_rebuilt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """نسخة العرض المكتوبة بعد ثلاث محاولات فاشلة لا تُسجَّل حالية.
+
+    تُكتب لأن القديم خير من لا شيء، لكن الصفّ يجب أن يقول إنها بُنيت بإعدادات
+    غير الحالية، وإلا بقيت صورة القص المهجور تُعرض كأنها الجديدة إلى الأبد.
+    """
+    two_tone(tmp_path / "Data" / "s" / "2026-09-04_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        library._drop_fit(entry)
+        assert library.fit_thumbnail(entry) is None
+
+        def set_crop(crop):
+            entry.crop = crop
+            library._touch(
+                entry.rel_path, crop=json.dumps(crop) if crop else None
+            )
+            library.conn.commit()
+
+        real_crop = Image.Image.crop
+        # قصّان ثم إلغاء القصّ: ثلاث تغييرات، ولا واحدة منها تكتب نسخة عرض،
+        # فكل محاولة تجد الصفّ مختلفاً وتنتهي المحاولات الثلاث.
+        steps = [[0, 0, 200, 200], [200, 0, 400, 200], None]
+        state = {"taken": 0}
+
+        def settings_move_under_every_attempt(self, box, *args, **kwargs):
+            index = state["taken"]
+            state["taken"] += 1
+            if index < len(steps):
+                set_crop(steps[index])
+            return real_crop(self, box, *args, **kwargs)
+
+        monkeypatch.setattr(
+            Image.Image, "crop", settings_move_under_every_attempt
+        )
+        fit = library.ensure_fit_thumbnail(entry)
+        monkeypatch.setattr(Image.Image, "crop", real_crop)
+
+        assert state["taken"] >= 3, "لم تُستهلك المحاولات الثلاث"
+        assert fit is not None and fit.exists(), "بقيت التفاصيل بلا نسخة عرض"
+        report = library.integrity_report()
+        assert report.stale_settings, (
+            "نسخة عرض مهجورة تُسجَّل حالية: لن يعيد بناءها شيء"
+        )
+
+        # الإصلاح يعيد بناء الاثنين، فتصير نسخة العرض مطابقة للصفّ
+        assert library.rebuild_thumbnail(entry) is True
+        with Image.open(library.fit_thumbnail(entry)) as preview:
+            pixels = preview.convert("RGB")
+            left = pixels.getpixel((1, pixels.height // 2))
+            right = pixels.getpixel((pixels.width - 2, pixels.height // 2))
+        assert left[0] > left[2] and right[2] > right[0], (
+            f"نسخة العرض بعد الإصلاح لا تطابق الصورة بلا قصّ: {left} {right}"
         )
         assert library.integrity_report().stale_settings == []
     finally:

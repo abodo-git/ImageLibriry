@@ -4643,10 +4643,15 @@ class Library:
                 continue
             output.parent.mkdir(parents=True, exist_ok=True)
             return self._write_fit_view(entry, full, output, stamp=stamp)
-        # تغيّرت الإعدادات في كل محاولة: تُكتب البكسلات بلا حارس بدل ترك
-        # التفاصيل بلا نسخة عرض أبداً.  # pragma: no cover
+        # تغيّرت الإعدادات في كل محاولة: تُكتب البكسلات بدل ترك التفاصيل بلا
+        # نسخة عرض أبداً - القديم خير من لا شيء. لكنها تُسجَّل ببصمة ما بُنيت
+        # به لا ببصمة الصفّ: لو تُركت البصمة كما هي لقال الصفّ إن نسخة العرض
+        # حالية، فلا يعيدها شيء أبداً، وهي بالضبط الصورة القديمة التي تُعرض
+        # كأنها الجديدة.  # pragma: no cover
         output.parent.mkdir(parents=True, exist_ok=True)
-        return self._write_fit_view(entry, full, output, stamp=None)
+        written = self._write_fit_view(entry, full, output, stamp=None)
+        self._record_thumb_stamp(entry, stamp)
+        return written
 
     def _write_fit_view(
         self,
