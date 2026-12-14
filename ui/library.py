@@ -2163,12 +2163,30 @@ class LibraryScreen(ScreenBase):
         بلا كلمة. التراجع الصامت أسوأ من رسالة فشل، لأن المستخدم يظن أن كل شيء
         عاد.
         """
-        run = run_batch(entries, self.library.restore_from_trash)
+        renamed: list[str] = []
+
+        def restore_one(item: Entry) -> Entry:
+            # الاسم على القرص قد يتغيّر إن كان مشغولاً؛ يُجمع ليُقال في نهاية
+            # الدفعة، لأن رسالة تقول «استُعيدت» بلا اسم تجعل ملفاً باسم آخر
+            # يظهر بلا تفسير.
+            before = item.rel_path
+            restored = self.library.restore_from_trash(item)
+            if restored.rel_path != before:
+                renamed.append(Path(restored.rel_path).name)
+            return restored
+
+        run = run_batch(entries, restore_one)
         restored = run.done
         failures = [f"«{failure.item.name}»: {failure.reason}" for failure in run.failures]
         self._refresh_list()
         if not failures:
-            self._toast(f"{photo_verb('استُعيد')} {photo_count(restored)}")
+            said = f"{photo_verb('استُعيد')} {photo_count(restored)}"
+            if renamed:
+                said += (
+                    f"، منها {photo_count(len(renamed))} باسم آخر لأن الاسم كان"
+                    f" مشغولاً، أوّلها {isolate_ltr(renamed[0])}"
+                )
+            self._toast(said)
             return
         shown = "؛ ".join(failures[:3])
         if len(failures) > 3:

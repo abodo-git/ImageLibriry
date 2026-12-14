@@ -5117,7 +5117,14 @@ class Library:
         return [self.entry_from_row(row) for row in rows]
 
     def restore_from_trash(self, entry: Entry) -> Entry:
-        """يعيد صورة من السلة إلى Data، ويحفظ اسمه وتاريخه وقصّه."""
+        """يعيد صورة من السلة إلى Data، ويحفظ اسمه وتاريخه وقصّه.
+
+        وملفها قد يعود باسم آخر: إن كان في Data ملف بالاسم نفسه يُزاد عدّاد
+        حتى يجد مكاناً (``name_2``، ``name_3``). و``name`` المعروض لا يتغيّر،
+        فبطاقتان على الشاشة تحملان التسمية نفسها وإحداهما ملف آخر على القرص.
+        فمن ينادي هذه الدالة يقول الاسم الجديد إن تغيّر: يقارن ``rel_path``
+        قبل النداء وبعده، ويسمّي الملف في رسالته.
+        """
         rel_path = entry.rel_path
         row = self.row(rel_path)
         if row is None or not row["trash_path"]:

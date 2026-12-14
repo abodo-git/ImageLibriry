@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import flet as ft
 
 from core import (
     Entry,
+    isolate_ltr,
     photo_count,
 )
 from ui.base import ScreenBase, failed_name, failure_text, photo_label
@@ -29,13 +32,24 @@ class TrashScreen(ScreenBase):
         هي ما يفعله من فقد شيئاً أصلاً، فصمتها أسوأ من رسالة فشل: يظنّ أنه
         استعاد، ثم لا يجد الصورة في المكتبة ولا يعرف لماذا.
         """
+        # الاسم على القرص قد يتغيّر إن كان مشغولاً، والاسم المعروض لا:
+        # فتُقارن المسارات ويُقال الجديد. رسالة تقول الاسم المحفوظ عن ملف
+        # اسمه غيره تجعل بطاقتين متطابقتين التسمية وهما ملفان.
+        before = entry.rel_path
         try:
             restored = self.library.restore_from_trash(entry)
         except (OSError, ValueError) as exc:
             self._error(failure_text("استعادة الصورة", exc, photo_label(entry)))
             return False
         self.show_library()
-        self._toast(f"تمت استعادة «{restored.name}»")
+        if restored.rel_path != before:
+            self._toast(
+                f"تمت استعادة «{restored.name}» باسم"
+                f" {isolate_ltr(Path(restored.rel_path).name)}"
+                " لأن الاسم كان مشغولاً"
+            )
+        else:
+            self._toast(f"تمت استعادة «{restored.name}»")
         return True
 
     def _undo_trash(self, entry: Entry) -> None:
