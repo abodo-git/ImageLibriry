@@ -33,7 +33,7 @@ def test_cancelling_says_where_it_stopped_and_the_way_out_is_true(tmp_path: Path
     assert report.planned == 5
     assert report.added == 2
     summary = bulk_module.BulkImportScreen._import_summary(report)
-    assert f"أُوقف الاستيراد بعد {photo_count(2)} من {photo_count(5)}" in summary
+    assert f"أُوقف الاستيراد بعد {photo_count(2, accusative=True)} من {photo_count(5)}" in summary
     assert "أعد الاستيراد لإكمال الباقي" in summary
 
     # المخرج مكتوب في الرسالة، فيُجرَّب: التشغيل الثاني يُكمل ولا يكرّر.

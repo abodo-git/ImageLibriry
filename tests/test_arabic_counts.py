@@ -231,3 +231,52 @@ def test_no_arabic_indic_digits_in_user_visible_text(module: Path) -> None:
         if ARABIC_INDIC.search(text)
     ]
     assert not offenders, "أرقام هندية في نص يراه المستخدم:\n" + "\n".join(offenders)
+
+# الظروف التي تنصب المعدود. والتثنية هي الفرق الوحيد: «بعد صورتين» لا «بعد
+# صورتان»، وما فوق العشرة وما بين الثلاثة والعشرة واحد في الحالتين.
+ACCUSATIVE_ADVERBS = ("بعد", "قبل", "دون", "نحو")
+
+
+def _accusative_offenders(source: str, name: str) -> list[str]:
+    """عدد بعد ظرف نصب بلا ``accusative=True``: «بعد صورتان» خطأ."""
+    offenders: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.JoinedStr):
+            continue
+        for index, value in enumerate(node.values):
+            if not isinstance(value, ast.FormattedValue):
+                continue
+            call = value.value
+            counted = _call_name(call)
+            if counted not in COUNT_NOUN:
+                continue
+            if any(kw.arg == "accusative" for kw in getattr(call, "keywords", [])):
+                continue
+            previous = node.values[index - 1] if index else None
+            if not isinstance(previous, ast.Constant) or not isinstance(
+                previous.value, str
+            ):
+                continue
+            words = previous.value.replace("،", " ").replace("؛", " ").split()
+            if words and words[-1] in ACCUSATIVE_ADVERBS:
+                offenders.append(
+                    f"{name}:{node.lineno}: «{words[-1]}» قبل {counted} بلا accusative"
+                )
+    return offenders
+
+
+@pytest.mark.parametrize("module", APP_MODULES, ids=lambda path: path.name)
+def test_every_count_after_an_accusative_adverb_is_accusative(module: Path) -> None:
+    offenders = _accusative_offenders(module.read_text(encoding="utf-8"), module.name)
+    assert not offenders, "عدد منصوب بلا accusative:\n" + "\n".join(offenders)
+
+
+def test_the_accusative_check_catches_the_bug() -> None:
+    """الحارس يُزرع فيه الخطأ: «بعد صورتان» في رسالة إيقاف."""
+    planted = 'x = f"أُوقف الاستيراد بعد {photo_count(2)} من {photo_count(6)}"\n'
+    assert len(_accusative_offenders(planted, "planted")) == 1
+    good = (
+        'x = f"أُوقف الاستيراد بعد {photo_count(2, accusative=True)}'
+        ' من {photo_count(6)}"\n'
+    )
+    assert _accusative_offenders(good, "planted") == []

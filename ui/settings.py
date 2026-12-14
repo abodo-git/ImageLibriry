@@ -760,7 +760,7 @@ class SettingsScreen(ScreenBase):
         self.show_library()
         if report.cancelled:
             self._toast(
-                f"أُوقفت إعادة القراءة بعد {photo_count(report.checked)}"
+                f"أُوقفت إعادة القراءة بعد {photo_count(report.checked, accusative=True)}"
                 f" من {photo_count(report.planned)}. أعدها لإكمال الباقي"
             )
         elif report.changed:

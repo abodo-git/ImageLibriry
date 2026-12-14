@@ -2030,7 +2030,7 @@ class LibraryScreen(ScreenBase):
                 return
             if report.cancelled:
                 message = (
-                    f"أُوقف التدوير بعد {photo_count(report.rotated)}"
+                    f"أُوقف التدوير بعد {photo_count(report.rotated, accusative=True)}"
                     f" من {photo_count(report.planned)}،"
                     " وما دُوّر محفوظ كما هو"
                 )
@@ -2096,7 +2096,7 @@ class LibraryScreen(ScreenBase):
             self._refresh_list()
             if report.cancelled:
                 message = (
-                    f"أُوقف التصدير بعد {photo_count(report.written)}"
+                    f"أُوقف التصدير بعد {photo_count(report.written, accusative=True)}"
                     f" من {photo_count(report.planned)}. ما صُدّر مكتوب كما هو"
                 )
             elif report.failed:
@@ -2396,7 +2396,7 @@ class LibraryScreen(ScreenBase):
                     return
                 if report.cancelled:
                     message = (
-                        f"أُوقف الحذف بعد {photo_count(report.trashed)}"
+                        f"أُوقف الحذف بعد {photo_count(report.trashed, accusative=True)}"
                         f" من {photo_count(report.planned)}"
                     )
                 elif report.failed:

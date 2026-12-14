@@ -248,7 +248,7 @@ class BulkImportScreen(ScreenBase):
             # و"أُوقف الاستيراد" وحدها تتركه لا يعرف كم بقي.
             if report.planned and done < report.planned:
                 head = (
-                    f"أُوقف الاستيراد بعد {photo_count(done)}"
+                    f"أُوقف الاستيراد بعد {photo_count(done, accusative=True)}"
                     f" من {photo_count(report.planned)}"
                 )
             else:

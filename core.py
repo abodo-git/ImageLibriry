@@ -5810,10 +5810,35 @@ class Library:
         self.conn.commit()
 
     def _report_interrupted_purge(self) -> None:
-        """يقول عند الإقلاع ما حُذف نهائياً في جلسة لم تكتمل."""
+        """يقول عند الإقلاع ما حُذف نهائياً في جلسة لم تكتمل، ويُنظّف نصفها.
+
+        الانقطاع يقع بين حذف الملف وحذف الصفّ: ملف ذهب وصفّ بقي. والصفّ الباقي
+        لا يُستعاد — السلة تعرض له زرّ استعادة يعطي «ملف السلة غير موجود» —
+        فيُزال، ولا يُقال «ما بقي في السلة سليم» إلا إذا كان الباقي سليماً.
+        والوجه الآخر: انقطاع قبل حذف الملف يترك الصورة في السلة تُستعاد، فيُقال
+        ذلك بدل أن يُدّعى أنها حُذفت.
+        """
         rows = self.unseen_destructive()
         if not rows:
             return
+        cleared = 0
+        still_there = 0
+        for _name, rel_path in rows:
+            row = self.row(rel_path)
+            if row is None:
+                continue
+            trash_path = row["trash_path"]
+            if trash_path:
+                file_left = (self.root / trash_path).exists()
+            else:
+                file_left = (self.data_dir / self.data_rel_path(rel_path)).exists()
+            if file_left:
+                still_there += 1
+                continue
+            with self.conn:
+                self.conn.execute("DELETE FROM items WHERE rel_path = ?", (rel_path,))
+            dict.pop(self.entries, rel_path, None)
+            cleared += 1
         first = rows[0][0]
         if len(rows) == 1:
             said = f"آخر مرة لم يكتمل الحذف النهائي: حُذفت {photo_count(1)}، وهي «{first}»"
@@ -5822,9 +5847,11 @@ class Library:
                 f"آخر مرة لم يكتمل الحذف النهائي: حُذفت {photo_count(len(rows))}،"
                 f" أولها «{first}»"
             )
-        self.notices.append(
-            said + ". ما بقي في السلة سليم، والحذف النهائي لا رجعة فيه."
-        )
+        if cleared:
+            said += "، وأُزيل صفّها من السلة فلا يبقى فيها ما يُستعاد بلا ملف"
+        if still_there:
+            said += "، والباقي لم يُحذف وما زال في السلة بملفه"
+        self.notices.append(said + ". والحذف النهائي لا رجعة فيه.")
         self.mark_destructive_seen()
 
     def empty_trash(
