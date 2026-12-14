@@ -4036,6 +4036,13 @@ class Library:
             params += list(exclude)
         return " AND ".join(clauses), params
 
+    def entries_for_paths(self, paths: list[str]) -> list[Entry]:
+        """سجلات مسارات محسوبة سابقاً، بترتيبها. الواجهة لا تبني صفحة بنفسها."""
+        if not paths:
+            return []
+        page, _total = self.page_of_paths(paths, 0, len(paths))
+        return page
+
     def paths_in_view(
         self,
         category: str | None = None,

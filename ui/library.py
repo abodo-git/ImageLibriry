@@ -1481,24 +1481,7 @@ class LibraryScreen(ScreenBase):
         # التحديد لا يُمسح بتغيير العرض: مسحه كان يُلقي عمل المستخدم بلا كلمة
         # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
-        if self.no_thumb_only or self.guessed_date_only:
-            paths = self._no_thumb_paths() if self.no_thumb_only else None
-            if self.guessed_date_only:
-                guessed = self._guessed_date_paths()
-                paths = guessed if paths is None else [
-                    path for path in paths if path in set(guessed)
-                ]
-            page, total = self.library.page_of_paths(
-                paths or [], 0, max(wanted, PAGE_SIZE)
-            )
-        else:
-            page, total = self.library.page_with_total(
-                0,
-                max(wanted, PAGE_SIZE),
-                self.active_category,
-                self.query,
-                self._exclude,
-            )
+        page, total = self._view_page(0, max(wanted, PAGE_SIZE))
         self._total = total
         self._loaded = len(page)
         self._fill_grid(page, append=False)
@@ -1562,18 +1545,7 @@ class LibraryScreen(ScreenBase):
             return
         # نفس مسار الصفحة الأولى: نتيجة البحث محفوظة في المكتبة، فالصفحة
         # التالية لا تعيد مسح الجدول.
-        if self.no_thumb_only:
-            page, _total = self.library.page_of_paths(
-                self._no_thumb_paths(), self._loaded, PAGE_SIZE
-            )
-        else:
-            page, _total = self.library.page_with_total(
-                self._loaded,
-                PAGE_SIZE,
-                self.active_category,
-                self.query,
-                self._exclude,
-            )
+        page, _total = self._view_page(self._loaded, PAGE_SIZE)
         if not page:
             self._loaded = self._total
             return
@@ -1914,6 +1886,23 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
+    def _view_page(self, offset: int, limit: int) -> tuple[list[Entry], int]:
+        """صفحة من العرض الحالي: مصدر واحد للتحديد وللرسم.
+
+        كان الشرط مكتوباً في ثلاثة مواضع - هنا وفي ``_refresh_list`` وفي
+        ``_append_page`` - فاختلاف نسخة عن أخرى يعني زرّاً يحدّد غير ما يُرى.
+        والشرائح تُحسب في ``_view_paths`` وحدها، وهذه تقرأ منها.
+        """
+        if self.no_thumb_only or self.guessed_date_only:
+            return self.library.page_of_paths(self._view_paths(), offset, limit)
+        return self.library.page_with_total(
+            offset,
+            limit,
+            self.active_category,
+            self.query,
+            self._exclude,
+        )
+
     def _view_paths(self) -> list[str]:
         """مسارات ما يعرضه الفلتر الآن: الشرائح إن كانت، وإلا استعلام العرض."""
         if self.no_thumb_only or self.guessed_date_only:
@@ -1938,8 +1927,10 @@ class LibraryScreen(ScreenBase):
         if not paths:
             self._toast("لا شيء في هذا العرض")
             return
-        page, _total = self.library.page_of_paths(paths, 0, len(paths))
-        self.selected = {entry.rel_path: entry for entry in page}
+        self.selected = {
+            entry.rel_path: entry
+            for entry in self.library.entries_for_paths(paths)
+        }
         self._refresh_list()
 
     def _batch_entries(self) -> list[Entry]:
