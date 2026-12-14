@@ -246,9 +246,7 @@ class DedupeScreen(ScreenBase):
                     keeper = keepers[group]
                     progress(done, self._name_of(keeper))
                     try:
-                        moved += self.library.dedupe_group(
-                            list(group), keeper, known=results[group]
-                        )
+                        moved += self.library.dedupe_group(list(group), keeper)
                     except GroupRefused as refused_group:
                         # مجموعة رفضت الآن ما قُبل قبل قليل: تُسمّى وتُقال
                         refused.append(self._refused_text(refused_group))

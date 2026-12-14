@@ -247,9 +247,9 @@ def test_a_duplicate_move_puts_the_file_in_the_trash(tmp_path: Path) -> None:
         entries = library.all_entries()
         keep, duplicate = entries[0].rel_path, entries[1].rel_path
         library.link_duplicates([keep, duplicate])
-        verdict = library.verify_duplicate_group([keep, duplicate])
+        assert library.verify_duplicate_group([keep, duplicate]).ok
 
-        moved = library.dedupe_group([keep, duplicate], keep, known=verdict)
+        moved = library.dedupe_group([keep, duplicate], keep)
 
         assert moved == 1
         assert not (root / "Data" / duplicate).exists(), "المكرر بقي في Data"

@@ -1,18 +1,21 @@
-"""نقل النسخ المكررة: قراءة واحدة، وخيط، ورسالة تقول ما نُقل وما رُفض وما تُرك.
+"""نقل النسخ المكررة: قراءة عند النقر، وخيط، ورسالة تقول ما نُقل وما رُفض وما تُرك.
 
-المراجعة تقرأ كل صورة بكاملها مرة. كان النقل يعيد القراءة نفسها على خيط
-الرسم: نافذة متجمدة في الفعل الذي ينقل ملفات، وقراءة مضاعفة لما قُرئ قبل
-قليل. الآن البصمة المحفوظة تُقبل للملف الذي لم تتغيّر حالته، والنقل في خيط
-بزر إيقاف.
+المراجعة تقرأ كل صورة بكاملها، والنقل كان يقبل حكمها السابق للملف الذي لم
+تتغيّر حالته توفيراً لقراءة ثانية. لكن الطابع والحجم يكذبان: ملف تغيّر
+محتواه وبقي حجمه وطابعه (نسخٌ يحفظ الطابع، أو استرجاع من نسخة احتياطية) كان
+يمرّ كأنه لم يتغيّر، فتُقال «متطابقتان» عن صورتين مختلفتين. الآن كل عضو يُقرأ
+كاملاً عند النقر، والنقل في خيط بزر إيقاف.
 """
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
 import flet as ft
 import pytest
+from PIL import Image
 from test_ui_flows import FakePage, make_image
 
 import core
@@ -31,9 +34,15 @@ def two_identical_photos(tmp_path: Path) -> tuple[Library, str, str]:
     return library, keep, other
 
 
-def test_a_verified_group_is_not_read_again_before_the_move(
+def test_the_click_reads_every_member_again_before_moving(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """الحذف يُبنى على قراءة الآن، لا على حكم المراجعة السابقة.
+
+    القبول بالحكم السابق كان يُمرّر ملفاً تغيّر محتواه وبقي حجمه وطابعه (نسخٌ
+    يحفظ الطابع، أو استرجاع من نسخة احتياطية): تُقال «متطابقتان» عن صورتين
+    مختلفتين وتخرج إحداهما من المكتبة.
+    """
     library, keep, other = two_identical_photos(tmp_path)
     verdict = library.verify_duplicate_group([keep, other])
     assert verdict.ok is True
@@ -49,10 +58,48 @@ def test_a_verified_group_is_not_read_again_before_the_move(
     monkeypatch.setattr(core, "full_hash", counting)
 
     try:
-        moved = library.dedupe_group([keep, other], keep, known=verdict)
+        moved = library.dedupe_group([keep, other], keep)
         assert moved == 1
-        # لم يتغيّر شيء منذ التحقق، فلا قراءة ثانية قبل النقل
-        assert calls == []
+        # كل عضو يُقرأ كاملاً عند النقر
+        assert sorted(path.name for path in calls) == sorted(
+            [Path(keep).name, Path(other).name]
+        )
+    finally:
+        library.close()
+
+
+def test_a_changed_photo_with_the_same_size_and_timestamp_blocks_the_move(
+    tmp_path: Path,
+) -> None:
+    """المصيدة: الحجم والطابع كما هما، والمحتوى غيره - فالنقل يُرفض.
+
+    إعادة الطابع بدقة النانوثانية هي ما يجعل الطابع مطابقاً فعلاً؛ بدقة
+    الفاصلة العائمة يتغيّر الطابع ويُقرأ الملف من جديد بلا مصيدة.
+    """
+    library, keep, other = two_identical_photos(tmp_path)
+    target = tmp_path / "Data" / other
+    stamp = os.stat(target)
+    red = target.read_bytes()
+
+    other_photo = tmp_path / "other.jpg"
+    Image.new("RGB", (60, 40), (20, 200, 60)).save(other_photo, quality=90)
+    green = other_photo.read_bytes()
+    if len(green) < len(red):
+        green = green + b"\x00" * (len(red) - len(green))
+    else:
+        red = red + b"\x00" * (len(green) - len(red))
+    assert len(green) == len(red) and green != red
+    target.write_bytes(green)
+    os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    after = os.stat(target)
+    assert after.st_size == stamp.st_size
+    assert after.st_mtime_ns == stamp.st_mtime_ns
+
+    try:
+        with pytest.raises(GroupRefused):
+            library.dedupe_group([keep, other], keep)
+        assert library.count("trashed") == 0, "خرجت صورة من المكتبة بلا تطابق"
+        assert target.exists()
     finally:
         library.close()
 
@@ -61,14 +108,14 @@ def test_a_file_changed_after_the_check_is_read_again_and_blocks_the_move(
     tmp_path: Path,
 ) -> None:
     library, keep, other = two_identical_photos(tmp_path)
-    verdict = library.verify_duplicate_group([keep, other])
+    assert library.verify_duplicate_group([keep, other]).ok
     changed = bytearray((tmp_path / "Data" / other).read_bytes())
     changed[-1] ^= 0xFF
     (tmp_path / "Data" / other).write_bytes(bytes(changed))
 
     try:
         with pytest.raises(GroupRefused) as raised:
-            library.dedupe_group([keep, other], keep, known=verdict)
+            library.dedupe_group([keep, other], keep)
         assert raised.value.verdict.differing == [other]
         assert library.count("trashed") == 0
     finally:

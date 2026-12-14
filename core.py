@@ -4171,22 +4171,25 @@ class Library:
             )
         return GroupVerdict(ok=True, digests=digests, stamps=stamps)
 
-    def dedupe_group(
-        self, group: list[str], keep: str, known: GroupVerdict | None = None
-    ) -> int:
+    def dedupe_group(self, group: list[str], keep: str) -> int:
         """ينقل بقية أعضاء مجموعة التكرار إلى السلة، بعد تحقق كامل أولاً.
 
         لا ينقل شيئاً إذا لم تتطابق البصمات الكاملة: بصمة جزئية قد تجمع صورتين
         مختلفتين، والحذف على بصمة جزئية غير مسموح مهما قال الفهرس. النقل إلى
-        السلة يجعل العملية قابلة للتراجع. ``known`` هو حكم المراجعة السابق، فلا
-        تُقرأ الملفات التي لم تتغيّر مرة ثانية.
+        السلة يجعل العملية قابلة للتراجع.
+
+        والقراءة تقع الآن، لا في المراجعة السابقة: حكمُ «هما متطابقتان» يُبنى
+        على بصمة كاملة تُقرأ من الملف الذي بين أيدينا لحظة الحذف. القبول بحكم
+        سابق كان يمرّ على ملف تغيّر محتواه وبقي حجمه وطابعه (نسخٌ يحفظ
+        الطابع، أو استرجاع من نسخة احتياطية)، فيُقال عن صورتين مختلفتين إنهما
+        واحدة وتخرج إحداهما من المكتبة.
         """
         live = [path for path in group if self.row(path) is not None]
         if len(live) < 2:
             raise UserFacingValueError("المجموعة أقل من صورتين")
         if keep not in live:
             raise UserFacingValueError("الصورة المحفوظة ليست من المجموعة")
-        verdict = self.verify_duplicate_group(live, known=known)
+        verdict = self.verify_duplicate_group(live)
         if not verdict.ok:
             raise GroupRefused(verdict)
         moved = 0
@@ -5097,16 +5100,30 @@ class Library:
                 options["exif"] = exif
             elif exif_note and lost is not None:
                 lost.append(exif_note)
+            # الكتابة إلى اسم مؤقت ثم نقل ذرّي إلى الاسم النهائي: الكتابة
+            # المباشرة كانت تترك ملفاً نصف مكتوب بالاسم المتوقع حين يفشل
+            # القرص أو القراءة، فيبدو التصدير ناجحاً وملفه تالف، ويكتب
+            # التصدير التالي بجواره _2 لأن الاسم صار مشغولاً.
+            partial = target.with_name(target.name + ".part")
             try:
-                picture.save(target, fmt, **options)
-            except (TypeError, ValueError):
-                # صيغة لا تقبل البيانات: تُكتب الصورة، ويُقال إن البيانات لم
-                # تُنقل، بدل أن يكتشفها المستخدم ناقصة في برنامج آخر.
-                if "exif" in options:
-                    options.pop("exif")
-                    if lost is not None:
-                        lost.append(f"صيغة التصدير {isolate_ltr(fmt)} لا تحمل بيانات EXIF")
-                picture.save(target, fmt, **options)
+                try:
+                    picture.save(partial, fmt, **options)
+                except (TypeError, ValueError):
+                    # صيغة لا تقبل البيانات: تُكتب الصورة، ويُقال إن البيانات
+                    # لم تُنقل، بدل أن يكتشفها المستخدم ناقصة في برنامج آخر.
+                    if "exif" in options:
+                        options.pop("exif")
+                        if lost is not None:
+                            lost.append(
+                                f"صيغة التصدير {isolate_ltr(fmt)} لا تحمل بيانات EXIF"
+                            )
+                    picture.save(partial, fmt, **options)
+                os.replace(partial, target)
+            except BaseException:
+                # لا يبقى نصف ملف في مجلد المستخدم
+                with contextlib.suppress(OSError):
+                    partial.unlink(missing_ok=True)
+                raise
         return target
 
     @staticmethod
