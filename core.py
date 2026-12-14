@@ -5014,9 +5014,8 @@ class Library:
         الأصلي أيضاً.
 
         تحذير لمن يوصل زراً بهذا المسار: ليس له مستدعٍ في التطبيق اليوم،
-        تقيسه الاختبارات وحدها، وحلقة حذف المعايناته في ``_delete_previews``
-        غير محروسة (بلا try). من يصل به زراً يرث الحلقة بلا تاريخها: فشل حذف
-        معاينة واحدة يُسقط الإزالة كلها. المسار المحروس اليوم هو ``trash``.
+        تقيسه الاختبارات وحدها. ومعايناته تُحذف بحلقة لا ترفع (``_delete_previews``)،
+        فمعاينة مقفولة لا تُسقط الإزالة. المسار المحروس اليوم هو ``trash``.
         """
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
@@ -5041,9 +5040,9 @@ class Library:
     def forget(self, entry: Entry) -> None:
         """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط.
 
-        تحذير كالذي في ``remove``: لا مستدعٍ له في التطبيق اليوم، وحلقة
-        ``_delete_previews`` التي يمرّ بها غير محروسة. من يصل به زراً يرث
-        الحلقة بلا تاريخها.
+        تحذير كالذي في ``remove``: لا مستدعٍ له في التطبيق اليوم. وحلقة
+        ``_delete_previews`` التي يمرّ بها لا ترفع، فمعاينة مقفولة لا تمنع
+        نسيان السجل.
         """
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
@@ -5175,9 +5174,22 @@ class Library:
         # ملف المعاينة الكاملة في Thumbnails بعد كل حذف نهائي - ملف لا صفّ له
         # ولا صورة، ولا طريق للمستخدم إلى حذفه من البرنامج.
         self._drop_thumbs(entry.rel_path, entry)
-        self._delete_previews(entry)
+        stale_previews = self._delete_previews(entry)
         # يُكتب السجل بعد أن صار الملف في غير مكانه: لا نُعلن حذفاً لم يقع
         self.log_destructive(entry)
+        if stale_previews:
+            # المعاينة ملف مشتقّ لا صورة: يُقال عدده ولا يُمنع به الحذف.
+            self.notices.append(
+                "تعذّر حذف "
+                + arabic_count(
+                    stale_previews,
+                    one="معاينة واحدة",
+                    two="معاينتان",
+                    few="معاينات",
+                    many="معاينة",
+                )
+                + " من مجلد Thumbnails، وقد تبقى بعد حذف الصورة. الصورة نفسها حُذفت."
+            )
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
                 group.remove(entry.rel_path)
@@ -5278,9 +5290,24 @@ class Library:
         key = hashlib.md5(entry.rel_path.encode("utf-8")).hexdigest()[:12]
         return [path for path in self.preview_dir.glob(f"{key}*") if path.is_file()]
 
-    def _delete_previews(self, entry: Entry) -> None:
+    def _delete_previews(self, entry: Entry) -> int:
+        """يحذف نسخ المعاينة، ولا يرفع: يعيد كم ملفاً تعذّر حذفه.
+
+        المعاينة تُبنى من الأصل عند الطلب، فتعذّر حذفها ليس فشلاً في الصورة.
+        ورفعُه كان يُسقط العمل كله من ستة مواضع: نقل تصنيف يُرفض لأن معاينة
+        مقفولة، وإزالة تُترك نصفها، والأسوأ في ``purge`` - الملف قد حُذف
+        فعلاً، والخطأ يُرفع قبل ``log_destructive``، فيضيع سجلّ ما ذهب ولا
+        تُفرَّغ بقية السلة.
+        """
+        failed = 0
         for path in self._preview_files(entry):
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # ملف مفتوح في نافذة عرض، أو قرص للقراءة فقط: يُترك كما هو
+                # ويُقال عدده لمن يملك أن يقول للمستخدم.
+                failed += 1
+        return failed
 
     def preview_path(self, entry: Entry, max_side: int = PREVIEW_SIZE) -> Path:
         """نسخة معاينة مصحّحة الاتجاه، باسم يحمل بصمة محتواها.
