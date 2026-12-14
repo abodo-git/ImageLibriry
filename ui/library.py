@@ -1859,6 +1859,13 @@ class LibraryScreen(ScreenBase):
                     # بلا عنصر متمدد: صف يلتف يحتوي عنصراً متمدداً يمتد إلى
                     # ارتفاع الفراغ المتبقي ويغطي الشبكة بكتلة رمادية.
                     ft.TextButton(
+                        f"حدّد كل ما في العرض ({photo_count(self._total)})",
+                        icon=ft.Icons.SELECT_ALL,
+                        tooltip="كل ما يعرضه الفلتر الآن، لا الصفحة المحمَّلة وحدها",
+                        on_click=self._select_all_in_view,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
                         "تدوير",
                         icon=ft.Icons.ROTATE_RIGHT,
                         on_click=self._batch_rotate,
@@ -1906,6 +1913,34 @@ class LibraryScreen(ScreenBase):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+
+    def _view_paths(self) -> list[str]:
+        """مسارات ما يعرضه الفلتر الآن: الشرائح إن كانت، وإلا استعلام العرض."""
+        if self.no_thumb_only or self.guessed_date_only:
+            paths = self._no_thumb_paths() if self.no_thumb_only else None
+            if self.guessed_date_only:
+                guessed = self._guessed_date_paths()
+                paths = guessed if paths is None else [
+                    path for path in paths if path in set(guessed)
+                ]
+            return list(paths or [])
+        return self.library.paths_in_view(
+            self.active_category, self.query, self._exclude
+        )
+
+    def _select_all_in_view(self, _event=None) -> None:
+        """يحدّد كل ما في العرض، لا الصفحة المحمَّلة وحدها.
+
+        الشبكة تحمل 120 صورة و«عرض المزيد» يضيف، فمن رأى شريحة تقول 400
+        كان يحتاج 400 نقرة ليصل إليها. والعدد في الزرّ هو عدد العرض نفسه.
+        """
+        paths = self._view_paths()
+        if not paths:
+            self._toast("لا شيء في هذا العرض")
+            return
+        page, _total = self.library.page_of_paths(paths, 0, len(paths))
+        self.selected = {entry.rel_path: entry for entry in page}
+        self._refresh_list()
 
     def _batch_entries(self) -> list[Entry]:
         return list(self.selected.values())

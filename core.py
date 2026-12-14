@@ -3958,6 +3958,24 @@ class Library:
             params += list(exclude)
         return " AND ".join(clauses), params
 
+    def paths_in_view(
+        self,
+        category: str | None = None,
+        query: str = "",
+        exclude: list[str] | None = None,
+    ) -> list[str]:
+        """كل مسارات العرض الحالي، بلا صفحة: ما يعرضه الفلتر كله.
+
+        الشبكة تعرض صفحة من 120 و«عرض المزيد» يضيف التالية، فمن يريد العمل
+        على ما يراه يحتاج قائمة كاملة لا صفحة. والترتيب هو ترتيب الشبكة نفسه.
+        """
+        where, params = self._where(category, query, exclude)
+        rows = self.conn.execute(
+            f"SELECT rel_path FROM items WHERE {where} ORDER BY date DESC, rel_path ASC",
+            params,
+        )
+        return [row[0] for row in rows]
+
     def query_page(
         self,
         offset: int = 0,
