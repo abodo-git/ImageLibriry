@@ -88,3 +88,46 @@ def test_a_build_that_races_a_crop_does_not_overwrite_it(
         )
     finally:
         library.close()
+
+
+def test_a_preview_built_before_a_crop_is_not_recorded_as_current(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """المصغرة الكاملة (نسخة العرض) لها العطل نفسه: القديمة لا تُسجَّل حالية."""
+    two_tone(tmp_path / "Data" / "s" / "2026-09-03_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        library._drop_fit(entry)
+        assert library.fit_thumbnail(entry) is None
+
+        real_crop = Image.Image.crop
+        state = {"cropped": False}
+
+        def crop_lands_after_the_settings_are_read(self, box, *args, **kwargs):
+            if not state["cropped"]:
+                state["cropped"] = True
+                library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+            return real_crop(self, box, *args, **kwargs)
+
+        monkeypatch.setattr(Image.Image, "crop", crop_lands_after_the_settings_are_read)
+        fit = library.ensure_fit_thumbnail(entry)
+        monkeypatch.setattr(Image.Image, "crop", real_crop)
+
+        assert state["cropped"] is True, "لم يقع القصّ في أثناء البناء"
+        assert fit is not None and fit.exists()
+        with Image.open(fit) as preview:
+            pixels = preview.convert("RGB")
+            right = pixels.getpixel((pixels.width - 1, pixels.height // 2))
+        assert right[0] > right[2], (
+            f"نسخة العرض تحمل القصّ القديم: آخر بكسل {right}"
+        )
+        row = library.row(entry.rel_path)
+        assert row is not None and row["fit"] is not None
+        assert Path(library.root / row["fit"]).name == fit.name, (
+            f"الصفّ يشير إلى {row['fit']} لا إلى {fit.name}"
+        )
+        assert library.integrity_report().stale_settings == []
+    finally:
+        library.close()

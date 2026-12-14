@@ -4603,33 +4603,50 @@ class Library:
             return existing
         if not entry.path.exists():
             return None
-        box = None
-        with open_photo(entry.path) as handle, Image.open(handle) as image:
-            with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
-                image.draft("RGB", (FIT_SIZE * 2, FIT_SIZE * 2))
-            # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
-            # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
-            # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
-            picture = adjusted_picture(image, entry.rotate, entry.angle)
-            width, height = picture.size
-            if entry.crop and len(entry.crop) == 4:
-                box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
-            else:
-                box = (0, 0, width, height)
-            full = picture.crop(box)
-            full.thumbnail((FIT_SIZE, FIT_SIZE))
-            if full.mode in ("RGBA", "LA", "P"):
-                rgba = full.convert("RGBA")
-                background = Image.new("RGB", rgba.size, (255, 255, 255))
-                background.paste(rgba, mask=rgba.getchannel("A"))
-                full = background
-            else:
-                full = full.convert("RGB")
-            output = self.fit_thumbnail_path_for(entry.rel_path)
-            output.parent.mkdir(parents=True, exist_ok=True)
+        output = self.fit_thumbnail_path_for(entry.rel_path)
+        for _attempt in range(3):
+            # البصمة تُقرأ قبل البناء، كما في المصغرة: قراءتها بعد الكتابة كانت
+            # تسجّل إعداداتٍ غيّرها المستخدم في أثناء البناء، فتُعرض صورة القصّ
+            # القديم كأنها الجديدة، ولا شيء يعيد بناءها لأن الصفّ يقول إنها
+            # حديثة. `_write_fit_view` يرفض ما لا يطابق بصمته.
             row = self.row(entry.rel_path)
             stamp = self._thumb_stamp(row) if row is not None else None
+            with open_photo(entry.path) as handle, Image.open(handle) as image:
+                with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
+                    image.draft("RGB", (FIT_SIZE * 2, FIT_SIZE * 2))
+                # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
+                # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
+                # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
+                picture = adjusted_picture(image, entry.rotate, entry.angle)
+                width, height = picture.size
+                if entry.crop and len(entry.crop) == 4:
+                    box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
+                else:
+                    box = (0, 0, width, height)
+                full = picture.crop(box)
+                full.thumbnail((FIT_SIZE, FIT_SIZE))
+                if full.mode in ("RGBA", "LA", "P"):
+                    rgba = full.convert("RGBA")
+                    background = Image.new("RGB", rgba.size, (255, 255, 255))
+                    background.paste(rgba, mask=rgba.getchannel("A"))
+                    full = background
+                else:
+                    full = full.convert("RGB")
+            row = self.row(entry.rel_path)
+            current = self._thumb_stamp(row) if row is not None else None
+            if stamp is not None and current != stamp:
+                # الإعدادات تغيّرت في أثناء البناء: إن كان صاحب التغيير قد كتب
+                # نسخته فهي الصحيحة وتُعاد، وإلا يُعاد البناء بالجديدة.
+                fresh = self.fit_thumbnail(entry)
+                if fresh is not None:
+                    return fresh
+                continue
+            output.parent.mkdir(parents=True, exist_ok=True)
             return self._write_fit_view(entry, full, output, stamp=stamp)
+        # تغيّرت الإعدادات في كل محاولة: تُكتب البكسلات بلا حارس بدل ترك
+        # التفاصيل بلا نسخة عرض أبداً.  # pragma: no cover
+        output.parent.mkdir(parents=True, exist_ok=True)
+        return self._write_fit_view(entry, full, output, stamp=None)
 
     def _write_fit_view(
         self,
