@@ -205,6 +205,46 @@ class TrashScreen(ScreenBase):
         self._trash_dialog()
 
     def _purge_from_trash_dialog(self, entry: Entry) -> None:
+        """حذف نهائي لصورة واحدة: يُسأل عنه كما يُسأل عن إفراغ السلة كلها.
+
+        الفعل الوحيد الذي لا رجعة فيه كان يُقع بنقرة واحدة من صفّ السلة، بينما
+        إفراغ السلة كلها يُسأل عنه مرتين. الزرّ الأصغر كان أقلّ سؤالاً من
+        الأكبر، والحذف فيه كالحذف فيه. والسؤال يسمّي الصورة في نصّه: تأكيد لا
+        يحمل الاسم يُقرأ «حذف نهائي» على أيّ صورة كانت.
+        """
         self.page.pop_dialog()
-        self._apply_purge(entry)
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("حذف نهائي"),
+                content=ft.Text(
+                    f"ستُحذف نهائياً: «{entry.name}»"
+                    f" ({isolate_ltr(Path(entry.rel_path).name)})،"
+                    " ولا يمكن التراجع. هل تريد المتابعة؟",
+                    size=12,
+                    color=MUTED,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء", on_click=lambda _event: self._cancel_purge()
+                    ),
+                    ft.FilledButton(
+                        "حذف نهائياً",
+                        on_click=lambda _event: self._confirm_purge(entry),
+                        style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+                    ),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def _cancel_purge(self) -> None:
+        self.page.pop_dialog()
+        self._trash_dialog()
+
+    def _confirm_purge(self, entry: Entry) -> None:
+        """الحذف بعد السؤال، ثم العودة إلى السلة؛ وفشله يبقى على الشاشة."""
+        self.page.pop_dialog()
+        if self._apply_purge(entry):
+            self._trash_dialog()
         self._trash_dialog()

@@ -136,6 +136,15 @@ def test_purge_from_the_trash_dialog_deletes_for_good(app) -> None:
         if isinstance(action, ft.FilledButton) and action is not None
     ]
     instance._purge_from_trash_dialog(entry)
+    # صار يُسأل عنه كما يُسأل إفراغ السلة: النقرة الأولى تفتح تأكيداً باسم
+    # الصورة، والحذف يقع بالثانية.
+    confirm = page.dialogs[-1]
+    assert isinstance(confirm, ft.AlertDialog) and confirm.title.value == "حذف نهائي"
+    [
+        action
+        for action in confirm.actions
+        if isinstance(action, ft.FilledButton)
+    ][0].on_click(None)
 
     assert library.count("trashed") == 0
     assert not trashed_path.exists()
