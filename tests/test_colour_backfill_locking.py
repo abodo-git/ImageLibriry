@@ -106,6 +106,53 @@ def test_a_locked_thumbnail_is_retried_not_recorded(tmp_path: Path) -> None:
         library.close()
 
 
+@pytest.mark.parametrize(
+    ("error", "recorded"),
+    [
+        # قفل عابر: الصفّ يبقى بلا بصمة ويُعاد في المرور التالي، ولا يُسجَّل
+        (sqlite3.OperationalError("database is locked"), False),
+        # عطل في الصورة نفسها: يُسجَّل بالسبب، وإلا اختفت من «قريبة لوناً» بلا كلمة
+        (ValueError("cannot identify image file"), True),
+    ],
+)
+def test_a_failure_is_recorded_only_when_it_is_not_a_lock(
+    tmp_path: Path, monkeypatch, error: BaseException, recorded: bool
+) -> None:
+    """موضع النداء الثاني للشرط: البصمات تحكم كما يحكم العامل.
+
+    كان مثبّتاً للعامل وحده؛ فلو غاب الفرع هنا لسُجّلت صورة سليمة «تعذّرت»
+    أبداً لأن كاتباً آخر كان يدفع معاملته، ولا اختبار يسقط.
+    """
+    library = make_library(tmp_path, 1)
+    library.conn.execute("UPDATE items SET colour = NULL")
+    library.conn.commit()
+    rel_path = library.all_entries()[0].rel_path
+    calls = {"count": 0}
+
+    def failing(path: Path, grid: int = 4):
+        calls["count"] += 1
+        raise error
+
+    monkeypatch.setattr(core, "colour_signature_with_reason", failing)
+    try:
+        filled = library.fill_missing_colours()
+    finally:
+        monkeypatch.undo()
+
+    assert calls["count"] > 0, "لم تقع الحقنة، فالاختبار لا يقيس شيئاً"
+    assert filled == 0
+    assert library.conn.execute(
+        "SELECT count(*) FROM items WHERE colour IS NULL"
+    ).fetchone()[0] == 1, "كُتبت بصمة لصورة لم تُقرأ"
+    failures = library.colour_failure_map()
+    if recorded:
+        assert rel_path in failures, "عطل حقيقي لم يُسجَّل، فلا سبب على الشاشة"
+        assert "identify" in failures[rel_path]
+    else:
+        assert failures == {}, "قفل عابر سُجّل فشلاً دائماً يعطّل إعادة المحاولة"
+    library.close()
+
+
 def test_the_yield_is_a_turn_given_away_not_a_retry(
     tmp_path: Path, monkeypatch
 ) -> None:
