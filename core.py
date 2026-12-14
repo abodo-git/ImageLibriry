@@ -2849,18 +2849,24 @@ class Library:
         content = row["content_hash"] or ""
         return f"{content}|{int(row['rotate'] or 0) % 4}|{angle:.2f}|{crop}"
 
-    def _record_thumb_stamp(self, entry: Entry) -> str | None:
-        """يسجّل بصمة الإعدادات التي بُنيت بها المصغرة الآن.
+    def _record_thumb_stamp(self, entry: Entry, stamp: str | None = None) -> str | None:
+        """يسجّل بصمة الإعدادات التي بُنيت بها المصغرة.
+
+        البصمة تُمرَّر من الباني حين يعرفها: هي التي قرأها قبل البناء. قراءتها
+        من الصفّ بعد الكتابة كانت تسجّل إعداداتٍ غيّرها المستخدم في أثناء
+        البناء، فتُعرض مصغرة قصٍّ قديم كأنها الحالية ولا يعيدها شيء. وحين لا
+        تُمرَّر - كما في القص، بعد أن صار الصفّ يصف الملف - تُقرأ من الصفّ.
 
         هذا هو الكاتب الوحيد لهذا العمود، ويُستدعى من بانِي المصغرة وحده
         (``ensure_thumbnail`` و``make_thumbnail``). أي كاتب آخر - نقل، أو
         إعادة تسمية، أو فحص - يجعل المخزَّن والحالي شيئاً واحداً، فيصير الفحص
         تصفيقاً لنفسه.
         """
-        row = self.row(entry.rel_path)
-        if row is None:
-            return None
-        stamp = self._thumb_stamp(row)
+        if stamp is None:
+            row = self.row(entry.rel_path)
+            if row is None:
+                return None
+            stamp = self._thumb_stamp(row)
         self.conn.execute(
             "UPDATE items SET thumb_stamp = ? WHERE rel_path = ?",
             (stamp, entry.rel_path),
@@ -4807,61 +4813,90 @@ class Library:
         if not entry.path.exists():
             return None
 
-        with open_photo(entry.path) as handle, Image.open(handle) as image:
-            # draft يجعل libjpeg يفكّ ترميز JPEG بمقاس أصغر مباشرةً (1/2 أو 1/4)
-            # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
-            with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
-                image.draft("RGB", (THUMB_SIZE * 2, THUMB_SIZE * 2))
-            # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
-            # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
-            # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
-            picture = adjusted_picture(image, entry.rotate, entry.angle)
-            width, height = picture.size
-            if entry.crop and len(entry.crop) == 4:
-                box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
-            else:
-                side = min(width, height)
-                left = (width - side) // 2
-                top = (height - side) // 2
-                box = (left, top, left + side, top + side)
-            cropped = picture.crop(box)
-            cropped.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            if cropped.mode in ("RGBA", "LA", "P"):
-                cropped = cropped.convert("RGBA")
-                background = Image.new("RGB", cropped.size, (255, 255, 255))
-                background.paste(cropped, mask=cropped.getchannel("A"))
-                cropped = background
-            else:
-                cropped = cropped.convert("RGB")
+        output = self.thumbnail_path_for(entry.rel_path)
+        written = False
+        for _attempt in range(3):
+            # البصمة تُقرأ قبل البناء: هي وصف الإعدادات التي ستُبنى بها هذه
+            # البكسلات. قراءتها بعد الكتابة كانت تسجّل إعداداتٍ غيّرها المستخدم
+            # في أثناء البناء، فتُعرض مصغرة قصٍّ قديم كأنها الحالية، ولا شيء
+            # يعيد بناءها لأن الصفّ يقول إنها حديثة.
+            row = self.row(entry.rel_path)
+            stamp = self._thumb_stamp(row) if row is not None else None
+            with open_photo(entry.path) as handle, Image.open(handle) as image:
+                # draft يجعل libjpeg يفكّ ترميز JPEG بمقاس أصغر مباشرةً (1/2 أو 1/4)
+                # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
+                with contextlib.suppress(Exception):  # pragma: no cover - حسب الصيغة
+                    image.draft("RGB", (THUMB_SIZE * 2, THUMB_SIZE * 2))
+                # الدوران والتسوية يُطبَّقان هنا كما في القص والتصدير. بناء المصغرة
+                # من الصورة كما جاءت من الكاميرا كان يجعل تدوير صورة لا يُرى في
+                # الشبكة ولا في التفاصيل، ويُرى في المصدَّر وحده.
+                picture = adjusted_picture(image, entry.rotate, entry.angle)
+                width, height = picture.size
+                if entry.crop and len(entry.crop) == 4:
+                    box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
+                else:
+                    side = min(width, height)
+                    left = (width - side) // 2
+                    top = (height - side) // 2
+                    box = (left, top, left + side, top + side)
+                cropped = picture.crop(box)
+                cropped.thumbnail((THUMB_SIZE, THUMB_SIZE))
+                if cropped.mode in ("RGBA", "LA", "P"):
+                    cropped = cropped.convert("RGBA")
+                    background = Image.new("RGB", cropped.size, (255, 255, 255))
+                    background.paste(cropped, mask=cropped.getchannel("A"))
+                    cropped = background
+                else:
+                    cropped = cropped.convert("RGB")
 
-            output = self.thumbnail_path_for(entry.rel_path)
+                buffer = io.BytesIO()
+                cropped.save(buffer, "JPEG", quality=88, optimize=True)
+                data = buffer.getvalue()
+                # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
+                full = picture.crop(box)
+                full.thumbnail((FIT_SIZE, FIT_SIZE))
+                if full.mode in ("RGBA", "LA", "P"):
+                    rgba = full.convert("RGBA")
+                    background = Image.new("RGB", rgba.size, (255, 255, 255))
+                    background.paste(rgba, mask=rgba.getchannel("A"))
+                    full = background
+                else:
+                    full = full.convert("RGB")
+
+            row = self.row(entry.rel_path)
+            current = self._thumb_stamp(row) if row is not None else None
+            if stamp is not None and current != stamp:
+                # الإعدادات تغيّرت في أثناء البناء: ما في اليد لا يصف الصفّ
+                # الآن. إن كان صاحب التغيير قد كتب مصغرته فهي الصحيحة وتُعاد
+                # كما هي؛ وإلا يُعاد البناء بالإعدادات الجديدة، ولا تُكتب صورة
+                # قديمة فوق صحيحة.
+                if output.exists():
+                    return output
+                continue
             output.parent.mkdir(parents=True, exist_ok=True)
-            cropped.save(output, "JPEG", quality=88, optimize=True)
-            # بصمة الإعدادات تُكتب هنا، في اللحظة التي صُنعت فيها المصغرة.
-            thumb_stamp = self._record_thumb_stamp(entry)
-            # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
-            full = picture.crop(box)
-            full.thumbnail((FIT_SIZE, FIT_SIZE))
-            if full.mode in ("RGBA", "LA", "P"):
-                rgba = full.convert("RGBA")
-                background = Image.new("RGB", rgba.size, (255, 255, 255))
-                background.paste(rgba, mask=rgba.getchannel("A"))
-                full = background
-            else:
-                full = full.convert("RGB")
-            # المصغرة الكاملة تُكتب من مكان واحد، باسم يحمل بصمة محتواها.
-            # كتابتها باسم ثابت هنا كانت تُبقي Flet يعرض النسخة القديمة بعد
-            # الدوران أو التسوية - وهو العطل نفسه الذي أُصلح للبطاقة.
-            self._drop_fit(entry)
-            # المصغرة الكاملة زيادة للعرض بنسبة الصورة: لو تعذّرت كتابتها
-            # فالتفاصيل تعرض المربّعة، ولا يجوز أن يُفشل ذلك بناء المصغرة.
-            with contextlib.suppress(OSError):
-                self._write_fit_view(
-                    entry,
-                    full,
-                    self.fit_thumbnail_path_for(entry.rel_path),
-                    stamp=thumb_stamp,
-                )
+            output.write_bytes(data)
+            thumb_stamp = self._record_thumb_stamp(entry, stamp)
+            written = True
+            break
+        if not written:  # pragma: no cover - تغيّرت الإعدادات في كل محاولة
+            # لا تُترك الصورة بلا مصغرة أبداً: تُكتب البكسلات ببصمتها هي،
+            # فيبقى الصفّ صادقاً ولو أنها لم تطابق الإعدادات الحالية.
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+            thumb_stamp = self._record_thumb_stamp(entry, stamp)
+        # المصغرة الكاملة تُكتب من مكان واحد، باسم يحمل بصمة محتواها.
+        # كتابتها باسم ثابت هنا كانت تُبقي Flet يعرض النسخة القديمة بعد
+        # الدوران أو التسوية - وهو العطل نفسه الذي أُصلح للبطاقة.
+        self._drop_fit(entry)
+        # المصغرة الكاملة زيادة للعرض بنسبة الصورة: لو تعذّرت كتابتها
+        # فالتفاصيل تعرض المربّعة، ولا يجوز أن يُفشل ذلك بناء المصغرة.
+        with contextlib.suppress(OSError):
+            self._write_fit_view(
+                entry,
+                full,
+                self.fit_thumbnail_path_for(entry.rel_path),
+                stamp=thumb_stamp,
+            )
 
         entry.thumb_path = output
         self._stored(entry).thumb_path = output
@@ -5377,15 +5412,9 @@ class Library:
             output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             cropped.save(output, "JPEG", quality=88, optimize=True)
-            thumb_stamp = self._record_thumb_stamp(entry)
 
         old_thumb = entry.thumb_path
         stored = self._stored(entry)
-        card = self._write_card(entry, output, cropped, stamp=thumb_stamp)
-        if card is None:
-            # رُفضت البطاقة لأن المصغرة تغيّرت في الأثناء: تُسقط القديمة كي
-            # يبنيها العامل من المصغرة الجديدة، بدل أن تبقى بطاقة قصٍّ سابق.
-            self._drop_card(entry)
         entry.thumb_path = output
         entry.crop = list(pixels)
         entry.rotate = rotation
@@ -5401,6 +5430,15 @@ class Library:
             rotate=rotation,
             angle=tilt,
         )
+        # البصمة تُسجَّل بعد أن صار الصفّ يصف ما في الملف: القصّ الجديد. تسجيلها
+        # قبل تحديث الصفّ كان يجعل كل قصّ يبدو مصغرةً بإعدادات قديمة، فيُعرض
+        # «مصغرتها بُنيت بإعدادات غير حالية» عن صورة قُصّت للتوّ.
+        thumb_stamp = self._record_thumb_stamp(entry)
+        card = self._write_card(entry, output, cropped, stamp=thumb_stamp)
+        if card is None:
+            # رُفضت البطاقة لأن المصغرة تغيّرت في الأثناء: تُسقط القديمة كي
+            # يبنيها العامل من المصغرة الجديدة، بدل أن تبقى بطاقة قصٍّ سابق.
+            self._drop_card(entry)
         # القصّ غيّر المصغرة، والبصمة تصف المصغرة: تتبعها.
         self._fill_colour_from(entry.rel_path, output, replace=True)
         self.conn.commit()

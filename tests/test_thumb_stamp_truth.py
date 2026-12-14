@@ -1,0 +1,90 @@
+"""بصمة المصغرة تصف ما في الملف، لا ما في الصفّ بعد الكتابة.
+
+عطلان من عائلة واحدة:
+- القصّ يسجّل البصمة قبل أن يحدّث الصفّ، فتُعرض «مصغرتها بُنيت بإعدادات غير
+  حالية» عن صورة قُصّت للتوّ، ويُطلب إعادة بنائها بلا سبب.
+- العامل يقرأ الإعدادات، ويقصّ المستخدم في الأثناء، ثم يكتب العامل بكسلاته
+  القديمة فوق المصغرة الصحيحة ويسجّل بصمة الصفّ الجديدة: صورة القص القديم
+  تُعرض كأنها الجديدة، ولا شيء يعيد بناءها لأن الصفّ يقول إنها حديثة.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PIL import Image
+
+from core import Library
+
+
+def two_tone(path: Path) -> Path:
+    """نصف أحمر ونصف أزرق: قصّان مختلفان لا يعطيان البكسلات نفسها."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("RGB", (400, 200), (200, 40, 40))
+    right = Image.new("RGB", (200, 200), (40, 40, 200))
+    image.paste(right, (200, 0))
+    image.save(path)
+    return path
+
+
+def test_a_crop_leaves_the_stamp_describing_the_file(tmp_path: Path) -> None:
+    """بعد القصّ: لا صورة تُبلَّغ كمصغرة بإعدادات قديمة، والبصمة تطابق الصفّ."""
+    two_tone(tmp_path / "Data" / "s" / "2026-09-01_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        library.ensure_thumbnail(entry)
+        assert library.integrity_report().stale_settings == []
+
+        library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+
+        report = library.integrity_report()
+        assert report.stale_settings == [], (
+            f"مصغرة قُصّت للتوّ تُبلَّغ كقديمة: {report.stale_settings}"
+        )
+        row = library.row(entry.rel_path)
+        assert row is not None
+        assert row["thumb_stamp"] == library._thumb_stamp(row)
+    finally:
+        library.close()
+
+
+def test_a_build_that_races_a_crop_does_not_overwrite_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """قصّ يقع في أثناء بناء العامل: تبقى مصغرة القصّ، ولا تُسجَّل القديمة حالية."""
+    two_tone(tmp_path / "Data" / "s" / "2026-09-02_101010.jpg")
+    library = Library(root=tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        assert library.row(entry.rel_path)["thumb"] is None
+
+        real_crop = Image.Image.crop
+        state = {"cropped": False}
+
+        def crop_lands_after_the_settings_are_read(self, box, *args, **kwargs):
+            # القصّ يقع بعد أن قرأ العامل إعداداته وحسب مستطيلها، وقبل أن
+            # يكتب بايتاته: هذه هي النافذة التي كان العامل يكتب فيها قديماً.
+            if not state["cropped"]:
+                state["cropped"] = True
+                library.make_thumbnail(entry, (0.0, 0.0, 0.5, 1.0))
+            return real_crop(self, box, *args, **kwargs)
+
+        monkeypatch.setattr(Image.Image, "crop", crop_lands_after_the_settings_are_read)
+        built = library.ensure_thumbnail(entry)
+        monkeypatch.setattr(Image.Image, "crop", real_crop)
+
+        assert state["cropped"] is True, "لم يقع القصّ في أثناء البناء"
+        assert built is not None and built.exists()
+        # ما في الملف هو القصّ (أحمر كله)، لا المربّع الأوسط (أحمر وأزرق)
+        with Image.open(built) as thumb:
+            pixels = thumb.convert("RGB")
+            right = pixels.getpixel((pixels.width - 1, pixels.height // 2))
+        assert right[0] > right[2], (
+            f"كُتبت مصغرة القصّ القديم فوق الجديدة: آخر بكسل {right}"
+        )
+        assert library.integrity_report().stale_settings == [], (
+            "الصفّ يقول إن مصغرة القصّ القديم حالية"
+        )
+    finally:
+        library.close()

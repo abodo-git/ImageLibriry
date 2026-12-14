@@ -124,8 +124,8 @@ def test_a_refused_card_leaves_no_stale_reference_and_rebuilds_right(
 
         real_record = library._record_thumb_stamp
 
-        def stale_record(target):
-            real_record(target)
+        def stale_record(target, stamp=None):
+            real_record(target, stamp)
             return "بصمة-قديمة"
 
         monkeypatch.setattr(library, "_record_thumb_stamp", stale_record)
