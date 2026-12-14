@@ -233,3 +233,47 @@ def test_another_photo_starts_at_one_x_but_the_same_photo_keeps_its_zoom(
         assert instance._offset == instance._centred_offset()
     finally:
         finish(instance, library)
+
+
+def test_a_preview_that_arrives_at_one_x_recentres(tmp_path: Path, monkeypatch) -> None:
+    """المعاينة الكاملة تصل أكبر من المصغّرة: الصورة عند 1x تبقى في المركز.
+
+    كان الفرع الذي يحفظ الموضع لمن كبّر يعمل لكل صورة، فصورة عند 1x لم يمسّها
+    أحد تُثبَّت على مركز حجمها القديم بعد أن كبر الحجم، فتبقى خارج المركز.
+    وهذا سباق في انتظار المعاينة لا في حساب الإزاحة: ظهر في بوابة ويندوز مرة
+    في تشغيلين، والفرق [390, 0] مقابل [286, 0].
+    """
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    library = library_with(1, tmp_path)
+    instance, entry = open_detail(library)
+    try:
+        fit = library.ensure_fit_thumbnail(entry)
+        assert fit is not None
+        # الوصول: نفس الصورة، معاينة أكبر، ولا تكبير ولا سحب.
+        assert instance._zoom == 1.0
+        instance._detail_viewport(entry, str(fit))
+        assert instance._offset == instance._centred_offset()
+    finally:
+        finish(instance, library)
+
+
+def test_a_preview_that_arrives_keeps_a_zoomed_place(tmp_path: Path, monkeypatch) -> None:
+    """ضبط مقابل: من كبّر أو سحب لا يُعاد إلى المركز حين تصل المعاينة."""
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+    library = library_with(1, tmp_path)
+    instance, entry = open_detail(library)
+    try:
+        fit = library.ensure_fit_thumbnail(entry)
+        assert fit is not None
+        instance._detail_zoom_in()
+        instance._detail_zoom_in()
+        kept_zoom = instance._zoom
+        kept_offset = list(instance._offset)
+        assert kept_zoom > 1.0
+
+        instance._detail_viewport(entry, str(fit))
+
+        assert instance._zoom == kept_zoom
+        assert instance._offset == kept_offset
+    finally:
+        finish(instance, library)

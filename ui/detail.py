@@ -401,11 +401,18 @@ class DetailScreen(ZoomPane, ScreenBase):
         area = self._detail_area()
         self._detail_natural = natural
         same_photo = getattr(self, "_detail_view_entry", None) == entry.rel_path
+        # مركز الحجم القديم قبل إعادة الضبط: به يُعرف هل الإزاحة الحالية اختارها
+        # المستخدم أم هي مجرد مركز قديم.
+        was_centred = list(self._offset) == self._centred_offset()
         zoom, offset = self._zoom, list(self._offset)
         self._reset_zoom(fit_inside(natural, area), area)
-        if same_photo:
-            # المعاينة الكاملة تصل في الخلف وتعيد رسم الشاشة: من كبّر أثناء
-            # الانتظار لا يعود إلى 1x حين تصل.
+        if same_photo and (zoom != 1.0 or not was_centred):
+            # المعاينة الكاملة تصل في الخلف وتعيد رسم الشاشة: من كبّر أو سحب
+            # أثناء الانتظار لا يعود إلى 1x ولا يقفز حين تصل.
+            # أما صورة عند 1x لم يمسّها أحد فلا تُثبَّت على مركز حجمها القديم:
+            # المعاينة الكاملة أكبر من المصغّرة المؤقتة، فمركزها يختلف، وكان
+            # التثبيت يترك الصورة خارج المركز. وهذا سباق ظهر في بوابة ويندوز
+            # (مرة في تشغيلين: [390, 0] مقابل [286, 0])، لا خطأ في حساب المركز.
             self._zoom = zoom
             self._offset = offset
             self._clamp_offset()
