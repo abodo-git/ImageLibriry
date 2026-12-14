@@ -222,7 +222,7 @@ class DedupeScreen(ScreenBase):
             bar, count, name, stop = self.progress_dialog(
                 "نقل النسخ المكررة", total_groups
             )
-            name.value = "ما لم يتغيّر منذ التحقق لا يُقرأ مرة ثانية"
+            name.value = "تُقرأ كل صورة كاملة مرة أخرى قبل نقلها"
 
             def progress(done: int, label: str) -> None:
                 def draw() -> None:
