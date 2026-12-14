@@ -26,6 +26,7 @@ from core import (
     isolate_ltr,
     isolate_rtl,
     load_setting,
+    parse_date_input,
     parse_timestamp,
     path_example,
     photo_count,
@@ -1864,6 +1865,12 @@ class LibraryScreen(ScreenBase):
                         style=ft.ButtonStyle(color="#FFFFFF"),
                     ),
                     ft.TextButton(
+                        "صحّح التاريخ",
+                        icon=ft.Icons.EVENT_OUTLINED,
+                        on_click=self._batch_date_dialog,
+                        style=ft.ButtonStyle(color="#FFFFFF"),
+                    ),
+                    ft.TextButton(
                         "حذف",
                         icon=ft.Icons.DELETE_OUTLINE,
                         on_click=self._batch_delete,
@@ -2083,6 +2090,92 @@ class LibraryScreen(ScreenBase):
             )
         if failures:
             line += f"، وتعذّرت {photo_count(len(failures))}: {failures[0][0]} — {failures[0][1]}"
+        return line
+
+    def _batch_date_dialog(self, _event=None) -> None:
+        """يصحّح تاريخ المحدَّد: من أسماء ملفاته، أو بتاريخ واحد كتبه صاحبها.
+
+        والتأكيد يحمل العدد الذي يغطيه الفعل، والنتيجة تحمل العدد الذي تغيّر
+        فعلاً - فـ«صُحّح المحدَّد» و«صُحّح 412 من 400» جملتان مختلفتان،
+        وواحدة منهما فقط قابلة للتحقق.
+        """
+        entries = [entry for entry in self.selected.values() if entry.status == "ok"]
+        if not entries:
+            self._toast("لا صور محددة")
+            return
+        from_name = ft.Checkbox(label="اقرأ التاريخ من اسم الملف", value=True)
+        field = ft.TextField(
+            label="أو اكتب تاريخاً للمحدَّد كله",
+            hint_text="2026-05-01 أو 2026-05-01 10:10",
+            border=self._input_border(),
+            disabled=True,
+        )
+        def on_source_change(event) -> None:
+            field.disabled = bool(event.control.value)
+            with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+                field.update()
+
+        from_name.on_change = on_source_change
+
+        def save(_event) -> None:
+            self.page.pop_dialog()
+            if from_name.value:
+                report = self.library.correct_dates(entries, from_name=True)
+            else:
+                parts = parse_date_input(field.value or "")
+                if parts is None:
+                    self._error("اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10")
+                    return
+                report = self.library.correct_dates(
+                    entries, date=parts[0], time_known=parts[1]
+                )
+            self._exit_select_mode()
+            self._refresh_list()
+            self._toast(self._date_report_line(report))
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("تصحيح تاريخ المحدَّد"),
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            f"سيُصحَّح تاريخ {photo_count(len(entries))} من المحدَّد.",
+                            size=12,
+                        ),
+                        from_name,
+                        field,
+                        ft.Text(
+                            "من اسمه بلا تاريخ يُترك كما هو، ويُقال عدده في النتيجة.",
+                            size=11,
+                            color=MUTED,
+                        ),
+                    ],
+                    tight=True,
+                    spacing=10,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
+                    ),
+                    ft.FilledButton("صحّح", on_click=save),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def _date_report_line(self, report) -> str:
+        """سطر واحد يقول ما تغيّر فعلاً، وما بقي، وما تعذّر - لا ما كان مرشَّحاً."""
+        line = f"صُحّح تاريخ {photo_count(report.changed)} من {photo_count(report.planned)}"
+        if report.unchanged:
+            line += f"، وبقيت {photo_count(report.unchanged)} على تاريخها"
+        if report.skipped:
+            line += f"، و{photo_count(report.skipped)} بلا تاريخ في اسمها"
+        if report.failed:
+            line += (
+                f"، و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
+                f" {report.failure_name} — {report.failure}"
+            )
         return line
 
     def _batch_move_to_category(self, _event=None) -> None:

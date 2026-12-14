@@ -2054,6 +2054,22 @@ class TrashEmptyReport:
 
 
 @dataclass
+class DateReport:
+    """نتيجة تصحيح تاريخ مجموعة: ما تغيّر فعلاً، وما لم يكن ليتغيّر، وما فشل."""
+
+    planned: int = 0
+    changed: int = 0
+    # اسم بلا تاريخ: لا شيء يُقرأ منه، فتُترك كما هي وتُعدّ
+    skipped: int = 0
+    # تاريخها هو المطلوب: لم تتغيّر، ولا تُعدّ متغيّرة
+    unchanged: int = 0
+    failed: int = 0
+    failure: str = ""
+    failure_name: str = ""
+    done: list[Entry] = field(default_factory=list)
+
+
+@dataclass
 class ExportReport:
     """نتيجة تصدير مجموعة: ما كُتب، وما فشل وسببه، وهل أُوقف في منتصفه."""
 
@@ -4268,6 +4284,55 @@ class Library:
             self._touch(rel_path, name=clean_name, date=date.isoformat(sep=" "))
             self.conn.commit()
         return entry
+
+    def correct_dates(
+        self,
+        entries: list[Entry],
+        *,
+        from_name: bool = False,
+        date: datetime | None = None,
+        time_known: bool = True,
+    ) -> DateReport:
+        """يصحّح تاريخ مجموعة: من أسمائها، أو بتاريخ واحد كتبه صاحبها.
+
+        ويعيد ما غُيّر فعلاً لا ما كان مرشَّحاً للتغيير: صورة اسمها بلا تاريخ
+        لا تُكتب، وصورة تاريخها هو التاريخ المطلوب لا تُعدّ متغيّرة. والفرق
+        بين «صُحّح المحدَّد» و«صُحّح 412 من 400» هو ما يجعل الرسالة قابلة
+        للتحقق.
+
+        وكل صورة على حِدتها: واحدة تفشل تُسمّى ويُقال سببها ويكمل الباقي.
+        """
+        report = DateReport(planned=len(entries))
+
+        def one(entry: Entry) -> None:
+            if from_name:
+                parts = parse_timestamp_parts(Path(entry.rel_path).stem)
+                if parts is None:
+                    report.skipped += 1
+                    return
+                wanted, known = parts
+            else:
+                if date is None:  # pragma: no cover - الواجهة لا تسمح به
+                    raise UserFacingValueError("لا تاريخ مطلوب")
+                wanted, known = date, time_known
+            row = self.row(entry.rel_path)
+            if (
+                row is not None
+                and row["date"] == wanted.isoformat(sep=" ")
+                and bool(row["time_known"]) == bool(known)
+            ):
+                report.unchanged += 1
+                return
+            self.set_date(entry, wanted, known)
+            report.changed += 1
+            report.done.append(entry)
+
+        run = run_batch(entries, one)
+        report.failed = len(run.failures)
+        if run.failures:
+            report.failure_name = str(run.failures[0].item)
+            report.failure = run.failures[0].reason
+        return report
 
     def reread_date(self, entry: Entry) -> datetime:
         """يقرأ التاريخ من اسم الملف من جديد (إجراء صريح فقط)."""
