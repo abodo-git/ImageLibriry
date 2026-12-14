@@ -103,6 +103,7 @@ class ImageLibraryApp(
         self.active_category: str | None = None
         self.hide_duplicates = False
         self.no_thumb_only = False
+        self.guessed_date_only = False
         self.return_to_detail = False
         self.pending_source: Path | None = None
 

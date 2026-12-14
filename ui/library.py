@@ -608,6 +608,12 @@ class LibraryScreen(ScreenBase):
                 active_color=PRIMARY,
                 on_change=self._on_toggle_no_thumb,
             ),
+            ft.Switch(
+                label=self._guessed_date_label(),
+                value=self.guessed_date_only,
+                active_color=PRIMARY,
+                on_change=self._on_toggle_guessed_date,
+            ),
             self._thumb_fit_control(),
             ft.Switch(
                 label="إخفاء المكرر",
@@ -1413,6 +1419,20 @@ class LibraryScreen(ScreenBase):
     def _no_thumb_label(self) -> str:
         return f"بلا مصغرة ({photo_count(len(self._no_thumb_paths()))})"
 
+    def _guessed_date_label(self) -> str:
+        return f"تاريخ مخمَّن ({photo_count(len(self._guessed_date_paths()))})"
+
+    def _guessed_date_paths(self) -> list[str]:
+        """الصور التي تاريخها مخمَّن: القاعدة في ``core.GUESSED_DATE_SOURCES``."""
+        return self.library.paths_with_guessed_date()
+
+    def _on_toggle_guessed_date(self, event) -> None:
+        self.guessed_date_only = bool(event.control.value)
+        event.control.label = self._guessed_date_label()
+        self._refresh_list(keep_position=False)
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            event.control.update()
+
     def _on_toggle_no_thumb(self, event) -> None:
         self.no_thumb_only = bool(event.control.value)
         event.control.label = self._no_thumb_label()
@@ -1442,9 +1462,15 @@ class LibraryScreen(ScreenBase):
         # التحديد لا يُمسح بتغيير العرض: مسحه كان يُلقي عمل المستخدم بلا كلمة
         # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
-        if self.no_thumb_only:
+        if self.no_thumb_only or self.guessed_date_only:
+            paths = self._no_thumb_paths() if self.no_thumb_only else None
+            if self.guessed_date_only:
+                guessed = self._guessed_date_paths()
+                paths = guessed if paths is None else [
+                    path for path in paths if path in set(guessed)
+                ]
             page, total = self.library.page_of_paths(
-                self._no_thumb_paths(), 0, max(wanted, PAGE_SIZE)
+                paths or [], 0, max(wanted, PAGE_SIZE)
             )
         else:
             page, total = self.library.page_with_total(
@@ -1462,6 +1488,8 @@ class LibraryScreen(ScreenBase):
         suffix = " · بدون المكرر" if self.hide_duplicates else ""
         if self.no_thumb_only:
             suffix += " · بلا مصغرة"
+        if self.guessed_date_only:
+            suffix += " · تاريخ مخمَّن"
         if self.query.strip():
             self.count_text.value = f"{result_count(self._total)} في «{scope}»{suffix}"
         else:
@@ -1780,6 +1808,7 @@ class LibraryScreen(ScreenBase):
         self.active_category = None
         self.hide_duplicates = False
         self.no_thumb_only = False
+        self.guessed_date_only = False
         with contextlib.suppress(Exception):  # pragma: no cover - حقل غير مبني
             self.search_field.value = ""
             self.search_field.update()

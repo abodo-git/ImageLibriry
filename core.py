@@ -1068,6 +1068,15 @@ COLOUR_GRID_META = "colour_grid"
 # علامات خطوات تعبئة الأعمدة: وجود العمود ليس دليلاً على أن تعبئته وقعت.
 TIME_KNOWN_META = "backfill_time_known"
 DATE_SOURCE_META = "backfill_date_source"
+# المصادر التي تجعل التاريخ مخمَّناً: وقت تعديل الملف (تاريخ النسخ)، أو صفّ
+# رُحّل من قبل أن يُسجَّل مصدره. القاعدة واحدة، يقرأها الاستعلام واللوحة معاً،
+# فلا تقول الشريحة «مخمَّن» عن صفّ تقول اللوحة إنه معروف.
+GUESSED_DATE_SOURCES: tuple[str | None, ...] = (None, "mtime")
+
+
+def is_guessed_date_source(source: str | None) -> bool:
+    """هل هذا التاريخ مخمَّن (لا نعرف من أين جاء أو جاء من وقت النسخ)؟"""
+    return source in GUESSED_DATE_SOURCES
 FOLDER_META = "backfill_folder"
 COLOUR_GRIDS = (4, 8, 12)
 # البصمة تُقرأ من المصغرة لا من الأصل: المصغرة هي ما يراه المستخدم،
@@ -6135,6 +6144,21 @@ class Library:
             row["rel_path"]: row["error"]
             for row in self.conn.execute("SELECT rel_path, error FROM thumb_failures")
         }
+
+    def paths_with_guessed_date(self) -> list[str]:
+        """الصور التي تاريخها مخمَّن: من وقت تعديل الملف، أو بلا مصدر معروف.
+
+        الشرط من ``GUESSED_DATE_SOURCES`` نفسها التي تقرأها لوحة التفاصيل،
+        فلا يفترق عدّ الشريحة وحكم الصورة الواحدة.
+        """
+        named = [source for source in GUESSED_DATE_SOURCES if source is not None]
+        marks = ",".join("?" * len(named))
+        sql = (
+            "SELECT rel_path FROM items WHERE status = 'ok'"
+            f" AND (date_source IS NULL OR date_source IN ({marks}))"
+            " ORDER BY date DESC, rel_path ASC"
+        )
+        return [row["rel_path"] for row in self.conn.execute(sql, tuple(named))]
 
     def paths_without_thumbnail(self) -> list[str]:
         """الصور التي لا مصغرة لها على القرص، ومنها ما سُجّل فشله.
