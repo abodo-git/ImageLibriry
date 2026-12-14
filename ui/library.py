@@ -46,6 +46,7 @@ from ui.base import (
     file_is_there,
     gone_batch_text,
     photo_label,
+    scan_result_sentence,
 )
 from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
@@ -3446,29 +3447,8 @@ class LibraryScreen(ScreenBase):
 
     @staticmethod
     def _refresh_result(added: int, report) -> str:
-        """ما فعله التحديث فعلاً: قرأ كم، وأضاف كم، وتغيّر كم.
-
-        كان كل حال له سطره: «تم الفحص: لا صور جديدة» بلا كم قُرئ، و«تم
-        التحديث: أضيفت N» بلا الاثنين، وتحذيرٌ يستبدل الأعداد كلها. والسطر
-        الآن واحد، مثل سطر إعادة القراءة.
-        """
-        checked = getattr(report, "checked", 0) if report is not None else 0
-        planned = getattr(report, "planned", 0) if report is not None else 0
-        head = f"تم الفحص: قُرئت {photo_count(checked)}"
-        if planned and planned != checked:
-            head += f" من {photo_count(planned, accusative=True)}"
-        parts: list[str] = []
-        if added:
-            parts.append(f"أُضيفت {photo_count(added)}")
-        changed = getattr(report, "changed", 0) if report is not None else 0
-        if changed:
-            parts.append(f"تغيّر محتوى {photo_count(changed, accusative=True)}")
-        if report is not None and getattr(report, "partial", False):
-            # المكتبة لم تُفحص كلها: العدد عددُ ما فُحص، ويُقال إنه ناقص.
-            parts.append("لم تُفحص المكتبة كلها")
-        if not parts:
-            return f"{head}، ولم يُضَف شيء، ولم يتغيّر شيء"
-        return f"{head}، و" + "، و".join(parts)
+        """السطر المشترك لكل فحص: قرأ كم، وأضاف كم، وتغيّر كم."""
+        return scan_result_sentence(added, report)
 
     # ------------------------------------------------------------------
     # إضافة صورة

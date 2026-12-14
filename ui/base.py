@@ -302,6 +302,30 @@ def file_is_there(entry) -> bool:
         return False
 
 
+def scan_result_sentence(added: int, report) -> str:
+    """جملة واحدة لنتيجة فحص: قرأ كم، وأضاف كم، وتغيّر كم.
+
+    مكان واحد لكل من يقول نتيجة فحص — الشاشة، والإعدادات، وبدء التشغيل — لأن
+    ثلاثة أسطر لثلاثة مواضع تعني ثلاثة أشكال للخبر نفسه.
+    """
+    checked = getattr(report, "checked", 0) if report is not None else 0
+    planned = getattr(report, "planned", 0) if report is not None else 0
+    head = f"تم الفحص: قُرئت {photo_count(checked)}"
+    if planned and planned != checked:
+        head += f" من {photo_count(planned, accusative=True)}"
+    parts: list[str] = []
+    if added:
+        parts.append(f"أُضيفت {photo_count(added)}")
+    changed = getattr(report, "changed", 0) if report is not None else 0
+    if changed:
+        parts.append(f"تغيّر محتوى {photo_count(changed, accusative=True)}")
+    if report is not None and getattr(report, "partial", False):
+        parts.append("لم تُفحص المكتبة كلها")
+    if not parts:
+        return f"{head}، ولم يُضَف شيء، ولم يتغيّر شيء"
+    return f"{head}، و" + "، و".join(parts)
+
+
 GONE_FILE = "ملفها غائب من القرص"
 
 

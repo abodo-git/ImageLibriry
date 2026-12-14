@@ -43,6 +43,7 @@ from ui.base import (
     failure_text,
     integrity_headline,
     integrity_rows,
+    scan_result_sentence,
 )
 from ui.labels import photo_verb, size_label
 from ui.library import reason_text
@@ -936,8 +937,12 @@ class SettingsScreen(ScreenBase):
             if not self.library.data_available:
                 # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
                 self.open_library_dialog()
-            elif added:
-                self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
+            else:
+                # نفس جملة الشاشة، لا صيغة ثالثة: التقرير محفوظ في
+                # ``last_scan`` بعد كل فحص.
+                self._toast(
+                    scan_result_sentence(added, getattr(self.library, "last_scan", None))
+                )
             return
 
         try:
