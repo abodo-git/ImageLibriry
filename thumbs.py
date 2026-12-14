@@ -21,8 +21,8 @@ from core import (
     Entry,
     Library,
     ThumbNotMade,
+    TransientRetry,
     failure_record,
-    is_transient_index_error,
     run_batch,
 )
 
@@ -45,9 +45,9 @@ class ThumbWorker:
         self.batch = batch
         # فشل عابر (قفل فهرس) يُعاد بعد مهلة، لا فوراً: الإعادة الفورية قاست
         # 75,793 محاولة في 1.5 ثانية على صورة واحدة، تُحرق نواة وتزحم الخيط
-        # الوحيد الذي يخدم مصغرات المكتبة كلها.
-        self.retry_delay = 0.5
-        self._retry: dict[str, float] = {}
+        # الوحيد الذي يخدم مصغرات المكتبة كلها. والقرار وجدوله في كائن واحد
+        # (``TransientRetry``) يقرأه موضع آخر أيضاً.
+        self.retry = TransientRetry()
 
         self._queue: deque[str] = deque()
         self._queued: set[str] = set()
@@ -115,11 +115,11 @@ class ThumbWorker:
         يعرفه القارئ ولا يعرفه المستخدم.
         """
         raw = failure_record(error) if error is not None else note
-        if is_transient_index_error(raw):
+        if self.retry.accepts(raw):
             with self._lock:
                 # يبقى في ``_queued`` (فهو في العمل)، ويُعاد بعد مهلة قصيرة.
                 self._queued.add(rel_path)
-                self._retry[rel_path] = time.monotonic() + self.retry_delay
+                self.retry.schedule(rel_path)
             self._event.set()
             return True
         self.failed += 1
@@ -136,15 +136,24 @@ class ThumbWorker:
         with self._lock:
             return len(self._queue)
 
+    @property
+    def retry_delay(self) -> float:
+        """مهلة الإعادة: الرقم في ``TransientRetry``، وهذا اسمه لمن يقيسه."""
+        return self.retry.delay
+
+    @property
+    def _retry(self) -> dict[str, float]:
+        """جدول الإعادات المنتظرة: في الكائن، وهذا اسمه القديم لمن يقيسه."""
+        return self.retry._due
+
     # -- الحلقة -----------------------------------------------------------
 
     def _promote_retries(self) -> None:
         """يعيد إلى الطابور ما حان وقته من فشل عابر، فلا يُعاد فوراً."""
         now = time.monotonic()
         with self._lock:
-            due = [rel for rel, at in self._retry.items() if at <= now]
+            due = self.retry.take_due(now)
             for rel_path in due:
-                del self._retry[rel_path]
                 if rel_path not in self._queue:
                     self._queue.append(rel_path)
         if due:
@@ -153,10 +162,7 @@ class ThumbWorker:
     def _wait_seconds(self) -> float:
         """مدة انتظار العامل: أقرب إعادة مستحقة، أو ثانية كاملة."""
         with self._lock:
-            if not self._retry:
-                return 1.0
-            soonest = min(self._retry.values())
-        return max(0.01, min(1.0, soonest - time.monotonic()))
+            return self.retry.wait_seconds(time.monotonic())
 
     def _take(self) -> str | None:
         with self._lock:
@@ -226,5 +232,8 @@ class ThumbWorker:
                     # فشل عابر يبقى في العمل حتى يحين وقته؛ غيره يخرج.
                     if not retrying:
                         self._queued.discard(rel_path)
+                        # نجح: أي إعادة منتظرة له صارت عملاً مكرراً. النافذة
+                        # التي تُنتجها خطوتان (ترقية ثم إضافة) تُغلق هنا.
+                        self.retry.clear(rel_path)
         # اتصال الفهرس الذي فتحه هذا الخيط يُغلق معه
         self.library.close_thread_connection()

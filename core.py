@@ -1166,6 +1166,59 @@ def is_transient_index_error(message: str) -> bool:
     return "database is locked" in text or "database table is locked" in text
 
 
+# مهلة إعادة القفل العابر: نصف ثانية. رقم واحد في مكان واحد، لأن ما ينتظر
+# نصف ثانية في العامل ينتظر مثلها في أي موضع آخر يقرأ الشرط نفسه.
+RETRY_DELAY = 0.5
+
+
+class TransientRetry:
+    """قرار الإعادة وجدولها: أيّ فشل يُعاد، ومتى، وما ينتظر الآن.
+
+    وهو غير ``COLOUR_COMMIT_YIELD`` ولو كان كلاهما رقماً صغيراً: تلك مهلة ترك
+    دور لكاتب آخر (قرار بأن يذهب غيرك أولاً)، وهذه مهلة عودة (قرار بأن تعود
+    أنت). كائن واحد يضمّ الاثنين يُقرأ بعد شهر سلوكاً واحداً.
+
+    ولا يقفل بنفسه: مَن يملكه يملك طابور العمل أيضاً، و``_promote_retries``
+    يزيل من هذا الجدول ويضيف إلى الطابور. قفلان بين خطوتين يفتحان نافذة
+    يُضاف فيها المسار إلى الاثنين، فالقفل قفل المالك - و``clear`` عند النجاح
+    يمحو أثر تلك النافذة إن وقعت.
+    """
+
+    def __init__(self, delay: float = RETRY_DELAY) -> None:
+        self.delay = delay
+        self._due: dict[str, float] = {}
+
+    def accepts(self, message: str) -> bool:
+        """هل هذا النصّ قفل عابر يُعاد، أم عطل يُسجَّل؟"""
+        return is_transient_index_error(message)
+
+    def schedule(self, key: str, now: float | None = None) -> float:
+        """يجدول إعادة بعد المهلة، ويعيد الوقت المستحق."""
+        due = (time.monotonic() if now is None else now) + self.delay
+        self._due[key] = due
+        return due
+
+    def take_due(self, now: float) -> list[str]:
+        """يُخرج ما حان وقته ويمحوه: الإعادة مرة واحدة، لا مرة لكل نداء."""
+        due = [key for key, at in self._due.items() if at <= now]
+        for key in due:
+            del self._due[key]
+        return due
+
+    def clear(self, key: str) -> None:
+        """ينسى إعادة منتظرة: العمل تمّ، فلا عودة إليه."""
+        self._due.pop(key, None)
+
+    def wait_seconds(self, now: float, ceiling: float = 1.0) -> float:
+        """كم ينتظر العامل: أقرب استحقاق، أو الثانية الكاملة."""
+        if not self._due:
+            return ceiling
+        return max(0.01, min(ceiling, min(self._due.values()) - now))
+
+    def pending(self) -> int:
+        return len(self._due)
+
+
 def mean_rgb(image: Image.Image) -> tuple[int, int, int]:
     """لون المنطقة: متوسط كل بكسل فيها، لا بكسل واحد ولا زاوية.
 

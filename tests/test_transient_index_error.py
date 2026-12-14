@@ -105,8 +105,13 @@ def test_a_permanent_failure_is_recorded_not_retried(tmp_path: Path) -> None:
         library.close()
 
 
-def test_the_worker_and_the_colour_pass_share_one_predicate() -> None:
-    """موضعا النداء يقرآن الشرط نفسه، فلا يختلف حكم العامل عن حكم البصمات."""
-    import thumbs
+@pytest.mark.parametrize("message", TRANSIENT + NOT_TRANSIENT)
+def test_the_retry_object_decides_exactly_as_the_predicate(message: str) -> None:
+    """``TransientRetry`` لا يحكم بحكم ثانٍ: قراره هو قرار الشرط، حرفاً بحرف.
 
-    assert thumbs.is_transient_index_error is core.is_transient_index_error
+    كان هذا الاختبار يقيس الهوية (``thumbs.is_transient_index_error is
+    core.is_transient_index_error``) قبل أن يمرّ العامل بالكائن. والهوية لم
+    تعد قائمة لأن الطريق صار واحداً عبر ``TransientRetry``، والحكم نفسه لم
+    يتغيّر - وهذا يقيس الحكم على كل جملة من الجدولين، لا وجود الاسم.
+    """
+    assert core.TransientRetry().accepts(message) == is_transient_index_error(message)
