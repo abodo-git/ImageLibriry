@@ -187,19 +187,50 @@ def save_window_size(width: object, height: object, *, path: Path | None = None)
         save_setting("window_size", list(pair), path=path)
 
 
-def load_library_root(default: Path, *, path: Path | None = None) -> Path:
+def load_library_root(
+    default: Path, *, path: Path | None = None, problems: list[str] | None = None
+) -> Path:
     """يقرأ مجلد المكتبة المحفوظ، أو الافتراضي إن لم يوجد إعداد صالح.
 
     أي خطأ في الملف (JSON تالف، قيمة غير نصية) يعود إلى الافتراضي بدل أن يمنع
     الإقلاع: إعداد تالف لا يجوز أن يصير عطلاً يمنع فتح البرنامج.
+
+    ``problems`` يستقبل سبب العودة إلى الافتراضي حين يكون السبب عطلاً لا غياباً:
+    ملف تالف يعني أن مجلد المكتبة المحفوظ لم يُقرأ، وأن ما يُعرض الآن مكتبة
+    أخرى. والعودة الصامتة تجعل صاحب المكتبة يرى مكتبة غير مكتبته ولا يعرف
+    لماذا — والفرق بين «لا ملف إعداد بعد» و«ملف لا يُقرأ» هو الفرق بين أول
+    تشغيل وعطل.
     """
     file = Path(path) if path is not None else settings_file()
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # أول تشغيل: لا ملف، ولا كلام. الافتراضي هو الصواب لا نتيجة عطل.
+        return Path(default)
+    except OSError as error:
+        if problems is not None:
+            problems.append(
+                f"تعذّرت قراءة ملف الإعدادات {file.name}: {describe_io_error(error)}،"
+                " فلم يُقرأ مجلد مكتبتك، وتُعرض الآن مكتبة مجلد البرنامج."
+                " اختر مجلدك من الإعدادات."
+            )
+        return Path(default)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        if problems is not None:
+            problems.append(
+                f"ملف الإعدادات {file.name} غير صالح، فلم يُقرأ مجلد مكتبتك،"
+                " وتُعرض الآن مكتبة مجلد البرنامج. اختر مجلدك من الإعدادات."
+            )
         return Path(default)
     value = data.get("library_root") if isinstance(data, dict) else None
     if not isinstance(value, str) or not value.strip():
+        if problems is not None:
+            problems.append(
+                f"ملف الإعدادات {file.name} لا يحمل مسار مكتبة صالحاً،"
+                " وتُعرض الآن مكتبة مجلد البرنامج. اختر مجلدك من الإعدادات."
+            )
         return Path(default)
     return Path(value)
 

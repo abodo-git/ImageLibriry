@@ -1234,7 +1234,10 @@ def test_an_unreachable_library_folder_does_not_stop_the_app(
 ) -> None:
     """قرص خارجي منفصل: يُفتح البرنامج مع تحذير يسمّي المسار، لا يسقط."""
     gone = tmp_path / "gone" / "lib"
-    monkeypatch.setattr(app_module, "load_library_root", lambda default: gone)
+    # البديل يقبل وسيط ``problems`` الذي صار للدالة الحقيقية.
+    monkeypatch.setattr(
+        app_module, "load_library_root", lambda default, **_kwargs: gone
+    )
     monkeypatch.setattr(app_module, "BASE_DIR", tmp_path / "app")
     (tmp_path / "app").mkdir()
     page = FakePage()

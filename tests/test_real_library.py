@@ -125,7 +125,10 @@ def test_a_locked_index_is_named_and_can_be_retried(
     root.mkdir()
     Library(root=root).close()
 
-    monkeypatch.setattr(app_module, "load_library_root", lambda default: root)
+    # البديل يقبل وسيط ``problems`` الذي صار للدالة الحقيقية.
+    monkeypatch.setattr(
+        app_module, "load_library_root", lambda default, **_kwargs: root
+    )
     monkeypatch.setattr(app_module, "BASE_DIR", tmp_path / "app")
     (tmp_path / "app").mkdir()
 

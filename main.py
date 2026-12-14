@@ -171,11 +171,13 @@ class ImageLibraryApp(
         مجلد البرنامج مع تحذير يسمّي المسار الذي فشل، فيبقى للمستخدم طريق إلى
         زر اختيار المجلد بدل شاشة مغلقة.
         """
-        root = load_library_root(BASE_DIR)
+        # إعداد لا يُقرأ يعني مكتبة أخرى على الشاشة: سببه يُقال، لا يُسكت عنه.
+        problems: list[str] = []
+        root = load_library_root(BASE_DIR, problems=problems)
         try:
             # مهلة قصيرة عند الإقلاع: فهرس مقفل من برنامج آخر لا يجوز أن يجمّد
             # النافذة عشر ثوانٍ قبل أن تقول شيئاً.
-            return Library(root=root, scan_now=False, timeout=2)
+            library = Library(root=root, scan_now=False, timeout=2)
         except (OSError, sqlite3.Error) as exc:
             if Path(root) == Path(BASE_DIR):
                 raise
@@ -187,6 +189,9 @@ class ImageLibraryApp(
                 f"({library.data_dir}). أعد المحاولة أو اختر مجلداً من الإعدادات."
             )
             return library
+        for problem in problems:
+            library.notices.append(problem)
+        return library
 
     # ------------------------------------------------------------------
     # الفحص في الخلفية
