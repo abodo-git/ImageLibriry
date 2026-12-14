@@ -1,11 +1,17 @@
-"""الحالة الثالثة لزر الإيقاف: الحوار يبقى حتى يقف العمل، ثم يُغلق ويقول ما توقف.
+"""الحالة الثالثة لزر الإيقاف: الحوار يبقى حتى تقف النسخة الجارية، ثم يقول ما توقف.
 
-الانتظار حتى يكون العمل بطيئاً ليس قياساً. هنا يُبطَّأ الناسخ بحقنة (نوم قصير
-قبل كل نسخة) فيكون العمل جارياً باليقين لحظة الضغط، ثم يُقاس بالترتيب:
+الانتظار حتى يكون العمل بطيئاً ليس قياساً، بل أمل. هنا يُبطَّأ الناسخ بحقنة
+(ثانية كاملة قبل كل نسخة)، ويُضغط الزرّ في **منتصف** نسخة جارية لا في نهايتها:
+يُنتظر حتى تبدأ النسخة، ثم يُضغط، ثم يُقاس الترتيب:
 
-1. بعد الضغط والعمل جارٍ: الحوار **مفتوح**، والنصّ يقول «جارٍ الإيقاف بعد
-   الصورة الحالية …» لا «أُوقف».
-2. بعد أن يقف العمل: الحوار **أُغلق**، والجملة الأخيرة تقول ما توقف وما تمّ.
+1. بعد الضغط والنسخة جارية: الحوار مفتوح، والخيط حيّ، والنصّ يقول «جارٍ الإيقاف
+   بعد الصورة الحالية …» لا «أُوقف».
+2. في منتصف النسخة الجارية: الحوار ما زال مفتوحاً. لو أُغلق فوراً لسقط هنا.
+3. بعد أن تقف: يُغلق، والنسخة التي كانت جارية أُكملت، والجملة الأخيرة تقول
+   «أُوقف الاستيراد بعد N من M».
+
+القياس ترتيب لا ساعة: لا حدّ زمني يفصل نجاحاً من فشل، إلا أن تكون النسخة
+الجارية قد انتهت قبل أن تُقاس، وهو ما يقول عنه الاختبار صراحةً.
 """
 
 from __future__ import annotations
@@ -132,18 +138,22 @@ def test_the_dialog_stays_until_the_work_stops_then_says_what_stopped(
     (root / "Data").mkdir(parents=True)
     source = tmp_path / "source"
     source.mkdir()
-    for index in range(12):
-        Image.new("RGB", (300, 220), (index * 5 % 255, 90, 160)).save(
+    for index in range(8):
+        Image.new("RGB", (300, 220), (index * 20 % 255, 90, 160)).save(
             source / f"p{index:02d}.jpg", quality=90
         )
 
     real_copy = core.shutil.copy2
-    copied = {"count": 0}
+    state = {"in_flight": False, "done": 0}
 
     def slow_copy(*args, **kwargs):
-        copied["count"] += 1
-        time.sleep(0.40)  # النسخ بطيء باليقين، لا بالأمل: صورة جارية 0.4s
-        return real_copy(*args, **kwargs)
+        state["in_flight"] = True
+        try:
+            time.sleep(1.0)  # النسخة الجارية ثانية كاملة: تُقاس في منتصفها
+            return real_copy(*args, **kwargs)
+        finally:
+            state["in_flight"] = False
+            state["done"] += 1
 
     monkeypatch.setattr(core.shutil, "copy2", slow_copy)
 
@@ -154,16 +164,21 @@ def test_the_dialog_stays_until_the_work_stops_then_says_what_stopped(
     try:
         app._start_import(source)
         assert wait_until(lambda: alerts(page)), "لم يُفتح حوار الاستيراد"
-        assert wait_until(lambda: copied["count"] >= 1), "لم يبدأ النسخ"
+        assert wait_until(lambda: state["in_flight"]), "لم تبدأ نسخة"
 
         dialog = alerts(page)[-1]
         cancel = next(b for b in buttons(dialog) if label(b) == "إلغاء")
-        clicked_at = time.monotonic()
+        done_at_click = state["done"]
         cancel.on_click(None)
 
-        # (1) العمل جارٍ: الحوار مفتوح، والكلمة تقول إنه ينتظر.
+        # (1) الضغط وقع ونسخة جارية: الحوار مفتوح، والخيط حيّ، والكلمة تنتظر.
+        assert state["in_flight"], "الضغط وقع بعد أن انتهت النسخة الجارية"
         assert alerts(page), "أُغلق الحوار في اللحظة نفسها التي ضُغط فيها"
-        worker = page.threads[-1]
+        # الخيط بالاسم لا بالترتيب: التطبيق يفتح خيوطاً أخرى (بناء التنبيهات)
+        # بعد خيط الاستيراد، فـ``threads[-1]`` قد يكون خيطاً انتهى. قيس ذلك:
+        # سقط هذا السطر على ويندوز وحده والحوار مفتوح، أي أن الخيط المختار لم
+        # يكن الناسخ.
+        worker = next(t for t in page.threads if "_run_import" in t.name)
         assert worker.is_alive(), "العمل لم يكن جارياً"
         assert wait_until(
             lambda: any("بعد الصورة الحالية" in text for text in texts(dialog)),
@@ -171,13 +186,17 @@ def test_the_dialog_stays_until_the_work_stops_then_says_what_stopped(
         ), texts(dialog)
         assert not any("أُوقف الاستيراد" in text for text in texts(page.dialogs[-1]))
 
-        # (2) بعد التوقف: أُغلق، والجملة تقول ما توقف وما تمّ.
-        assert wait_until(lambda: not alerts(page)), "بقي الحوار بعد أن وقف العمل"
-        closed_after = time.monotonic() - clicked_at
+        # (2) في منتصف النسخة الجارية: الحوار ما زال مفتوحاً.
+        time.sleep(0.2)
+        assert state["in_flight"], "انتهت النسخة الجارية قبل أن تُقاس"
+        assert alerts(page), "أُغلق الحوار والعمل جارٍ"
+
+        # (3) بعد أن وقفت: يُغلق، والنسخة الجارية أُكملت، والجملة تقول ما توقف.
+        assert wait_until(lambda: not alerts(page), timeout=30.0), (
+            "بقي الحوار بعد أن وقف العمل"
+        )
+        assert state["done"] > done_at_click, "لم تُكمل النسخة التي كانت جارية"
         page.join()
-        # لم يُغلق فوراً: انتظر الصورة الجارية (0.4s). الحدّ 0.15s يستبعد
-        # الإغلاق اللحظي ويترك هامشاً لبطء الآلة.
-        assert closed_after >= 0.15, f"أُغلق بعد {closed_after:.2f}s فقط"
         assert wait_until(
             lambda: any("أُوقف الاستيراد" in text for text in texts(page.dialogs[-1])),
             timeout=5.0,
@@ -185,7 +204,7 @@ def test_the_dialog_stays_until_the_work_stops_then_says_what_stopped(
         said = " ".join(texts(page.dialogs[-1]))
         assert " من " in said, said  # «بعد N من M»
         added = library.summary_counts()["ok"]
-        assert 0 < added < 12, f"لم يتوقف الاستيراد فعلاً: أُضيف {added} من 12"
+        assert 0 < added < 8, f"لم يتوقف الاستيراد فعلاً: أُضيف {added} من 8"
     finally:
         page.join()
         library.close()
