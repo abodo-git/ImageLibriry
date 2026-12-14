@@ -840,26 +840,74 @@ def test_same_stem_images_get_different_card_files(tmp_path: Path) -> None:
     assert len(cards) == 2
 
 
-def test_cards_never_reopen_the_original(tmp_path: Path) -> None:
-    import os
-    import stat
+def test_a_card_is_rebuilt_from_the_thumbnail_with_the_original_unreadable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """البطاقة تُعاد من المصغرة، ولا يُفتح الأصل لها.
 
-    image = make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(800, 600))
+    الفشل يُوقَع صراحةً بدل انتظاره من صلاحيات القرص: chmod على ويندوز لا
+    يمنع المالك من القراءة، فكان الاختبار القديم يمرّ هناك دون أن يمشي على
+    المسار الذي سُمّي له. وكان يمرّ على كل نظام لسبب آخر: بطاقة قائمة تعيده
+    من أول شرط في ``ensure_thumbnail`` قبل أن يُقرأ أي ملف.
+    """
+    make_image(tmp_path / "Data" / "d" / "2026-01-02_030405.jpg", size=(800, 600))
     library = Library(root=tmp_path)
     entry = library.all_entries()[0]
     library.ensure_thumbnail(entry)
-    card = entry.card_path
-    assert card is not None and card.exists()
+    thumb = entry.thumb_path
+    assert thumb is not None and thumb.exists()
+    assert entry.card_thumb is not None and entry.card_thumb.exists()
+    # البطاقة غابت وحدها: تُعاد من المصغرة، ولا حاجة للأصل.
+    entry.card_thumb.unlink()
 
-    # الأصل غير قابل للقراءة: أي محاولة لفتحه سترفع استثناء.
-    # على ويندوز لا يمنع chmod القراءة، فالاختبار لا يقيس شيئاً هناك.
-    os.chmod(image, 0)
-    try:
-        assert library.ensure_thumbnail(entry) == entry.thumb_path
-        assert entry.card_path == card
-        assert "Thumbnails" in str(entry.card_path)
-    finally:
-        os.chmod(image, stat.S_IRUSR | stat.S_IWUSR)
+    opened: list[Path] = []
+    real_open = core.open_photo
+
+    def refuse_the_original(path, *args, **kwargs):
+        opened.append(Path(path))
+        if Path(path) == entry.path:
+            raise PermissionError(errno.EACCES, "الأصل غير قابل للقراءة")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(core, "open_photo", refuse_the_original)
+
+    assert library.ensure_thumbnail(entry) == thumb
+    assert entry.card_thumb is not None and entry.card_thumb.exists(), (
+        "لم تُبنَ البطاقة من المصغرة"
+    )
+    assert entry.path not in opened, "فُتح الأصل لبناء البطاقة"
+
+
+def test_the_unreadable_original_stops_a_build_that_needs_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """الضبط السالب: الوقع نفسه يصل حين يحتاج البناء الأصل فعلاً.
+
+    بدونه لا يُثبت الاختبار الأول شيئاً: «لم يُفتح الأصل» تصدق أيضاً لو كان
+    الوقع لا يصل إلى الأصل أصلاً.
+    """
+    make_image(tmp_path / "Data" / "d" / "2026-01-03_030405.jpg", size=(800, 600))
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.ensure_thumbnail(entry)
+    assert entry.thumb_path is not None
+    entry.thumb_path.unlink()
+    entry.thumb_path = None
+
+    opened: list[Path] = []
+    real_open = core.open_photo
+
+    def refuse_the_original(path, *args, **kwargs):
+        opened.append(Path(path))
+        if Path(path) == entry.path:
+            raise PermissionError(errno.EACCES, "الأصل غير قابل للقراءة")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(core, "open_photo", refuse_the_original)
+
+    with pytest.raises(PermissionError):
+        library.ensure_thumbnail(entry)
+    assert entry.path in opened, "لم يُفتح الأصل أصلاً، فالوقع لا يقيس شيئاً"
 
 
 # ---------------------------------------------------------------------------
