@@ -438,6 +438,12 @@ CREATE TABLE IF NOT EXISTS duplicate_groups (
 CREATE TABLE IF NOT EXISTS duplicate_members (
     group_id INTEGER NOT NULL REFERENCES duplicate_groups(id) ON DELETE CASCADE,
     rel_path TEXT NOT NULL,
+    -- حالة الملف الرخيصة لحظة الإعلان: الحجم ووقت التعديل. بها يُقاس في
+    -- الشريط «هل هذه المجموعة ما زالت كما أُعلنت» بلا قراءة بايت واحد،
+    -- والبصمة الكاملة تبقى للحظة التي يُقرَّر فيها الحذف. NULL في مجموعة
+    -- ورثت من نسخة أقدم: تُختم عند أول إقلاع، ولا يُدّعى عنها شيء قبله.
+    size     INTEGER,
+    mtime    REAL,
     PRIMARY KEY (group_id, rel_path)
 );
 
@@ -1884,6 +1890,22 @@ class RenameReport:
 
 
 @dataclass
+class DuplicateState:
+    """ثلاث حالات لمجموعات التكرار، كما تُقاس على القرص بالرخيص."""
+
+    # كل أعضائها موجودون وحالتهم هي التي خُتمت لحظة الإعلان أو التحقق.
+    intact: list[list[str]] = field(default_factory=list)
+    # عضو تغيّر ملفه (حجمه أو طابعه) بعد الإعلان: لم تعد متطابقة كما أُعلنت.
+    changed: list[list[str]] = field(default_factory=list)
+    # عضو بلا ملف على القرص.
+    broken: list[list[str]] = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return len(self.intact) + len(self.changed) + len(self.broken)
+
+
+@dataclass
 class TrashState:
     """ما في السلة: صفوف، ومنها ما ملفه موجود فعلاً، وما ملفه ذهب."""
 
@@ -2350,6 +2372,7 @@ class Library:
 
         self._open()
         self.duplicate_groups = self._load_groups()
+        self.stamp_legacy_groups()
         self._report_interrupted_purge()
         self._finish_interrupted_trash()
         if self.network_share:
@@ -2826,6 +2849,15 @@ class Library:
         وتفسد الأخرى، وبيانات المستخدم لا تُخمَّن مرتين.
         """
         conn = self.conn
+        member_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(duplicate_members)")
+        }
+        for column, kind in (("size", "INTEGER"), ("mtime", "REAL")):
+            if column not in member_columns:
+                # عمود جديد على جدول قائم: بلا هذا تبقى كل مجموعة موروثة
+                # «غير مقيسة» إلى الأبد، أو أسوأ: تُدّعى مطابقة بلا قياس.
+                conn.execute(f"ALTER TABLE duplicate_members ADD COLUMN {column} {kind}")
+        conn.commit()
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
         if "card" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN card TEXT")
@@ -3452,6 +3484,7 @@ class Library:
         dict.clear(self.entries)
         self.fill(self.entries)
         self.duplicate_groups = self._load_groups()
+        self.stamp_legacy_groups()
 
     def entry_from_row(self, row: sqlite3.Row) -> Entry:
         thumb = row["thumb"]
@@ -3492,6 +3525,68 @@ class Library:
             groups.setdefault(row["group_id"], []).append(row["rel_path"])
         return [members for members in groups.values() if len(members) > 1]
 
+    def _member_stamps(self) -> dict[str, tuple[int | None, float | None]]:
+        """حالة كل عضو كما خُتمت لحظة الإعلان أو التحقق."""
+        return {
+            row["rel_path"]: (row["size"], row["mtime"])
+            for row in self.conn.execute(
+                "SELECT rel_path, size, mtime FROM duplicate_members"
+            )
+        }
+
+    def stamp_legacy_groups(self) -> int:
+        """يختم أعضاء المجموعات المورّثة بحالتهم الحالية، مرة واحدة، ويقول كم.
+
+        مجموعة أُعلنت قبل أن تُحفظ الحالات لا يُعرف عنها شيء: لا يُقال إنها
+        متطابقة (لم تُقس) ولا إنها تغيّرت (قد تكون كما هي). فتُختم بحالتها
+        الحالية عند أول إقلاع، ومن ثمّ يُقاس تغيّرها بالحالة المخزومة. وهذا
+        إقرار لا قياس: التغيير الذي وقع قبل الترقية لا يُمسك، ويُمسك ما بعده.
+        """
+        rows = self.conn.execute(
+            "SELECT rel_path FROM duplicate_members WHERE size IS NULL OR mtime IS NULL"
+        ).fetchall()
+        stamped = self.stamp_paths([row["rel_path"] for row in rows])
+        return stamped
+
+    def duplicate_groups_state(self) -> DuplicateState:
+        """ثلاث حالات لكل مجموعة، مقيسة بالرخيص: وجود الملف وحجمه وطابعه.
+
+        «مجموعة مكررة» ادّعاء عن الملفات لا عن الإعلان. والمجموعة تُعلَن بفعل
+        صاحب المكتبة، ثم تُقاس بعدها بحالة كل عضو: ملفه موجود؟ وحالته هي التي
+        خُتمت لحظة الإعلان؟ ولا تُقرأ بايتات هنا، لأن هذا عدّ يمرّ على الشريط؛
+        البصمة الكاملة تبقى في ``dedupe_group`` لحظة النقل. والثمن المعلوم:
+        ملف تغيّر محتواه وبقي حجمه وطابعه يمرّ هنا، ويُمسك هناك.
+        """
+        state = DuplicateState()
+        stamps = self._member_stamps()
+        for group in self.duplicate_groups:
+            verdict = "intact"
+            for rel_path in group:
+                entry = self.entries.get(rel_path)
+                current = file_stamp(entry.path) if entry is not None else None
+                if entry is None or current is None:
+                    verdict = "broken"
+                    break
+                recorded = stamps.get(rel_path)
+                if (
+                    recorded
+                    and recorded[0] is not None
+                    and recorded[1] is not None
+                    and (
+                        int(recorded[0]) != current[0]
+                        or abs(float(recorded[1]) - current[1] / 1_000_000_000) > 0.001
+                    )
+                ):
+                    verdict = "changed"
+                    break
+            if verdict == "intact":
+                state.intact.append(group)
+            elif verdict == "changed":
+                state.changed.append(group)
+            else:
+                state.broken.append(group)
+        return state
+
     def _save_groups(self) -> None:
         """يعيد كتابة مجموعات التكرار في الفهرس من الذاكرة (عددها صغير).
 
@@ -3503,6 +3598,15 @@ class Library:
         """
         try:
             with self.conn:
+                # الحالات تُقرأ قبل الحذف وتُعاد كما هي: الجدول يُعاد بناؤه من
+                # الذاكرة، والذاكرة تعرف المسارات لا حالات الملفات. وبلا هذا
+                # تُمحى الحالات عند أول ربط أو فصل، فتصير كل مجموعة «لم تُقس».
+                stamps = {
+                    row["rel_path"]: (row["size"], row["mtime"])
+                    for row in self.conn.execute(
+                        "SELECT rel_path, size, mtime FROM duplicate_members"
+                    )
+                }
                 self.conn.execute("DELETE FROM duplicate_members")
                 self.conn.execute("DELETE FROM duplicate_groups")
                 for index, group in enumerate(self.duplicate_groups, start=1):
@@ -3510,9 +3614,12 @@ class Library:
                         "INSERT INTO duplicate_groups(id) VALUES(?)", (index,)
                     )
                     self.conn.executemany(
-                        "INSERT OR IGNORE INTO duplicate_members(group_id, rel_path) "
-                        "VALUES(?, ?)",
-                        [(index, member) for member in group],
+                        "INSERT OR IGNORE INTO duplicate_members"
+                        "(group_id, rel_path, size, mtime) VALUES(?, ?, ?, ?)",
+                        [
+                            (index, member, *stamps.get(member, (None, None)))
+                            for member in group
+                        ],
                     )
         except sqlite3.Error as error:
             if not self._groups_notice_said:
@@ -5393,7 +5500,28 @@ class Library:
         remaining.append(merged)
         self.duplicate_groups = remaining
         self._save_groups()
+        # الإعلان يختم حالة الملفات في لحظته، فمنها يُقاس تغيّرها بعده.
+        self.stamp_paths(merged)
         return merged
+
+    def stamp_paths(self, rel_paths: list[str]) -> int:
+        """يختم حالة مسارات في جدول المجموعات (حجم وطابع) بلا قراءة محتوى."""
+        stamped = 0
+        for rel_path in rel_paths:
+            entry = self.entries.get(rel_path)
+            stamp = file_stamp(entry.path) if entry is not None else None
+            if stamp is None:
+                continue
+            with contextlib.suppress(sqlite3.Error):
+                self.conn.execute(
+                    "UPDATE duplicate_members SET size = ?, mtime = ?"
+                    " WHERE rel_path = ?",
+                    (stamp[0], stamp[1] / 1_000_000_000, rel_path),
+                )
+                stamped += 1
+        if stamped:
+            self.conn.commit()
+        return stamped
 
     def unlink_duplicate(self, rel_path: str) -> None:
         """يفصل الصورة عن مجموعة التكرار الخاصة بها."""
@@ -5485,6 +5613,9 @@ class Library:
                 ok=False,
                 differing=[path for path, digest in digests.items() if digest != first],
             )
+        # قُرئت البايتات كلها، فحالة الملفات الآن معلومة يقيناً: تُختم، فيصير
+        # عدّ الشريط بعدها مبنياً على تحقق لا على إعلان.
+        self.stamp_paths(list(group))
         return GroupVerdict(ok=True, digests=digests, stamps=stamps)
 
     def dedupe_group(self, group: list[str], keep: str) -> int:
@@ -5552,7 +5683,15 @@ class Library:
         الجدول نسخة مشتقّة قد تكون قديمة (حفظه لا يرفع، انظر ``_save_groups``)
         و``duplicate_groups`` في الذاكرة هو الأصل.
         """
-        members = [rel_path for group in self.duplicate_groups for rel_path in group]
+        # ما زال كما أُعلنت فقط: مجموعة تغيّر عضو فيها أو فقدت ملفاً ليست
+        # «مكررة»، وإخفاء صورة منها كان يخفيها بدعوى قديمة. والقياس رخيص
+        # (وجود وحجم وطابع) ولا يقرأ بايتاً، وثمنه إحصاء عند كل إعادة رسم
+        # والفلتر مفتوح، وهو ثمن إخفاء صورة بلا دليل.
+        members = [
+            rel_path
+            for group in self.duplicate_groups_state().intact
+            for rel_path in group
+        ]
         if not members:
             return []
         dates: dict[str, str] = {}

@@ -25,6 +25,7 @@ from core import (
     describe_io_error,
     event_count,
     format_date_ltr,
+    group_count,
     isolate_ltr,
     isolate_rtl,
     load_setting,
@@ -765,6 +766,29 @@ class LibraryScreen(ScreenBase):
             ),
         )
 
+    @staticmethod
+    def _dupe_count_text(state) -> str:
+        """رقم الشريط: المكرر كما أُعلن، ومنه ما لم يبق كذلك.
+
+        «3» وحدها كانت تقول «ثلاث مجموعات مكررة» عن مجموعتين تغيّر عضو فيهما.
+        فإذا لم يبقَ كلها كما أُعلن صار الرقم «2 من 3»: الأول ما يزال مكرراً،
+        والثاني ما أُعلن.
+        """
+        if state.changed or state.broken:
+            return f"{len(state.intact)} من {state.total}"
+        return str(len(state.intact))
+
+    @staticmethod
+    def _dupe_tooltip(state) -> str:
+        """ثلاث حالات، ثلاث جمل: مكررة، لم تعد متطابقة، وفيها عضو بلا ملف."""
+        lines = [f"مكررة كما أُعلنت: {group_count(len(state.intact))}"]
+        if state.changed:
+            lines.append(f"لم تعد متطابقة: {group_count(len(state.changed))}")
+        if state.broken:
+            lines.append(f"فيها عضو بلا ملف: {group_count(len(state.broken))}")
+        lines.append("القياس بالحجم والطابع، والبصمة الكاملة عند النقل.")
+        return "\n".join(lines)
+
     def _build_sidebar(self, summary: dict[str, int] | None = None) -> ft.Control:
         """شريط التصنيفات: الكل + كل مجلدات Data مع عدد الصور.
 
@@ -777,7 +801,10 @@ class LibraryScreen(ScreenBase):
             summary = self.library.summary_counts()
         counts = self.library.category_counts()
         categories = self.library.categories()
-        duplicates = len(self.library.duplicate_groups_live())
+        # «مجموعة مكررة» ادّعاء عن الملفات: تُقاس بالرخيص (وجود وحجم وطابع) ولا
+        # يُقرأ بايت. والمجموعة التي تغيّر عضو فيها ليست مكررة، وتُقال بجملتها.
+        dupe_state = self.library.duplicate_groups_state()
+        duplicates = len(dupe_state.intact)
         trashed = self.library.count("trashed")
         signature = (
             tuple(categories),
@@ -798,7 +825,12 @@ class LibraryScreen(ScreenBase):
                     text.value = str(counts.get(category, 0))
             for key, value in (("trash", trashed), ("dupes", duplicates)):
                 text = cached.get(key)
-                if text is not None:
+                if text is None:
+                    continue
+                if key == "dupes":
+                    text.value = self._dupe_count_text(dupe_state)
+                    text.tooltip = self._dupe_tooltip(dupe_state)
+                else:
                     text.value = str(value)
             return cache[1]
 
@@ -918,7 +950,13 @@ class LibraryScreen(ScreenBase):
                                 ),
                                 ft.Text("التكرارات", size=13, color=TEXT, expand=True),
                                 texts.setdefault(
-                                    "dupes", ft.Text(str(duplicates), size=11, color=MUTED)
+                                    "dupes",
+                                    ft.Text(
+                                        self._dupe_count_text(dupe_state),
+                                        size=11,
+                                        color=MUTED,
+                                        tooltip=self._dupe_tooltip(dupe_state),
+                                    ),
                                 ),
                             ],
                             spacing=8,
@@ -1597,10 +1635,16 @@ class LibraryScreen(ScreenBase):
             control.value = str(counts.get(category, 0))
         for key, value in (
             ("trash", self.library.count("trashed")),
-            ("dupes", len(self.library.duplicate_groups_live())),
+            ("dupes", None),
         ):
             text = texts.get(key)
-            if text is not None:
+            if text is None:
+                continue
+            if key == "dupes":
+                state = self.library.duplicate_groups_state()
+                text.value = self._dupe_count_text(state)
+                text.tooltip = self._dupe_tooltip(state)
+            else:
                 text.value = str(value)
         with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
             if host is not None:
