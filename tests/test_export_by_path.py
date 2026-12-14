@@ -180,3 +180,45 @@ def test_a_file_in_the_export_field_says_it_is_a_file(
     finally:
         app.thumbs.stop()
         library.close()
+
+
+def test_an_unwritable_folder_keeps_the_dialog_and_says_why(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مسار موجود لكنه غير قابل للكتابة: الحوار يبقى والسبب فيه.
+
+    الإغلاق قبل المحاولة كان يفقد المسار المكتوب ويبلّغ برسالة عابرة، وهو
+    العطل نفسه الذي أُصلح في المسار الغائب.
+    """
+    import os
+
+    app, library, page = build(tmp_path, monkeypatch)
+    target = tmp_path.parent / (tmp_path.name + "-readonly")
+    target.mkdir()
+    try:
+        entry = next(iter(library.entries.values()))
+        app.open_export_folder_dialog(entry)
+        dialogs = [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+        field = [
+            control
+            for control in _walk(dialogs[-1])
+            if isinstance(control, ft.TextField)
+        ][0]
+        error = ft.Text("")
+        field.value = str(target)
+        before = files_under(target)
+        os.chmod(target, 0o500)
+        try:
+            app._export_to_path(entry, field, error)
+        finally:
+            os.chmod(target, 0o700)
+        assert error.value, "لم يُقل سبب فشل التصدير"
+        assert "التصدير" in error.value, error.value
+        assert files_under(target) == before, "كُتب ملف في مجلد غير قابل للكتابة"
+        assert any(isinstance(d, ft.AlertDialog) for d in page.dialogs), (
+            "أُغلق الحوار قبل أن ينجح التصدير"
+        )
+        assert field.value == str(target), "ضاع المسار المكتوب"
+    finally:
+        app.thumbs.stop()
+        library.close()

@@ -643,29 +643,47 @@ class DetailScreen(ZoomPane, ScreenBase):
             error.value = f"هذا مسار ملف لا مجلد: {folder}"
             self.page.update()
             return
-        self.page.pop_dialog()
-        self._export(entry, folder)
+        # الحوار لا يُغلق قبل أن ينجح التصدير: مسار موجود لكنه غير قابل
+        # للكتابة (قرص ممتلئ، صلاحية) كان يُغلق الحوار ويُبلّغ برسالة عابرة.
+        if self._export(entry, folder, in_place=error):
+            self.page.pop_dialog()
 
-    def _export(self, entry: Entry, folder: Path | None) -> None:
-        """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار."""
+    def _export(
+        self, entry: Entry, folder: Path | None, in_place: ft.Text | None = None
+    ) -> bool:
+        """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار.
+
+        ``in_place`` هو سطر الخطأ في حوار مفتوح: الفشل يُكتب فيه ويبقى الحوار،
+        فلا يفقد من كتب مساراً ما كتبه ولا يقرأ سبباً عابراً اختفى.
+        """
         lost: list[str] = []
+
+        def complain(message: str) -> None:
+            if in_place is None:
+                self._error(message)
+                return
+            in_place.value = message
+            self.page.update()
+
         try:
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
-            self._error(failure_text("التصدير", exc, photo_label(entry)))
-            return
+            complain(failure_text("التصدير", exc, photo_label(entry)))
+            return False
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
         else:
             message = f"تم التصدير إلى {target.parent}: {target.name}"
         if lost:
             # "تم التصدير" وحدها تجعل المستخدم يظن أن كل شيء انتقل
-            self._error(
+            complain(
                 f"{message}، ولم تُنقل بيانات EXIF: {lost[0]}."
                 " الأصل لم يُمسّ، وبياناته كما هي فيه."
             )
-            return
-        self._toast(message)
+            return True
+        if in_place is None:
+            self._toast(message)
+        return True
 
     def _rename_dialog(self, entry: Entry) -> None:
         field = ft.TextField(
