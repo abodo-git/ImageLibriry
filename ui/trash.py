@@ -102,6 +102,10 @@ class TrashScreen(ScreenBase):
             )
 
         def confirm_empty(_event) -> None:
+            # نقرة ثانية على الزرّ نفسه (نقر مزدوج) تجد السلة قد فرغت: لا
+            # يُقال «حُذف نهائياً: لا صور» عن فعل وقع مرة واحدة.
+            if not self.library.trashed_entries():
+                return
             self.page.pop_dialog()
             bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))
             progress = self.progress_reporter(bar, count, name)
@@ -242,8 +246,22 @@ class TrashScreen(ScreenBase):
         self.page.pop_dialog()
         self._trash_dialog()
 
+    def _in_trash(self, entry: Entry) -> bool:
+        """هل الصفّ ما زال في السلة؟ يُسأل قبل كل تنفيذ، لا بعده."""
+        return any(
+            item.rel_path == entry.rel_path
+            for item in self.library.trashed_entries()
+        )
+
     def _confirm_purge(self, entry: Entry) -> None:
-        """الحذف بعد السؤال، ثم العودة إلى السلة؛ وفشله يبقى على الشاشة."""
+        """الحذف بعد السؤال، ثم العودة إلى السلة؛ وفشله يبقى على الشاشة.
+
+        ونقرة ثانية على الزرّ نفسه تجد الصورة قد حُذفت: لا تُنفَّذ ثانياً، ولا
+        يُقال «حُذفت» مرتين، ولا تُغلق السلة التي أُعيد فتحها. سؤال واحد يعني
+        تنفيذاً واحداً.
+        """
+        if not self._in_trash(entry):
+            return
         self.page.pop_dialog()
         if self._apply_purge(entry):
             self._trash_dialog()
