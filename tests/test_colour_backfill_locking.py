@@ -79,7 +79,14 @@ def test_a_write_from_another_connection_succeeds_while_the_backfill_runs(
         finally:
             other.close()
         waited = time.time() - started
-        assert waited < 1.0, f"الكاتب انتظر {waited:.1f} ثانية"
+        # الحدّ يفصل ما كُتب الاختبار لأجله عن ضجيج المجدول: قبل الإصلاح كان
+        # الكاتب ينتظر 10 ثوانٍ ثم يفشل بـdatabase is locked، وما يُقاس بعده
+        # 0.02 ثانية لكل دفع. والثانية الواحدة كانت تفصل الاثنين، لكنها تسقط
+        # على مجدول ويندوز المشترك: سقطت مرة عند 1.09 ثانية بلا عطل. فثلاث
+        # ثوانٍ تفصل 10 عن 0.02 وتبقى تعني «لم ينتظر»، ولا تعني «انتظر قليلاً».
+        assert waited < 3.0, (
+            f"الكاتب انتظر {waited:.1f} ثانية: هذا انتظار احتجاز لا مهلة دفع"
+        )
     finally:
         worker.join(timeout=30)
 
