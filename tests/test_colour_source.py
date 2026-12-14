@@ -156,15 +156,14 @@ def test_a_crop_moves_the_signature_with_the_thumbnail(tmp_path: Path) -> None:
         library.close()
 
 
-def gradient_photo(root: Path) -> Path:
-    """تدرّج أفقي: تدويره يغيّر ما يُعرض فعلاً، فلا بد أن تتغيّر البصمة."""
-    path = root / "Data" / "g" / "2026-09-06_101010.jpg"
+def blocks_photo(root: Path, folder: str, name: str) -> Path:
+    """نصف أحمر ونصف أزرق: تدويره ربع دورة يبدّل التخطيط الذي تقيسه الشبكة."""
+    path = root / "Data" / folder / name
     path.parent.mkdir(parents=True, exist_ok=True)
     image = Image.new("RGB", (400, 200))
     for x in range(400):
-        colour = (int(220 - x * 0.45), 30, int(20 + x * 0.45))
         for y in range(200):
-            image.putpixel((x, y), colour)
+            image.putpixel((x, y), (210, 40, 40) if x < 200 else (40, 40, 200))
     image.save(path, quality=95)
     return path
 
@@ -172,26 +171,37 @@ def gradient_photo(root: Path) -> Path:
 def test_a_rotation_moves_the_signature_with_the_thumbnail(tmp_path: Path) -> None:
     """التدوير يغيّر ما يراه المستخدم، فتتبعه البصمة.
 
-    بقاؤها على القديم يضع الصورة في مجموعة لون الصورة قبل التدوير، فلا
-    تظهر حيث يبحث عنها المستخدم.
+    القياس هنا على ما يراه المستخدم: صورة قريبة لونياً من مرجع، ثم تُدوَّر
+    ربع دورة فتصير بعيدة عنه 88.34 بحدّ 10.0 للتطبيق - أي تخرج من «تشبه
+    هذه». ببصمة قديمة تبقى المسافة 0.0 فتبقى معروضة كأنها تشبهه.
     """
-    gradient_photo(tmp_path)
+    blocks_photo(tmp_path, "r", "2026-09-07_101010.jpg")
+    blocks_photo(tmp_path, "t", "2026-09-08_101010.jpg")
+    reference_rel = "r/2026-09-07_101010.jpg"
     library = Library(root=tmp_path, scan_now=True)
     try:
-        entry = library.all_entries()[0]
-        library.ensure_thumbnail(entry)
-        before = library.colour_of(entry.rel_path)
+        entries = {entry.rel_path: entry for entry in library.all_entries()}
+        for entry in entries.values():
+            library.ensure_thumbnail(entry)
+        target_entry = entries["t/2026-09-08_101010.jpg"]
+        before = library.colour_of(target_entry.rel_path)
         assert before is not None
+        assert target_entry.rel_path in [
+            path for path, _ in library.similar_by_colour(reference_rel)
+        ]
 
-        library.rotate_entry(entry, 1)
+        library.rotate_entry(target_entry, 1)
 
-        after = library.colour_of(entry.rel_path)
+        after = library.colour_of(target_entry.rel_path)
         fresh = colour_signature(
-            library.colour_source_path(entry.rel_path), library.colour_grid()
+            library.colour_source_path(target_entry.rel_path), library.colour_grid()
         )
         assert after is not None and fresh is not None
         assert after == fresh, "البصمة لا تصف المصغرة الجديدة"
         assert after != before, "البصمة بقيت على ما كان قبل التدوير"
+        assert target_entry.rel_path not in [
+            path for path, _ in library.similar_by_colour(reference_rel)
+        ], "الصورة المدوّرة ما زالت تُعرض شبيهة بصورة لم تعد تشبهها"
     finally:
         library.close()
 
