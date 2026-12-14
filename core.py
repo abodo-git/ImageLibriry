@@ -2080,7 +2080,8 @@ class DateReport:
 
     planned: int = 0
     changed: int = 0
-    # اسم بلا تاريخ: لا شيء يُقرأ منه، فتُترك كما هي وتُعدّ
+    # لا تاريخ في المصدر المطلوب (اسم، أو بيانات صورة، أو وقت ملف): تُترك
+    # كما هي وتُعدّ، ولا تُكتب بقيمة مخترعة
     skipped: int = 0
     # تاريخها هو المطلوب: لم تتغيّر، ولا تُعدّ متغيّرة
     unchanged: int = 0
@@ -4317,8 +4318,10 @@ class Library:
         from_name: bool = False,
         date: datetime | None = None,
         time_known: bool = True,
+        source: str | None = None,
     ) -> DateReport:
-        """يصحّح تاريخ مجموعة: من أسمائها، أو بتاريخ واحد كتبه صاحبها.
+        """يصحّح تاريخ مجموعة: من أسمائها، أو من بيانات صورها، أو من وقت
+        ملفاتها، أو بتاريخ واحد كتبه صاحبها.
 
         ويعيد ما غُيّر فعلاً لا ما كان مرشَّحاً للتغيير: صورة اسمها بلا تاريخ
         لا تُكتب، وصورة تاريخها هو التاريخ المطلوب لا تُعدّ متغيّرة. والفرق
@@ -4336,10 +4339,26 @@ class Library:
                     report.skipped += 1
                     return
                 wanted, known = parts
+                chosen = "name"
+            elif source == "exif":
+                # الصورة تقول متى التُقطت: ساعة معروفة، وتُنسب إليها
+                taken = exif_taken_at(entry.path)
+                if taken is None:
+                    report.skipped += 1
+                    return
+                wanted, known, chosen = taken, True, "exif"
+            elif source == "mtime":
+                # وقت النسخ ليس ساعة تصوير: التاريخ بلا ساعة
+                try:
+                    wanted = datetime.fromtimestamp(entry.path.stat().st_mtime)
+                except OSError:
+                    report.skipped += 1
+                    return
+                known, chosen = False, "mtime"
             else:
                 if date is None:  # pragma: no cover - الواجهة لا تسمح به
                     raise UserFacingValueError("لا تاريخ مطلوب")
-                wanted, known = date, time_known
+                wanted, known, chosen = date, time_known, DATE_SOURCE_USER
             row = self.row(entry.rel_path)
             if (
                 row is not None
@@ -4348,11 +4367,9 @@ class Library:
             ):
                 report.unchanged += 1
                 return
-            # من الاسم ليس تاريخاً كتبه بيده: المصدر يبقى الاسم. والمكتوب
-            # بيده يُنسب إليه، وإلا صار التطبيق يقول له إن تاريخه من غيره.
-            self.set_date(
-                entry, wanted, known, "name" if from_name else DATE_SOURCE_USER
-            )
+            # المصدر يتبع من أين جاء التاريخ: الاسم، أو الصورة، أو وقت
+            # الملف، أو يده. ولا يُنسب إلى يده ما لم يكتبه.
+            self.set_date(entry, wanted, known, chosen)
             report.changed += 1
             report.done.append(entry)
 

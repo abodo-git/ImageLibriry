@@ -2111,7 +2111,8 @@ class LibraryScreen(ScreenBase):
         return line
 
     def _batch_date_dialog(self, _event=None) -> None:
-        """يصحّح تاريخ المحدَّد: من أسماء ملفاته، أو بتاريخ واحد كتبه صاحبها.
+        """يصحّح تاريخ المحدَّد: من أسمائه، أو من بيانات صوره، أو من وقت
+        ملفاته، أو بتاريخ واحد كتبه صاحبها.
 
         والتأكيد يحمل العدد الذي يغطيه الفعل، والنتيجة تحمل العدد الذي تغيّر
         فعلاً - فـ«صُحّح المحدَّد» و«صُحّح 412 من 400» جملتان مختلفتان،
@@ -2121,24 +2122,42 @@ class LibraryScreen(ScreenBase):
         if not entries:
             self._toast("لا صور محددة")
             return
-        from_name = ft.Checkbox(label="اقرأ التاريخ من اسم الملف", value=True)
+        # المصادر الأربعة كلها حقيقية: الاسم، وبيانات الصورة، ووقت الملف،
+        # ويده. وكل مصدر يمرّر نفسه مع التاريخ، فلا يُنسب تاريخ إلى غيره.
+        sources = ft.RadioGroup(
+            value="name",
+            content=ft.Column(
+                [
+                    ft.Radio(value="name", label="من اسم الملف"),
+                    ft.Radio(value="exif", label="من بيانات الصورة"),
+                    ft.Radio(value="mtime", label="من وقت الملف"),
+                    ft.Radio(value="typed", label="تاريخ أكتبه للمحدَّد كله"),
+                ],
+                tight=True,
+                spacing=0,
+            ),
+        )
         field = ft.TextField(
-            label="أو اكتب تاريخاً للمحدَّد كله",
+            label="التاريخ المكتوب",
             hint_text="2026-05-01 أو 2026-05-01 10:10",
             border=self._input_border(),
             disabled=True,
         )
-        def on_source_change(event) -> None:
-            field.disabled = bool(event.control.value)
+
+        def on_source_change(_event) -> None:
+            field.disabled = sources.value != "typed"
             with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
                 field.update()
 
-        from_name.on_change = on_source_change
+        sources.on_change = on_source_change
 
         def save(_event) -> None:
+            choice = sources.value or "name"
             self.page.pop_dialog()
-            if from_name.value:
+            if choice == "name":
                 report = self.library.correct_dates(entries, from_name=True)
+            elif choice in ("exif", "mtime"):
+                report = self.library.correct_dates(entries, source=choice)
             else:
                 parts = parse_date_input(field.value or "")
                 if parts is None:
@@ -2149,7 +2168,14 @@ class LibraryScreen(ScreenBase):
                 )
             self._exit_select_mode()
             self._refresh_list()
-            self._toast(self._date_report_line(report))
+            self._toast(
+                self._date_report_line(
+                    report,
+                    {"name": "اسمها", "exif": "بياناتها", "mtime": "وقت ملفها"}.get(
+                        choice, "اسمها"
+                    ),
+                )
+            )
 
         self.page.show_dialog(
             ft.AlertDialog(
@@ -2161,10 +2187,11 @@ class LibraryScreen(ScreenBase):
                             f"سيُصحَّح تاريخ {photo_count(len(entries))} من المحدَّد.",
                             size=12,
                         ),
-                        from_name,
+                        sources,
                         field,
                         ft.Text(
-                            "من اسمه بلا تاريخ يُترك كما هو، ويُقال عدده في النتيجة.",
+                            "ما لا تاريخ له في المصدر المختار يُترك كما هو،"
+                            " ويُقال عدده في النتيجة.",
                             size=11,
                             color=MUTED,
                         ),
@@ -2182,13 +2209,13 @@ class LibraryScreen(ScreenBase):
             )
         )
 
-    def _date_report_line(self, report) -> str:
+    def _date_report_line(self, report, skipped_in: str = "اسمها") -> str:
         """سطر واحد يقول ما تغيّر فعلاً، وما بقي، وما تعذّر - لا ما كان مرشَّحاً."""
         line = f"صُحّح تاريخ {photo_count(report.changed)} من {photo_count(report.planned)}"
         if report.unchanged:
             line += f"، وبقيت {photo_count(report.unchanged)} على تاريخها"
         if report.skipped:
-            line += f"، و{photo_count(report.skipped)} بلا تاريخ في اسمها"
+            line += f"، و{photo_count(report.skipped)} بلا تاريخ في {skipped_in}"
         if report.failed:
             line += (
                 f"، و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
