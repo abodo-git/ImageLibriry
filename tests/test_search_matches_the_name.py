@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
+import core
 from core import Library
 
 NAMES = ("قطة", "قطة2", "قطة 3", "بحر.الساحل")
@@ -63,5 +64,82 @@ def test_the_date_is_searchable_as_it_is_shown(tmp_path: Path) -> None:
         stored = library.conn.execute("SELECT date FROM items LIMIT 1").fetchone()["date"]
         shown = stored[:16]  # ما يُعرض على البطاقة: إلى الدقيقة
         assert names_for(library, shown) == sorted(NAMES), shown
+    finally:
+        library.close()
+
+
+def test_the_trigram_index_does_not_index_the_seconds_fraction(tmp_path: Path) -> None:
+    """فهرس المحارف الثلاثة كان يفهرس عمود التاريخ الخام: «799» يطابق كل صورة.
+
+    القياس هنا نتيجة البحث لا وجود الفهرس: الطابع الزمني وحده يحمل 799، ولا
+    اسم فيه 799، فالصحيح ألّا يُطابق شيء — في المسارين.
+    """
+    library = library_with(tmp_path)
+    try:
+        library.conn.execute(
+            "UPDATE items SET date = '2026-01-01 10:00:00.799039'"
+        )
+        library.conn.commit()
+        library._set_meta(core._SEARCH_META, "ready")  # نسخة قديمة: يُبنى
+        library.conn.commit()
+        library._search_ready = False
+        assert library.needs_search_index, "الفهرس القديم لم يُطلب بناؤه"
+        assert library.ensure_search_index() is not None
+        assert names_for(library, "799") == [], "أجزاء الثانية في فهرس المحارف"
+        # والمسار النصّي كذلك.
+        library._search_ready = False
+        assert names_for(library, "79") == []
+        assert names_for(library, "قطة2") == ["قطة2"]
+        assert names_for(library, "بحر الساحل") == ["بحر.الساحل"]
+    finally:
+        library.close()
+
+
+def test_an_interrupted_build_is_finished_at_the_next_open(tmp_path: Path) -> None:
+    """علامة «قيد البناء» تُكتب قبل العمل: انقطاع يتركها، فيُعاد البناء."""
+    library = library_with(tmp_path)
+    library._set_meta(core._SEARCH_META, "building")
+    library.conn.commit()
+    library.close()
+
+    reopened = Library(root=tmp_path, scan_now=False)
+    try:
+        assert reopened.needs_search_index, "علامة قيد البناء لم تُقرأ"
+        assert reopened.ensure_search_index() is not None
+        assert reopened._search_ready
+        assert [e.name for e in reopened.search("قطة2")] == ["قطة2"]
+        assert reopened._meta(core._SEARCH_META) == core._SEARCH_READY
+    finally:
+        reopened.close()
+
+
+def test_the_build_marks_itself_before_it_starts(tmp_path: Path, monkeypatch) -> None:
+    """علامة «قيد البناء» تُكتب قبل العمل لا بعده.
+
+    الترتيب هو ما يجعل انقطاعاً في المنتصف يُعاد: لو كُتبت العلامة بعد الإتمام
+    لما وُجدت في إقلاع تالٍ بعد انقطاع، فبقي الفهرس نصف مبني وعلمه «جاهز».
+    """
+    library = library_with(tmp_path)
+    try:
+        library._set_meta(core._SEARCH_META, "ready")
+        library.conn.commit()
+        library._search_ready = False
+        assert library.needs_search_index
+
+        written: list[str] = []
+        real_set = core.Library._set_meta
+
+        def record(self, key, value):
+            if key == core._SEARCH_META:
+                written.append(value)
+            return real_set(self, key, value)
+
+        monkeypatch.setattr(core.Library, "_set_meta", record)
+        assert library.ensure_search_index() is not None
+        monkeypatch.undo()
+
+        assert written == [core._SEARCH_BUILDING, core._SEARCH_READY], written
+        assert library._meta(core._SEARCH_META) == core._SEARCH_READY
+        assert not library.needs_search_index, "الفهرس الجاهز يُطلب بناؤه مرة أخرى"
     finally:
         library.close()

@@ -504,27 +504,38 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
     content='items', content_rowid='rowid',
     tokenize='trigram'
 );
-CREATE TRIGGER IF NOT EXISTS items_fts_insert AFTER INSERT ON items BEGIN
+-- المشغّلات تُسقط وتُعاد في كل فتح: نسخة قديمة منها تفهرس عمود التاريخ الخام،
+-- فتبقى أجزاء الثانية قابلة للبحث («799» يطابق كل صورة) مهما أُصلح البناء.
+DROP TRIGGER IF EXISTS items_fts_insert;
+DROP TRIGGER IF EXISTS items_fts_update;
+DROP TRIGGER IF EXISTS items_fts_delete;
+CREATE TRIGGER items_fts_insert AFTER INSERT ON items BEGIN
     INSERT INTO items_fts(rowid, name, rel_path, date)
-    VALUES (new.rowid, new.name, new.rel_path, new.date);
+    VALUES (new.rowid, new.name, new.rel_path, substr(new.date, 1, 16));
 END;
 -- الفهرسة تُعاد فقط عندما يتغيّر نص مفهرس: تحديث المصغّرة أو الحالة لا يمسّها.
-CREATE TRIGGER IF NOT EXISTS items_fts_update
+CREATE TRIGGER items_fts_update
 AFTER UPDATE OF name, rel_path, date ON items BEGIN
     INSERT INTO items_fts(items_fts, rowid, name, rel_path, date)
-    VALUES ('delete', old.rowid, old.name, old.rel_path, old.date);
+    VALUES ('delete', old.rowid, old.name, old.rel_path, substr(old.date, 1, 16));
     INSERT INTO items_fts(rowid, name, rel_path, date)
-    VALUES (new.rowid, new.name, new.rel_path, new.date);
+    VALUES (new.rowid, new.name, new.rel_path, substr(new.date, 1, 16));
 END;
-CREATE TRIGGER IF NOT EXISTS items_fts_delete AFTER DELETE ON items BEGIN
+CREATE TRIGGER items_fts_delete AFTER DELETE ON items BEGIN
     INSERT INTO items_fts(items_fts, rowid, name, rel_path, date)
-    VALUES ('delete', old.rowid, old.name, old.rel_path, old.date);
+    VALUES ('delete', old.rowid, old.name, old.rel_path, substr(old.date, 1, 16));
 END;
 """
 
 # مفتاح meta الذي يقول إن الفهرس بُني كاملاً. غيابه يعني بناءً لم يكتمل،
 # والبحث يعمل بالمسار القديم حتى يكتمل.
+# مفتاح نسخة الفهرس: تغيير ما يُفهرس (هنا: التاريخ المقتطع إلى الدقيقة بدل
+# الخام) يجعل النسخة القديمة «غير جاهزة»، فيُبنى الفهرس مرة واحدة. و«قيد
+# البناء» علامة تُكتب قبل العمل وتُستبدل عند إتمامه، فإن انقطع البرنامج في
+# منتصفه وجدت الإقلاع التالي علامةً ناقصة فأعادت البناء ولم تتركه نصفاً.
 _SEARCH_META = "search_index"
+_SEARCH_READY = "ready2"
+_SEARCH_BUILDING = "building"
 # أقصى عدد مسارات في استعلام IN واحد (حدّ SQLite أقل من هذا، والدفعات تكفيه).
 _IN_CHUNK = 500
 
@@ -2677,7 +2688,7 @@ class Library:
         self._migrate_trashed_keys()
         self._search_available = self._init_search(conn)
         self._search_ready = (
-            self._search_available and self._meta(_SEARCH_META) == "ready"
+            self._search_available and self._meta(_SEARCH_META) == _SEARCH_READY
         )
         conn.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)",
@@ -2814,10 +2825,20 @@ class Library:
             return None
         conn = self.conn
         try:
+            # العلامة أولاً، في معاملة تُثبّتها: انقطاع بعدها يُقرأ في الإقلاع
+            # التالي فيُعاد البناء، بدل أن يبقى الفهرس نصف مبني وعلمه «جاهز».
             with conn:
-                conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+                self._set_meta(_SEARCH_META, _SEARCH_BUILDING)
+            with conn:
+                # لا أمر 'rebuild': يقرأ عمود التاريخ الخام من الجدول، فيُعيد
+                # أجزاء الثانية إلى الفهرس. الإدخال صريح بالمقتطع.
+                conn.execute("INSERT INTO items_fts(items_fts) VALUES('delete-all')")
+                conn.execute(
+                    "INSERT INTO items_fts(rowid, name, rel_path, date)"
+                    " SELECT rowid, name, rel_path, substr(date, 1, 16) FROM items"
+                )
                 count = conn.execute("SELECT count(*) FROM items").fetchone()[0]
-                self._set_meta(_SEARCH_META, "ready")
+                self._set_meta(_SEARCH_META, _SEARCH_READY)
         except sqlite3.Error:
             # فشل البناء لا يوقف البحث: المسار القديم يعمل، والمحاولة تعود في
             # التشغيل التالي لأن العلم لم يُكتب.
