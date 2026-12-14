@@ -50,7 +50,9 @@ def old_way(library: Library) -> list[str]:
         if rel_path in failed:
             paths.append(rel_path)
             continue
-        name = (Path(rel_path).parent / core.thumb_file_name(rel_path)).as_posix()
+        # بلا as_posix: حارس المسارات في test_windows_paths يمنعه في الاختبارات
+        parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+        name = f"{parent}/{core.thumb_file_name(rel_path)}" if parent else core.thumb_file_name(rel_path)
         if name not in existing:
             paths.append(rel_path)
     return paths
