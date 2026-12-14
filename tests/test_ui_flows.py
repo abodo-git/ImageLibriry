@@ -1783,7 +1783,7 @@ def test_exporting_a_photo_that_vanished_names_it_and_the_way_out(
 
         report = library.export_entries([entry])
         assert report.failed == 1
-        assert report.failure == "اختفى الملف أو المجلد في أثناء النسخ"
+        assert report.failure == "اختفى الملف أو المجلد"
 
         instance._export(entry, None)
         said = page.dialogs[-1].content.value
