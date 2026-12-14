@@ -119,3 +119,45 @@ def test_two_folders_with_the_two_names_are_not_merged(
     assert copy_at_old.exists()
     assert (library.data_dir / new_rel).exists()
     library.close()
+
+
+def test_a_finished_repair_says_it_was_a_repair(tmp_path: Path, monkeypatch) -> None:
+    """إعادة تسمية أكملت محاولة انقطعت تُقال: الإصلاح لا يبدو كنجاح أول مرة."""
+    import flet as ft
+    from test_ui_flows import FakePage
+
+    import main as app_module
+
+    library = make_library(tmp_path, names=("one",))
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    instance.thumbs.stop()
+    real = library._carry_derived
+
+    def flaky(old_rel, new_rel, card, fit):
+        raise OSError(13, "Permission denied", str(old_rel))
+
+    monkeypatch.setattr(library, "_carry_derived", flaky)
+    try:
+        with pytest.raises(UserFacingValueError):
+            library.rename_category("a", "b")
+        monkeypatch.setattr(library, "_carry_derived", real)
+
+        instance._rename_category_dialog("a")
+        dialog = page.dialogs[-1]
+        field = dialog.content.controls[0]
+        field.value = "b"
+        # زر الحفظ هو الثاني في الحوار (الأول إلغاء)
+        save = dialog.actions[1]
+        save.on_click(None)
+
+        texts = [
+            item.content.value
+            for item in page.dialogs
+            if isinstance(item, ft.SnackBar) and isinstance(item.content, ft.Text)
+        ]
+        assert any("أكملت إعادة تسمية كانت انقطعت" in text for text in texts), texts
+        assert all(rel.startswith("b/") for rel in rows_by_rel(library))
+    finally:
+        instance.thumbs.stop()
+        library.close()

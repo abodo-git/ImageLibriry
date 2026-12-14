@@ -1188,7 +1188,14 @@ class LibraryScreen(ScreenBase):
             self.page.pop_dialog()
             self._refresh_sidebar()
             self.show_library(restore=False)
-            self._toast(f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}")
+            said = f"أصبح اسم التصنيف «{new_name}»، وانتقلت معه {photo_count(moved)}"
+            # إعادة تسمية أكملت محاولة انقطعت ليست كالتي نجحت أول مرة: الصور
+            # التي وجدت في مكانها الجديد تُقال، وإلا صار الإصلاح غير مرئي ولا
+            # تاريخ لانقطاعه يُقرأ.
+            report = getattr(self.library, "last_rename", None)
+            if report is not None and report.already:
+                said += " (أكملت إعادة تسمية كانت انقطعت)"
+            self._toast(said)
 
         self.page.show_dialog(
             ft.AlertDialog(
