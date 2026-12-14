@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime
 from pathlib import Path
 
@@ -961,6 +962,21 @@ class DetailScreen(ZoomPane, ScreenBase):
             self.page.pop_dialog()
             self._apply_delete(entry, purge=bool(purge.value))
 
+        confirm_button = ft.FilledButton(
+            "حذف",
+            on_click=confirm,
+            style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
+        )
+
+        def on_purge_toggle(_event) -> None:
+            # الزرّ يقول ما سيفعل. «حذف» على فعلين أحدهما لا رجعة فيه هو الاسم
+            # نفسه على نتيجتين، ومن يقرأ الزرّ لا يقرأ التلميح.
+            confirm_button.content = "حذف نهائياً" if purge.value else "حذف"
+            with contextlib.suppress(Exception):  # pragma: no cover - حوار أُغلق
+                confirm_button.update()
+
+        purge.on_change = on_purge_toggle
+
         dialog = ft.AlertDialog(
             modal=True,
             title=ft.Text("حذف الصورة"),
@@ -980,11 +996,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             ),
             actions=[
                 ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
-                ft.FilledButton(
-                    "حذف",
-                    on_click=confirm,
-                    style=ft.ButtonStyle(bgcolor=DANGER, color="#FFFFFF"),
-                ),
+                confirm_button,
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
