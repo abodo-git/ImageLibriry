@@ -174,3 +174,39 @@ def test_the_label_does_not_wait_for_the_count(tmp_path: Path) -> None:
         )
     finally:
         library.close()
+
+
+def test_a_write_makes_the_label_follow_after_one_repaint(tmp_path: Path) -> None:
+    """كتابة في الفهرس: الشريحة تتبع بعد رسم واحد، لا بعد تفعيل يدوي.
+
+    بلا هذا: عامل المصغرات يكتب في الفهرس، والعدد المخزَّن يبقى كما كان،
+    فتقول الشريحة رقماً عن حال لم تبقَ حتى يُفعّل الفلتر.
+    """
+    from test_rotate_batch import FakePage
+
+    import main as app_module
+
+    library = make_library(tmp_path)
+    app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+    app.thumbs.stop()
+    try:
+        # صورتان بلا مصغرة في الفهرس، فيبدأ العدد من رقم غير صفر
+        for rel in ("d/IMG_0000.jpg", "d/IMG_0001.jpg"):
+            library.conn.execute(
+                "UPDATE items SET thumb = NULL WHERE rel_path = ?", (rel,)
+            )
+        library.conn.commit()
+        app._start_missing_thumbs_count()
+        before = app._missing_count
+        assert before and before > 0, f"لا صور ناقصة في هذا الترتيب: {before}"
+
+        # كتابة في الفهرس: صورة تخرج من المكتبة (حذف صفّ)
+        library.conn.execute("DELETE FROM items WHERE rel_path = ?", ("d/IMG_0000.jpg",))
+        library.conn.commit()
+        app._refresh_list(update=False)
+
+        assert app._missing_count == before - 1, (
+            f"العدد لم يتبع الكتابة: {before} -> {app._missing_count}"
+        )
+    finally:
+        library.close()

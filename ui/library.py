@@ -303,6 +303,9 @@ class LibraryScreen(ScreenBase):
         if not hasattr(self, "_missing_count"):
             self._missing_count: int | None = None
             self._missing_busy = False
+            # النسخة التي حُسب عندها العدد: بلا هذا يبقى الرقم قديماً بعد عمل
+            # خلفي يصنع مصغرات، فتقول الشريحة «بلا مصغرة» عن صور لها مصغرة.
+            self._missing_count_version = -1
         # أحداث الجلسة (ترقية، سجل حذف، خطأ إقلاع): تُنسخ مرة إلى الشاشة،
         # ولا تُمحى بإعادة بناء. أما ما يصف حالة فيُقرأ من المكتبة كل بناء.
         # القائمة تعيش الجلسة، وهذه الشاشة تُبنى من جديد عند كل عودة من
@@ -1442,6 +1445,8 @@ class LibraryScreen(ScreenBase):
             return
         self._missing_busy = True
 
+        version = self.library.write_version
+
         def work() -> None:
             paths: list[str] | None = None
             try:
@@ -1453,6 +1458,7 @@ class LibraryScreen(ScreenBase):
                 self._missing_busy = False
                 if paths is not None:
                     self._missing_count = len(paths)
+                    self._missing_count_version = version
                     chip = getattr(self, "_no_thumb_chip", None)
                     if chip is not None:
                         with contextlib.suppress(Exception):
@@ -1530,6 +1536,10 @@ class LibraryScreen(ScreenBase):
         # التحديد لا يُمسح بتغيير العرض: مسحه كان يُلقي عمل المستخدم بلا كلمة
         # (يحدّد ما يجده، يكتب المصطلح التالي، فيضيع ما حدّده).
         self._thumb_failures = self.library.thumb_failure_map()
+        # عمل خلفي (مصغرات) يكتب في الفهرس: العدد المخزَّن صار قديماً، ويُطلب
+        # من جديد على خيط - والرسم لا ينتظره.
+        if self._missing_count_version != self.library.write_version:
+            self._start_missing_thumbs_count()
         page, total = self._view_page(0, max(wanted, PAGE_SIZE))
         self._total = total
         self._loaded = len(page)
