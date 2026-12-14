@@ -61,7 +61,11 @@ def test_the_line_starts_with_the_failure_when_nothing_was_written(
 
         assert "صُدّرت" not in said, f"السطر يقول إنه صُدّر شيء: {said}"
         assert said.startswith("تعذّر تصدير 3 صور"), said
-        assert "IMG_0003" in said, f"لم تُسمَّ الصورة: {said}"
+        # أيّ الصور تُسمّى أولاً يعتمد على ترتيب الشبكة، وهو يختلف بين نظام
+        # وآخر: يُقاس أن اسماً من الثلاثة مذكور، لا اسم بعينه.
+        assert any(name in said for name in ("IMG_0001", "IMG_0002", "IMG_0003")), (
+            f"لم تُسمَّ الصورة: {said}"
+        )
         assert "اختفى" in said, f"لم يُقل السبب: {said}"
     finally:
         library.close()
