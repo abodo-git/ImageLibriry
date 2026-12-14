@@ -311,6 +311,55 @@ class ScreenBase:
         except Exception:  # noqa: BLE001 - حفظ مقاس لا يُسقط برنامجاً
             pass
 
+    # ------------------------------------------------------------------
+    # الحوارات: تُفتح وتُغلق بالكائن، لا بـ«آخر ما فُتح»
+    # ------------------------------------------------------------------
+    @property
+    def _open_dialogs(self) -> list:
+        dialogs = self.__dict__.get("_open_dialogs_stack")
+        if dialogs is None:
+            dialogs = []
+            self.__dict__["_open_dialogs_stack"] = dialogs
+        return dialogs
+
+    def open_dialog(self, dialog):
+        """يعرض حواراً ويتذكّره، ويعيده. الإغلاق بعد ذلك بـ``close_dialog``.
+
+        ``page.pop_dialog`` يُغلق أعلى حوار **مفتوح**، لا الحوار الذي فتحه
+        العمل. فرسالة عابرة (SnackBar) تصل أثناء الحوار تصير هي الأعلى،
+        فيُغلقها الإنهاء ويبقى الحوار معلّقاً مفتوحاً. قيس ذلك مرتين: على
+        حوار التقدّم (بقي مفتوحاً بعد نهاية العمل) وعلى سطر «جارٍ الإيقاف».
+        """
+        self.page.show_dialog(dialog)
+        # ``open`` يُضبط هنا صريحاً: Flet تضبطه في ``show_dialog``، وصفحة
+        # اختبار قد لا تفعل، فيقرأ ``close_dialog`` حواراً مفتوحاً كمغلق.
+        dialog.open = True
+        self._open_dialogs.append(dialog)
+        return dialog
+
+    def close_dialog(self, dialog=None) -> None:
+        """يُغلق الحوار الذي فتحه هذا العمل، لا رسالة عابرة جاءت فوقه."""
+        target = dialog
+        if target is None:
+            # الأعلى في مكدّسنا الذي ما زال مفتوحاً: الرسائل العابرة لا تدخله.
+            while self._open_dialogs:
+                candidate = self._open_dialogs.pop()
+                if getattr(candidate, "open", False):
+                    target = candidate
+                    break
+        elif target in self._open_dialogs:
+            self._open_dialogs.remove(target)
+        if target is None:  # pragma: no cover - لا حوار مفتوح لنا
+            return
+        with contextlib.suppress(Exception):  # pragma: no cover - أُغلق سابقاً
+            target.open = False
+            target.update()
+        # صفحة الاختبار تحتفظ بالحوار في قائمتها: يُزال منها كما تفعل Flet
+        # عند الردّ (on_dismiss)، وإلا قرأ الاختبار حواراً مغلقاً كأنه معروض.
+        stack = getattr(self.page, "dialogs", None)
+        if isinstance(stack, list) and target in stack:
+            stack.remove(target)
+
     def _toast(self, message: str, error: bool = False) -> None:
         self.page.show_dialog(
             ft.SnackBar(
@@ -387,35 +436,13 @@ class ScreenBase:
                     )
                 ],
         )
-        self.page.show_dialog(dialog)
-        # الحوار نفسه يُحفظ: إنهاؤه يُغلقه بعينه، لا «آخر ما فُتح».
-        self._progress_dialogs.append(dialog)
+        # الحوار نفسه يُحفظ في مكدّس الحوارات: إنهاؤه يُغلقه بعينه.
+        self.open_dialog(dialog)
         return bar, count, name, stop
 
-    @property
-    def _progress_dialogs(self) -> list:
-        dialogs = self.__dict__.get("_open_progress_dialogs")
-        if dialogs is None:
-            dialogs = []
-            self.__dict__["_open_progress_dialogs"] = dialogs
-        return dialogs
-
     def close_progress_dialog(self) -> None:
-        """يُغلق حوار التقدّم الذي فتحه هذا العمل، لا آخر حوار فُتح.
-
-        ``page.pop_dialog`` يُغلق أعلى حوار **مفتوح**، لا الحوار المقصود. ورسالة
-        عابرة (SnackBar) تصل أثناء العمل — مثل «حُسبت بصمة الألوان» — تصير هي
-        الأعلى، فيُغلقها الإنهاء ويبقى حوار التقدّم مفتوحاً، والرسالة الأخيرة
-        لا تُرى. قيس ذلك على حوار التدوير: بعد الإيقاف بقي الحوار مفتوحاً.
-        """
-        dialog = self._progress_dialogs.pop() if self._progress_dialogs else None
-        if dialog is None:  # pragma: no cover - مسار قديم بلا حوار محفوظ
-            with contextlib.suppress(Exception):
-                self.page.pop_dialog()
-            return
-        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
-            dialog.open = False
-            dialog.update()
+        """اسم قديم لـ``close_dialog``: حوار التقدّم يُغلق بعينه."""
+        self.close_dialog()
 
     def stop_progress(self, stop: threading.Event, count: ft.Text) -> None:
         stop.set()
@@ -467,13 +494,13 @@ class ScreenBase:
                 color=MUTED,
             )
         )
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("منتقي الملفات لا يفتح"),
                 content=ft.Column(lines, tight=True, spacing=8, width=380),
                 actions=[
                     ft.TextButton(
-                        "حسناً", on_click=lambda _event: self.page.pop_dialog()
+                        "حسناً", on_click=lambda _event: self.close_dialog()
                     )
                 ],
             )

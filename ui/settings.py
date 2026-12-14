@@ -213,11 +213,11 @@ class SettingsScreen(ScreenBase):
         actions.append(
             ft.TextButton(
                 "لاحقاً" if first_run else "إغلاق",
-                on_click=lambda _event: self.page.pop_dialog(),
+                on_click=lambda _event: self.close_dialog(),
             )
         )
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=first_run,
                 title=ft.Text("مجلد المكتبة"),
@@ -601,7 +601,7 @@ class SettingsScreen(ScreenBase):
         count = self.library.signature_count()
         seconds = count * COLOUR_SECONDS_PER_PHOTO
         when = duration_count(seconds) if count else "لا شيء الآن"
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text(f"تغيير المقاس إلى {grid}×{grid}"),
                 content=ft.Column(
@@ -631,7 +631,7 @@ class SettingsScreen(ScreenBase):
                 actions=[
                     ft.TextButton(
                         "إلغاء",
-                        on_click=lambda _event: self.page.pop_dialog(),
+                        on_click=lambda _event: self.close_dialog(),
                     ),
                     ft.FilledButton(
                         "امسح وأعد الحساب",
@@ -644,7 +644,7 @@ class SettingsScreen(ScreenBase):
     def _apply_colour_grid(self, grid: int) -> None:
         """يمسح البصمات مرة واحدة، ثم يشغّل الحساب في الخلف."""
         cleared = self.library.set_colour_grid(grid)
-        self.page.pop_dialog()
+        self.close_dialog()
         self.open_library_dialog()
         starter = getattr(self, "_start_colour_backfill", None)
         if starter is not None:
@@ -659,7 +659,7 @@ class SettingsScreen(ScreenBase):
     def _clear_previews(self, _event) -> None:
         """يحذف المعاينات المؤقتة: تُبنى عند الطلب، فحذفها لا يفقد صورة."""
         report = self.library.clear_previews()
-        self.page.pop_dialog()
+        self.close_dialog()
         self.open_library_dialog()
         said = f"حُذفت {preview_count(report.deleted)} وتحرّر {size_label(report.freed)}"
         if report.failed:
@@ -678,12 +678,12 @@ class SettingsScreen(ScreenBase):
         if runner is None:  # صفحة اختبار بلا خيوط
             self._rescan_now()
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         # مئة ألف صورة تعني قراءة جيجابايتات: العمل يمشي في خيط، والإيقاف
         # متاح بين صورة وأخرى، وما فُحص يُحفظ.
         stop = threading.Event()
         status = ft.Text("جارٍ إعادة قراءة كل الصور من القرص…", size=12, color=MUTED)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("إعادة القراءة من القرص"),
                 content=ft.Column(
@@ -758,7 +758,7 @@ class SettingsScreen(ScreenBase):
 
     def _finish_rescan(self, report, error: str) -> None:
         """إغلاق حوار القراءة وقول نتيجتها على خيط الواجهة."""
-        self.page.pop_dialog()
+        self.close_dialog()
         if report is None:
             self._error(error)
             return
@@ -785,7 +785,7 @@ class SettingsScreen(ScreenBase):
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""
-        self.page.pop_dialog()
+        self.close_dialog()
         self._reload_library(root)
 
     def _create_library_folder(self, _event) -> None:
@@ -796,7 +796,7 @@ class SettingsScreen(ScreenBase):
         except OSError as exc:
             self._error(failure_text("إنشاء المجلد", exc))
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         self._reload_library(self.library.root)
         self._toast(f"أُنشئ مجلد البيانات: {target}")
 
@@ -806,7 +806,7 @@ class SettingsScreen(ScreenBase):
         هذا الطريق هو ما كان ينقص: من اختار مجلد صوره من زر مجلد المكتبة كان
         يحصل على Data فارغ وصفر صور، ويظن أن البرنامج لم يرَ صوره.
         """
-        self.page.pop_dialog()
+        self.close_dialog()
         try:
             self.library.data_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -832,7 +832,7 @@ class SettingsScreen(ScreenBase):
             return
         if not folder:
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         self._reload_library(resolve_library_root(Path(folder)))
 
     def _use_library_path(self, field: ft.TextField) -> None:
@@ -851,7 +851,7 @@ class SettingsScreen(ScreenBase):
             field.error = "لا يوجد مجلد بهذا المسار"
             self.page.update()
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         self._reload_library(resolve_library_root(path))
 
     def _reload_library(self, root: Path) -> None:

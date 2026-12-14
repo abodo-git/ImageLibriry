@@ -27,7 +27,7 @@ class BulkImportScreen(ScreenBase):
         # سطر داخل الحوار يظهر حين لا يفتح المنتقي. رسالة في نافذة أخرى تحت
         # هذا الحوار المفتوح لا يراها أحد، فيبدو الزر كأنه لا يفعل شيئاً.
         self._import_pick_note = ft.Text("", size=12, color=DANGER)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("استيراد مجلد"),
                 content=ft.Column(
@@ -51,7 +51,7 @@ class BulkImportScreen(ScreenBase):
                     ),
                     ft.TextButton(
                         "إلغاء",
-                        on_click=lambda _event: self.page.pop_dialog(),
+                        on_click=lambda _event: self.close_dialog(),
                     ),
                 ],
             )
@@ -70,7 +70,7 @@ class BulkImportScreen(ScreenBase):
             return
         if not folder:
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         self._start_import(Path(folder))
 
     def _say_picker_failed(self) -> None:
@@ -91,7 +91,7 @@ class BulkImportScreen(ScreenBase):
         self._import_stop = threading.Event()
         self._import_bar = rtl_progress_bar(0)
         self._import_status = ft.Text("جارٍ إضافة الصور …", size=12, color=MUTED)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("إضافة صور"),
@@ -138,7 +138,7 @@ class BulkImportScreen(ScreenBase):
         self._import_stop = threading.Event()
         self._import_bar = rtl_progress_bar(0)
         self._import_status = ft.Text("جارٍ فحص المجلد …", size=12, color=MUTED)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("استيراد مجلد"),
@@ -237,12 +237,12 @@ class BulkImportScreen(ScreenBase):
         self.on_ui_thread(lambda: self._finish_import(report))
 
     def _finish_import_error(self, message: str) -> None:
-        self.page.pop_dialog()
+        self.close_dialog()
         self._error(message)
 
     def _finish_import(self, report: ImportReport) -> None:
         """إغلاق الحوار وقول الملخّص على خيط الواجهة."""
-        self.page.pop_dialog()
+        self.close_dialog()
         self.show_library()
         self._toast(self._import_summary(report))
 

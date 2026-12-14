@@ -1409,7 +1409,7 @@ class LibraryScreen(ScreenBase):
                 self.active_category = new_name
             elif current and current.startswith(category + "/"):
                 self.active_category = new_name + current[len(category) :]
-            self.page.pop_dialog()
+            self.close_dialog()
             self._refresh_sidebar()
             self.show_library(restore=False)
             if moved:
@@ -1427,7 +1427,7 @@ class LibraryScreen(ScreenBase):
                 said += " (استُكملت إعادة تسمية كانت قد انقطعت)"
             self._toast(said)
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("إعادة تسمية التصنيف"),
@@ -1444,7 +1444,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton("إعادة التسمية", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -1473,16 +1473,16 @@ class LibraryScreen(ScreenBase):
             )
 
         def confirm(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self._apply_delete_category(category)
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("حذف التصنيف"),
                 content=ft.Column(lines, tight=True, spacing=10),
                 actions=[
-                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton(
                         "حذف",
                         on_click=confirm,
@@ -1564,12 +1564,12 @@ class LibraryScreen(ScreenBase):
                 field.error = describe_io_error(exc)
                 field.update()
                 return
-            self.page.pop_dialog()
+            self.close_dialog()
             self.active_category = category
             self.show_library()
             self._toast(f"تم إنشاء التصنيف «{category}»")
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("تصنيف جديد"),
@@ -1577,7 +1577,7 @@ class LibraryScreen(ScreenBase):
                 actions=[
                     ft.TextButton(
                         "إلغاء",
-                        on_click=lambda _event: self.page.pop_dialog(),
+                        on_click=lambda _event: self.close_dialog(),
                     ),
                     ft.FilledButton("إنشاء", on_click=save),
                 ],
@@ -2494,7 +2494,7 @@ class LibraryScreen(ScreenBase):
 
         def save(_event) -> None:
             choice = sources.value or "name"
-            self.page.pop_dialog()
+            self.close_dialog()
             if choice == "name":
                 report = self.library.correct_dates(entries, from_name=True)
             elif choice in ("exif", "mtime"):
@@ -2516,7 +2516,7 @@ class LibraryScreen(ScreenBase):
                 )
             )
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("تصحيح تاريخ المحدَّد"),
@@ -2538,7 +2538,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton("صحّح", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -2584,10 +2584,10 @@ class LibraryScreen(ScreenBase):
 
         def save(_event) -> None:
             target = dropdown.value or ""
-            self.page.pop_dialog()
+            self.close_dialog()
             self._toast(self._move_selection_to(target))
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("نقل إلى تصنيف"),
@@ -2604,7 +2604,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton("نقل", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -2618,7 +2618,7 @@ class LibraryScreen(ScreenBase):
         hidden = self._hidden_in_selection()
 
         def confirm(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self._exit_select_mode()
             bar, count, name, stop = self._batch_progress_dialog("حذف المحدد", len(entries))
             progress = self._batch_progress(bar, count, name, stop)
@@ -2673,7 +2673,7 @@ class LibraryScreen(ScreenBase):
                 )
             ),
             actions=[
-                ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                 ft.FilledButton(
                     "حذف",
                     on_click=confirm,
@@ -2682,7 +2682,7 @@ class LibraryScreen(ScreenBase):
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.show_dialog(dialog)
+        self.open_dialog(dialog)
 
     def _undo_batch_trash(self, entries: list[Entry]) -> None:
         """يرجع ما نُقل، ويقول ما لم يرجع ولماذا.
@@ -3413,7 +3413,7 @@ class LibraryScreen(ScreenBase):
             color=MUTED,
         )
         error = ft.Text("", size=12, color=DANGER)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("إضافة صور بمساراتها"),
                 content=ft.Column(
@@ -3429,7 +3429,7 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self._add_by_path(field, error),
                         style=self._button_style(),
                     ),
-                    ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إغلاق", on_click=lambda _event: self.close_dialog()),
                 ],
             )
         )
@@ -3457,5 +3457,5 @@ class LibraryScreen(ScreenBase):
             error.value = f"هذا مسار مجلد لا صورة: {folders[0]}"
             self.page.update()
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         self._add_paths(paths)

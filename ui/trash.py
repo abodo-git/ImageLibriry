@@ -117,7 +117,7 @@ class TrashScreen(ScreenBase):
             # يُقال «حُذف نهائياً: لا صور» عن فعل وقع مرة واحدة.
             if not self.library.trashed_entries():
                 return
-            self.page.pop_dialog()
+            self.close_dialog()
             bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))
             progress = self.progress_reporter(bar, count, name, stop)
 
@@ -153,15 +153,15 @@ class TrashScreen(ScreenBase):
                 runner(work)
 
         def cancel_empty(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self._trash_dialog()
 
         def ask_empty(_event) -> None:
             """الإفراغ هو الفعل الوحيد الذي لا رجعة فيه، فيُسأل عنه مرة ثانية."""
             if not entries:
                 return
-            self.page.pop_dialog()
-            self.page.show_dialog(
+            self.close_dialog()
+            self.open_dialog(
                 ft.AlertDialog(
                     modal=True,
                     title=ft.Text("حذف نهائي"),
@@ -183,7 +183,7 @@ class TrashScreen(ScreenBase):
                 )
             )
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text(f"السلة ({len(entries)})"),
@@ -203,7 +203,7 @@ class TrashScreen(ScreenBase):
                     ),
                 ),
                 actions=[
-                    ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إغلاق", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton(
                         f"إفراغ السلة ({len(entries)})",
                         on_click=ask_empty,
@@ -230,7 +230,7 @@ class TrashScreen(ScreenBase):
         )
 
     def _restore_from_trash_dialog(self, entry: Entry) -> None:
-        self.page.pop_dialog()
+        self.close_dialog()
         self._undo_trash(entry)
         self._trash_dialog()
 
@@ -242,8 +242,8 @@ class TrashScreen(ScreenBase):
         الأكبر، والحذف فيه كالحذف فيه. والسؤال يسمّي الصورة في نصّه: تأكيد لا
         يحمل الاسم يُقرأ «حذف نهائي» على أيّ صورة كانت.
         """
-        self.page.pop_dialog()
-        self.page.show_dialog(
+        self.close_dialog()
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("حذف نهائي"),
@@ -269,7 +269,7 @@ class TrashScreen(ScreenBase):
         )
 
     def _cancel_purge(self) -> None:
-        self.page.pop_dialog()
+        self.close_dialog()
         self._trash_dialog()
 
     def _in_trash(self, entry: Entry) -> bool:
@@ -288,7 +288,7 @@ class TrashScreen(ScreenBase):
         """
         if not self._in_trash(entry):
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         if self._apply_purge(entry):
             self._trash_dialog()
         self._trash_dialog()

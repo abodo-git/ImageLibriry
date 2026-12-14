@@ -660,7 +660,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             max_lines=1,
         )
         error = ft.Text("", size=12, color=DANGER)
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 title=ft.Text("تصدير إلى مجلد"),
                 content=ft.Column(
@@ -674,7 +674,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                         style=self._button_style(),
                     ),
                     ft.TextButton(
-                        "إغلاق", on_click=lambda _event: self.page.pop_dialog()
+                        "إغلاق", on_click=lambda _event: self.close_dialog()
                     ),
                 ],
             )
@@ -704,7 +704,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         ok, caveat = self._export(entry, folder, in_place=error)
         if not ok:
             return
-        self.page.pop_dialog()
+        self.close_dialog()
         if caveat:
             # بعد الإغلاق لا قبله: التحذير كان يُكتب في سطر الحوار ثم يُغلق
             # الحوار في اللحظة نفسها، فلا يقرأه أحد، ويبقى المستخدم يبني على
@@ -801,7 +801,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                 field.error = "اكتب اسماً للصورة"
                 field.update()
                 return
-            self.page.pop_dialog()
+            self.close_dialog()
             try:
                 self.library.rename(entry, name)
             except Exception as exc:
@@ -817,12 +817,12 @@ class DetailScreen(ZoomPane, ScreenBase):
             title=ft.Text("إعادة تسمية الصورة"),
             content=field,
             actions=[
-                ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                 ft.FilledButton("حفظ", on_click=save),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.show_dialog(dialog)
+        self.open_dialog(dialog)
 
     def _date_dialog(self, entry: Entry) -> None:
         """يصحّح صاحب الصورة تاريخها: بيده، أو من اسم ملفها.
@@ -896,7 +896,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                 field.error = "اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10"
                 field.update()
                 return
-            self.page.pop_dialog()
+            self.close_dialog()
             # المصدر ما دام الحقل كما ملأه الزرّ؛ وأول تعديل يجعله تاريخه هو.
             source = (
                 chosen["source"]
@@ -916,7 +916,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             )
 
         def take_from_name(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             try:
                 self.library.reread_date(entry)
             except Exception as exc:  # pragma: no cover - يحتاج قرصاً فاشلاً
@@ -959,7 +959,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
 
         actions: list[ft.Control] = [
-            ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+            ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
         ]
         if from_name is not None:
             actions.append(
@@ -978,7 +978,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             actions=actions,
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.show_dialog(dialog)
+        self.open_dialog(dialog)
 
     def _delete_dialog(self, entry: Entry) -> None:
         purge = ft.Checkbox(
@@ -990,7 +990,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
 
         def confirm(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self._apply_delete(entry, purge=bool(purge.value))
 
         confirm_button = ft.FilledButton(
@@ -1026,12 +1026,12 @@ class DetailScreen(ZoomPane, ScreenBase):
                 spacing=12,
             ),
             actions=[
-                ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                 confirm_button,
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.show_dialog(dialog)
+        self.open_dialog(dialog)
 
     def _apply_delete(self, entry: Entry, *, purge: bool) -> bool:
         """يحذف صورة كما طُلب، ويقول ما جرى، ويعيد True إذا وقع الحذف.
@@ -1122,7 +1122,7 @@ class DetailScreen(ZoomPane, ScreenBase):
         )
 
         def save(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             self._apply_move(entry, dropdown.value or "")
 
         dialog = ft.AlertDialog(
@@ -1141,12 +1141,12 @@ class DetailScreen(ZoomPane, ScreenBase):
                 spacing=10,
             ),
             actions=[
-                ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                 ft.FilledButton("نقل", on_click=save),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
-        self.page.show_dialog(dialog)
+        self.open_dialog(dialog)
 
     def _colour_threshold_value(self) -> float:
         """الحد المستعمل الآن: تعديل مؤقت هنا، إلا أن يُغيَّر الإعداد بعده.
@@ -1385,13 +1385,13 @@ class DetailScreen(ZoomPane, ScreenBase):
                 error_text.value = str(exc)
                 error_text.update()
                 return
-            self.page.pop_dialog()
+            self.close_dialog()
             self.show_detail(entry)
             self._toast(
                 f"تم ربط {photo_count(len(members), accusative=True)} كتكرارات"
             )
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text("ربط صور كتكرار"),
@@ -1416,7 +1416,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                 actions=[
                     ft.TextButton(
                         "إلغاء",
-                        on_click=lambda _event: self.page.pop_dialog(),
+                        on_click=lambda _event: self.close_dialog(),
                     ),
                     ft.FilledButton("ربط", on_click=save),
                 ],

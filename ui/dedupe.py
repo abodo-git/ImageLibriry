@@ -160,7 +160,7 @@ class DedupeScreen(ScreenBase):
                     "جُمعت الصور بالبصمة الجزئية، لكن البصمة الكاملة لم تتطابق،"
                     " فلم يُنقل شيء."
                 )
-            self.page.show_dialog(
+            self.open_dialog(
                 ft.AlertDialog(
                     modal=True,
                     title=ft.Text(title),
@@ -170,7 +170,7 @@ class DedupeScreen(ScreenBase):
                         color=MUTED,
                     ),
                     actions=[
-                        ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog())
+                        ft.TextButton("إغلاق", on_click=lambda _event: self.close_dialog())
                     ],
                 )
             )
@@ -220,7 +220,7 @@ class DedupeScreen(ScreenBase):
             rows.append(ft.Text(line, size=11, color=DANGER))
 
         def confirm(_event) -> None:
-            self.page.pop_dialog()
+            self.close_dialog()
             total_groups = len(verified)
             bar, count, name, stop = self.progress_dialog(
                 "نقل النسخ المكررة", total_groups
@@ -281,7 +281,7 @@ class DedupeScreen(ScreenBase):
             else:
                 runner(work)
 
-        self.page.show_dialog(
+        self.open_dialog(
             ft.AlertDialog(
                 modal=True,
                 title=ft.Text(f"نسخ متطابقة ({group_count(len(verified))})"),
@@ -302,7 +302,7 @@ class DedupeScreen(ScreenBase):
                     ),
                 ),
                 actions=[
-                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.close_dialog()),
                     ft.FilledButton(
                         f"نقل الملفات المحددة ({total}) إلى السلة",
                         on_click=confirm,
