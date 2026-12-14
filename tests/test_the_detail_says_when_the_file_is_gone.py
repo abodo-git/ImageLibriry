@@ -110,3 +110,75 @@ def test_the_detail_of_a_vanished_file_says_so_and_a_present_one_does_not(
         assert "لا تُصدَّر" in line or "لا تُعرض" in line, line
     finally:
         library.close()
+
+
+GONE = "ملفها غائب من القرص"
+
+
+def test_the_three_actions_say_the_same_sentence_and_are_blocked_first(
+    tmp_path: Path,
+) -> None:
+    """التصدير والنقل والقصّ: جملة واحدة، والفعل يُمنع قبل الضغط لا بعده."""
+    library = library_with_two(tmp_path)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.thumbs.stop()
+    app._colour_stop.set()
+    try:
+        gone = library.entries["a/p1.jpg"]
+        gone.path.unlink()
+
+        # (1) الأزرار معطّلة قبل الضغط، وتلميحها يقول السبب.
+        app.show_detail(gone)
+        buttons = _buttons(page.added)
+        for label in ("قص المصغرة", "نقل إلى تصنيف", "تصدير", "تصدير إلى مجلد"):
+            button = next(b for b in buttons if _label(b) == label)
+            assert button.disabled is True, label
+            assert button.tooltip == GONE, (label, button.tooltip)
+        # وما يقع على الفهرس وحده يبقى يعمل: التسمية والحذف.
+        for label in ("إعادة تسمية", "حذف"):
+            button = next(b for b in buttons if _label(b) == label)
+            assert button.disabled is not True, label
+
+        # (2) والطريق المباشر (طابور أو نداء) يقول الجملة نفسها قبل أن يفشل.
+        page.dialogs.clear()
+        app._export(gone, None)
+        said = visible_texts(page.dialogs[-1])
+        assert any(GONE in text and "التصدير" in text for text in said), said
+
+        page.dialogs.clear()
+        app.open_single_crop(gone, return_to_detail=True)
+        said = visible_texts(page.dialogs[-1])
+        assert any(GONE in text and "القص" in text for text in said), said
+
+        page.dialogs.clear()
+        app._move_dialog(gone)
+        said = visible_texts(page.dialogs[-1])
+        assert any(GONE in text and "النقل" in text for text in said), said
+    finally:
+        library.close()
+
+
+def _buttons(control) -> list[object]:
+    found: list[object] = []
+    stack = [control]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ft.FilledButton, ft.OutlinedButton, ft.TextButton)):
+            found.append(node)
+        for attr in ("content", "controls", "actions"):
+            child = getattr(node, attr, None)
+            if isinstance(child, list):
+                stack.extend(child)
+            elif child is not None and child is not node:
+                stack.append(child)
+    return found
+
+
+def _label(button) -> str:
+    content = getattr(button, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, ft.Text):
+        return content.value
+    return ""

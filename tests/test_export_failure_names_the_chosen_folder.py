@@ -156,7 +156,7 @@ def test_a_vanished_photo_keeps_the_refresh_way_out(tmp_path: Path) -> None:
         app._export_to_path(entry, field, error)
 
         said = error.value
-        assert "اختفى الملف أو المجلد" in said, said
+        assert "ملفها غائب من القرص" in said, said
         assert "أعد التحديث" in said, said
         assert "اختر مجلداً آخر" not in said, f"مخرج لحالة أخرى: {said}"
     finally:

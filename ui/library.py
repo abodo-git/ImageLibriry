@@ -39,7 +39,7 @@ from core import (
     run_batch,
     save_setting,
 )
-from ui.base import ScreenBase, failure_text
+from ui.base import ScreenBase, failure_text, file_is_there
 from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
 from ui.colour_tool import ColourPickFlow, ColourToolView
@@ -143,22 +143,6 @@ def missing_files_phrase(count: int) -> str:
     if count <= 10:
         return f"{files_label(count)} غائبة"
     return f"{files_label(count)} غائباً"
-
-
-def file_is_there(entry) -> bool:
-    """هل ملف الصورة في مكانه الآن؟ سؤال يُسأل عن البطاقة المعروضة وحدها.
-
-    السؤال عن القرص لا عن الفهرس: الصفّ يقول ``status='ok'`` حتى يفحص البرنامج
-    القرص من جديد، فصورة حُذفت من خارج البرنامج تبقى «سليمة» في الفهرس.
-    والسؤال يقع على البطاقات المرسومة فقط (صفحة واحدة)، لا على المكتبة كلها.
-    """
-    path = getattr(entry, "path", None)
-    if path is None:  # pragma: no cover - صفّ بلا مسار لا يُرسم
-        return True
-    try:
-        return Path(path).exists()
-    except OSError:  # pragma: no cover - قرص لا يُقرأ
-        return False
 
 
 def elide_middle(text: str | None, limit: int = 72) -> str:

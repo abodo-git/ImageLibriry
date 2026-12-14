@@ -21,7 +21,13 @@ from core import (
     picture_source,
 )
 from ui import colour_list
-from ui.base import ScreenBase, failure_text, photo_label
+from ui.base import (
+    GONE_FILE,
+    ScreenBase,
+    failure_text,
+    gone_action_text,
+    photo_label,
+)
 from ui.library import file_is_there
 from ui.theme import (
     BORDER,
@@ -60,6 +66,11 @@ class DetailScreen(ZoomPane, ScreenBase):
 
     def show_detail(self, entry: Entry) -> None:
         self.current = entry
+        # الفعل الذي لا يمكن أن ينجح يُمنع قبل الضغط: زرّ «قص المصغرة» على
+        # صورة ملفها غائب لا معنى له، ورسالة بعد الضغط أسوأ من زرّ معطّل يقول
+        # سببه في تلميحه.
+        present = file_is_there(entry)
+        gone_note = None if present else GONE_FILE
 
         def back(_event) -> None:
             self.show_library()
@@ -222,7 +233,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                                     # عن أن الصورة نفسها ليست هناك. قيس ذلك:
                                     # 14 نصاً في الشاشة، ولا واحد يذكر الغياب.
                                     ft.Text(
-                                        "ملفها غائب من القرص: الاسم والتاريخ"
+                                        GONE_FILE + ": الاسم والتاريخ"
                                         " والقص محفوظة، والصورة نفسها ليست في"
                                         " مكانها، فلا تُعرض ولا تُصدَّر حتى يعود",
                                         size=12,
@@ -246,6 +257,8 @@ class DetailScreen(ZoomPane, ScreenBase):
                             ft.FilledButton(
                                 "قص المصغرة",
                                 icon=ft.Icons.CROP,
+                                disabled=not present,
+                                tooltip=gone_note,
                                 on_click=crop,
                                 style=self._button_style(),
                             ),
@@ -258,6 +271,8 @@ class DetailScreen(ZoomPane, ScreenBase):
                             ft.OutlinedButton(
                                 "نقل إلى تصنيف",
                                 icon=ft.Icons.DRIVE_FILE_MOVE_OUTLINED,
+                                disabled=not present,
+                                tooltip=gone_note,
                                 on_click=move,
                                 style=self._outline_style(),
                             ),
@@ -270,14 +285,16 @@ class DetailScreen(ZoomPane, ScreenBase):
                             ft.OutlinedButton(
                                 "تصدير",
                                 icon=ft.Icons.FILE_DOWNLOAD_OUTLINED,
-                                tooltip="نسخة معدّلة بالدقة الأصلية في مجلد Edited",
+                                tooltip=gone_note or "نسخة معدّلة بالدقة الأصلية في مجلد Edited",
+                                disabled=not present,
                                 on_click=export,
                                 style=self._outline_style(),
                             ),
                             ft.OutlinedButton(
                                 "تصدير إلى مجلد",
                                 icon=ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
-                                tooltip="اختر مجلداً للنسخة المعدّلة",
+                                tooltip=gone_note or "اختر مجلداً للنسخة المعدّلة",
+                                disabled=not present,
                                 on_click=export_to,
                                 style=self._outline_style(),
                             ),
@@ -746,6 +763,11 @@ class DetailScreen(ZoomPane, ScreenBase):
             in_place.value = message
             self.page.update()
 
+        if not file_is_there(entry):
+            # نفس الجملة في كل مسار: القارئ يرى الفعل الذي ضغطه، ثم السبب
+            # نفسه الذي تقوله البطاقة وشاشة التفاصيل.
+            complain(gone_action_text("التصدير", entry))
+            return False, ""
         try:
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
@@ -1122,6 +1144,11 @@ class DetailScreen(ZoomPane, ScreenBase):
         return True
 
     def _move_dialog(self, entry: Entry) -> None:
+        if not file_is_there(entry):
+            # النقل ينقل ملفاً؛ وملفها غائب فلا حوار يُفتح لاختيار تصنيف
+            # لصورة ليست هناك. نفس الجملة التي تقولها البطاقة.
+            self._error(gone_action_text("النقل", entry))
+            return
         current = self.library.folder_of(entry.rel_path)
         categories = [""] + [category for category in self.library.categories() if category]
         dropdown = ft.Dropdown(

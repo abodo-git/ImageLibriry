@@ -287,6 +287,37 @@ def integrity_sentence(report) -> str:
     return "\n".join(parts) + "\nالفحص لا يصلح شيئاً ولا يمسّ صورة."
 
 
+def file_is_there(entry) -> bool:
+    """هل ملف الصورة في مكانه الآن؟ سؤال يُسأل عن العنصر المعروض وحده.
+
+    السؤال عن القرص لا عن الفهرس: الصفّ يقول ``status='ok'`` حتى يفحص البرنامج
+    القرص من جديد، فصورة حُذفت من خارج البرنامج تبقى «سليمة» في الفهرس.
+    """
+    path = getattr(entry, "path", None)
+    if path is None:  # pragma: no cover - صفّ بلا مسار لا يُرسم
+        return True
+    try:
+        return Path(path).exists()
+    except OSError:  # pragma: no cover - قرص لا يُقرأ
+        return False
+
+
+GONE_FILE = "ملفها غائب من القرص"
+
+
+def gone_action_text(action: str, entry) -> str:
+    """جملة واحدة لكل فعل يقع على صورة ذهب ملفها.
+
+    أربعة أزرار كانت تقول أربع صيغ: «اختفى الملف أو المجلد»، «تعذّر…».
+    والقارئ يرى الفعل الذي ضغطه، ثم الجملة نفسها في كل مسار، فيعرف أن السبب
+    واحد لا أربعة.
+    """
+    return (
+        f"تعذّر {action} «{photo_label(entry)}»: {GONE_FILE}."
+        " أعد التحديث ليُقرأ ما بقي."
+    )
+
+
 def photo_label(entry) -> str:
     """اسم ملف الصورة كما هو على القرص، لا الاسم المعروض في الشبكة.
 
@@ -414,6 +445,12 @@ class ScreenBase:
         الطابور بعد أن يفرغ، فمن يفتح صورة واحدة بعده كان يقرأ عدّاد مجموعة
         قديمة. والمسح في المدخل يجعل كل من يفتح صورة واحدة يقول ذلك.
         """
+        if not file_is_there(entry):
+            # زرّ القصّ معطّل في شاشة التفاصيل، وهذا حارس للطريق الآخر
+            # (طابور، أو نداء مباشر): الفعل لا يمكن أن ينجح، فيُقال قبل فتح
+            # شاشة قصّ على صورة ليست هناك.
+            self._error(gone_action_text("فتح القص", entry))
+            return
         self.crop_queue.clear()
         self.crop_total = 0
         self.show_crop(entry, return_to_detail=return_to_detail)
