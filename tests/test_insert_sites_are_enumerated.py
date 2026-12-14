@@ -224,3 +224,25 @@ def test_the_raw_guard_sees_a_new_insert_and_ignores_the_search_table() -> None:
     )
     found = raw_item_inserts(ast.parse(source))
     assert found == [("somewhere", 4)], found
+
+
+def test_two_helpers_with_the_same_name_are_told_apart_by_their_owner() -> None:
+    """ضابط لاختيار الأبعد: الحارس يعتمد عليه، فليُختبر هو نفسه.
+
+    ``import_one`` اسم يتكرّر في مسار الاستيراد وفي ترقية library.json. ولو
+    نُسب النصّ إلى أقرب دالة تحيطه، صار للنصّين اسم واحد، فصار الحكم على اسم
+    لا على موضع: نصّ جديد في مساعد آخر بالاسم نفسه كان يمرّ بلا اعتراض.
+    """
+    source = (
+        "class X:\n"
+        "    def import_folder(self):\n"
+        "        def import_one(pair):\n"
+        "            self.conn.execute('INSERT INTO items(rel_path) VALUES(?)')\n"
+        "        return import_one\n"
+        "    def _migrate_legacy(self):\n"
+        "        def import_one(pair):\n"
+        "            self.conn.execute('INSERT OR REPLACE INTO items(rel_path) VALUES(?)')\n"
+        "        return import_one\n"
+    )
+    found = raw_item_inserts(ast.parse(source))
+    assert [name for name, _line in found] == ["import_folder", "_migrate_legacy"], found

@@ -5417,10 +5417,11 @@ class Library:
                 group.remove(entry.rel_path)
                 if len(group) < 2:
                     self.duplicate_groups.remove(group)
-        if entry.thumb_path is not None and entry.thumb_path.exists():
-            entry.thumb_path.unlink(missing_ok=True)
-        entry.thumb_path = None
-        self._stored(entry).thumb_path = None
+        # المصغرة والبطاقة والمصغرة الكاملة تُحذف معاً: حذف المصغرة وحدها كان
+        # يترك في Thumbnails ملفَي البطاقة والعرض الكامل، والصفّ يشير إليهما
+        # بعد أن صار بلا مصغرة - ملفان لكل صورة مخفيّة لا طريق للمستخدم إلى
+        # حذفهما (قيس قبل التغيير). وهو العطل نفسه الذي أُصلح في الحذف النهائي.
+        self._drop_thumbs(entry.rel_path, entry)
         self._delete_previews(entry)
         if delete_file:
             # الحذف من التطبيق يمرّ بالسلة أولاً: يمكن التراجع عنه دائماً.
@@ -5445,8 +5446,9 @@ class Library:
                 if len(group) < 2:
                     self.duplicate_groups.remove(group)
         dict.pop(self.entries, entry.rel_path, None)
-        if entry.thumb_path is not None and entry.thumb_path.exists():
-            entry.thumb_path.unlink(missing_ok=True)
+        # كما في الإزالة: البطاقة والعرض الكامل ملفان مشتقّان يبقيان بلا صفّ
+        # إن لم يُحذفا هنا، فلا يعرف أحد أنهما موجودان.
+        self._drop_thumbs(entry.rel_path, entry)
         self._delete_previews(entry)
         with self.conn:
             self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
