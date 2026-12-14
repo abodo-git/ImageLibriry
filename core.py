@@ -2529,54 +2529,76 @@ class Library:
         since_commit = 0
         last_commit = time.monotonic()
         grid = self.colour_grid()
-        try:
-            for index, row in enumerate(rows):
-                if should_stop is not None and should_stop():
-                    break
-                rel_path = row["rel_path"]
-                if progress is not None:
-                    progress(index, total, Path(rel_path).name)
-                source = self.colour_source_path(rel_path)
-                if not source.exists():
-                    continue
-                signature, error = colour_signature_with_reason(source, grid)
+
+        def fill_one(rel_path: str) -> None:
+            """بصمة صورة واحدة: تُحسب وتُكتب، وفشلها لا يُسقط بقية المكتبة."""
+            nonlocal filled, since_commit, last_commit
+            source = self.colour_source_path(rel_path)
+            if not source.exists():
+                return
+            signature, error = colour_signature_with_reason(source, grid)
+            if signature is None:
+                # المصغرة قد تكون نصف مكتوبة بينما يكتبها العامل، والأصل هو
+                # الملف المستقر: تُقرأ البصمة منه بدل ترك الصورة بلا بصمة.
+                # تعذّر الاثنين يعني صورة لا تُقرأ، فتُسجَّل بسببها بدل
+                # إسقاطها بصمت.
+                original = self.data_dir / rel_path
+                if original != source and original.exists():
+                    signature, original_error = colour_signature_with_reason(
+                        original, grid
+                    )
+                    error = f"{source.name}: {error} · الأصل: {original_error}"
                 if signature is None:
-                    # المصغرة قد تكون نصف مكتوبة بينما يكتبها العامل، والأصل
-                    # هو الملف المستقر: تُقرأ البصمة منه بدل ترك الصورة بلا
-                    # بصمة. تعذّر الاثنين يعني صورة لا تُقرأ، فتُسجَّل بسببها
-                    # بدل إسقاطها بصمت.
-                    original = self.data_dir / rel_path
-                    if original != source and original.exists():
-                        signature, original_error = colour_signature_with_reason(
-                            original, grid
-                        )
-                        error = f"{source.name}: {error} · الأصل: {original_error}"
-                    if signature is None:
-                        self.record_colour_failure(rel_path, error)
-                        continue
-                self.clear_colour_failure(rel_path)
-                # لا تُكتب بصمة فوق بصمة: الصفّ اختير لأن بصمته غائبة، وقد
-                # تكون كُتبت في أثناء الحساب (قصٌّ أو تدوير أعاد بناء المصغرة
-                # وكتب بصمتها). الكتابة هنا كانت تضع بصمة مصغرة قديمة مكان
-                # الجديدة، فتخرج الصورة من مجموعتها الصحيحة - قيس 86.3 بحدّ
-                # 10.0 - ولا يعيدها شيء لأن الصفّ يقول إن له بصمة.
-                cursor = self.conn.execute(
-                    "UPDATE items SET colour = ?"
-                    " WHERE rel_path = ? AND colour IS NULL",
-                    (signature, rel_path),
+                    self.record_colour_failure(rel_path, error)
+                    return
+            self.clear_colour_failure(rel_path)
+            # لا تُكتب بصمة فوق بصمة: الصفّ اختير لأن بصمته غائبة، وقد تكون
+            # كُتبت في أثناء الحساب (قصٌّ أو تدوير أعاد بناء المصغرة وكتب
+            # بصمتها). الكتابة هنا كانت تضع بصمة مصغرة قديمة مكان الجديدة،
+            # فتخرج الصورة من مجموعتها الصحيحة - قيس 86.3 بحدّ 10.0 - ولا
+            # يعيدها شيء لأن الصفّ يقول إن له بصمة.
+            cursor = self.conn.execute(
+                "UPDATE items SET colour = ?"
+                " WHERE rel_path = ? AND colour IS NULL",
+                (signature, rel_path),
+            )
+            if cursor.rowcount:
+                filled += 1
+            since_commit += 1
+            if (
+                since_commit >= COLOUR_COMMIT_ROWS
+                or time.monotonic() - last_commit >= COLOUR_COMMIT_SECONDS
+            ):
+                self.conn.commit()
+                since_commit = 0
+                last_commit = time.monotonic()
+                time.sleep(COLOUR_COMMIT_YIELD)
+
+        paths = [row["rel_path"] for row in rows]
+        try:
+            # العقد في ``run_batch``: صورة واحدة تفشل تُسمّى ويُقال سببها
+            # ويكمل الحساب. الحلقة كانت بلا حارس إطلاقاً، فخطأ واحد في صورة
+            # واحدة (قفل فهرس، ملف يُسحب في أثنائه) يُسقط حساب بصمات المكتبة
+            # كلها - وهو ما لم يره مسح سابق لأن طريقته كانت تصنّف الحلقات
+            # التي فيها try وحدها.
+            run = run_batch(
+                paths,
+                fill_one,
+                should_stop=should_stop,
+                progress=(
+                    None
+                    if progress is None
+                    else (lambda index, rel_path: progress(index, total, Path(rel_path).name))
+                ),
+            )
+            for failure in run.failures:
+                # قفل عابر ليس عطلاً في الصورة: الصفّ يبقى بلا بصمة ويُعاد في
+                # المرور التالي، ولا يُسجَّل فشلاً دائماً يعطّل إعادة المحاولة.
+                if is_transient_index_error(failure_record(failure.error)):
+                    continue
+                self.record_colour_failure(
+                    str(failure.item), failure_record(failure.error)
                 )
-                if cursor.rowcount:
-                    filled += 1
-                since_commit += 1
-                self.colour_backfill = (index + 1, total)
-                if (
-                    since_commit >= COLOUR_COMMIT_ROWS
-                    or time.monotonic() - last_commit >= COLOUR_COMMIT_SECONDS
-                ):
-                    self.conn.commit()
-                    since_commit = 0
-                    last_commit = time.monotonic()
-                    time.sleep(COLOUR_COMMIT_YIELD)
             self.conn.commit()
         finally:
             self.colour_backfill = None
