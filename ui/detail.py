@@ -156,6 +156,16 @@ class DetailScreen(ZoomPane, ScreenBase):
                                         size=13,
                                         color=MUTED,
                                     ),
+                                    # تاريخ مُخمَّن يُقال إنه مخمَّن: الصورة بلا
+                                    # تاريخ في اسمها ولا في بياناتها تُؤرَّخ
+                                    # بتاريخ تعديل الملف، وهو تاريخ النسخ لا
+                                    # التصوير.
+                                    ft.Text(
+                                        "هذا التاريخ من وقت تعديل الملف، لا من الصورة",
+                                        size=11,
+                                        color=MUTED,
+                                        visible=entry.date_source == "mtime",
+                                    ),
                                     ft.Text(
                                         entry.rel_path,
                                         size=11,

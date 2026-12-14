@@ -379,6 +379,9 @@ CREATE TABLE IF NOT EXISTS items (
     mtime        REAL NOT NULL DEFAULT 0,
     status       TEXT NOT NULL DEFAULT 'ok',
     time_known   INTEGER NOT NULL DEFAULT 1,
+    -- من أين جاء التاريخ: 'name' أو 'exif' أو 'mtime'. NULL في صفّ قديم لا
+    -- نعرف مصدره، فلا يُقال عنه شيء بدل أن يُدَّعى.
+    date_source  TEXT,
     added_at     TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
@@ -1340,6 +1343,8 @@ class Entry:
     mtime: float = 0.0
     status: str = "ok"
     time_known: bool = True
+    # 'name' أو 'exif' أو 'mtime' أو None (صفّ قديم، مصدره غير معروف)
+    date_source: str | None = None
 
     @property
     def display_date(self) -> str:
@@ -2187,6 +2192,22 @@ class Library:
             # خُزّن على 00:00:00 نعدّه مجهولاً، وهذا أوضح من ادّعاء معرفته.
             conn.execute("UPDATE items SET time_known = 0 WHERE date LIKE '% 00:00:00'")
             conn.commit()
+        if "date_source" not in columns:
+            # من أين جاء التاريخ: يُضاف فارغاً ثم يُملأ ما يمكن إثباته فقط -
+            # تاريخ الاسم. صفّ لا نعرف مصدره يبقى NULL، فلا يُدَّعى عنه شيء.
+            conn.execute("ALTER TABLE items ADD COLUMN date_source TEXT")
+            conn.commit()
+            for row in conn.execute("SELECT rel_path, date FROM items").fetchall():
+                parts = parse_timestamp_parts(Path(row["rel_path"]).stem)
+                if parts is None:
+                    continue
+                if parts[0].isoformat(sep=" ") != row["date"]:
+                    continue
+                conn.execute(
+                    "UPDATE items SET date_source = 'name' WHERE rel_path = ?",
+                    (row["rel_path"],),
+                )
+            conn.commit()
         if "colour" not in columns:
             # لا تُحسب هنا: مكتبة فيها آلاف الصور كانت ستُجمّد الإقلاع.
             # العمود يُضاف فارغاً، والحساب يجري في الخلف مرة واحدة.
@@ -2618,6 +2639,7 @@ class Library:
             mtime=row["mtime"],
             status=row["status"],
             time_known=bool(row["time_known"]),
+            date_source=row["date_source"],
         )
 
     def _load_groups(self) -> list[list[str]]:
@@ -2661,6 +2683,7 @@ class Library:
         status: str = "ok",
         time_known: bool = True,
         colour: bytes | None = None,
+        date_source: str | None = "name",
     ) -> None:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         # الصف القائم يُحدَّث ولا يُمحى: INSERT OR REPLACE يحذف الصف ويكتب آخر
@@ -2671,15 +2694,16 @@ class Library:
         self.conn.execute(
             "INSERT INTO items("
             "rel_path, folder, name, date, thumb, crop, content_hash, size, mtime,"
-            " status, time_known, added_at, updated_at, colour) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            " status, time_known, added_at, updated_at, colour, date_source) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(rel_path) DO UPDATE SET "
             "folder = excluded.folder, name = excluded.name, date = excluded.date,"
             " thumb = excluded.thumb, content_hash = excluded.content_hash,"
             " size = excluded.size, mtime = excluded.mtime,"
             " status = excluded.status, time_known = excluded.time_known,"
             " updated_at = excluded.updated_at,"
-            " colour = COALESCE(excluded.colour, colour)",
+            " colour = COALESCE(excluded.colour, colour),"
+            " date_source = COALESCE(excluded.date_source, date_source)",
             (
                 rel_path,
                 folder_of(rel_path),
@@ -2695,6 +2719,7 @@ class Library:
                 now,
                 now,
                 colour,
+                date_source,
             ),
         )
 
@@ -3013,16 +3038,18 @@ class Library:
                     parts = parse_timestamp_parts(path.stem)
                     if parts is not None:
                         date, time_known = parts
+                        date_source = "name"
                     else:
                         taken = exif_taken_at(path)
                         if taken is not None:
                             # الصورة تقول متى التُقطت: تاريخ معروف بوقته
-                            date, time_known = taken, True
+                            date, time_known, date_source = taken, True, "exif"
                         else:
                             # آخر ملاذ: تاريخ تعديل الملف، وهو تاريخ النسخ لا
                             # التصوير. تاريخ مُخمَّن لا يُعرض كأنه معروف،
                             # فالوقت لا يُقال (والفحص التالي لا يغيّره).
                             date, time_known = datetime.fromtimestamp(stat.st_mtime), False
+                            date_source = "mtime"
                     name = default_name(path, date)
                     adopted = orphans.pop(digest, None) if digest else None
                     if adopted is not None:
@@ -3059,6 +3086,7 @@ class Library:
                         size=stat.st_size,
                         mtime=stat.st_mtime,
                         time_known=time_known,
+                        date_source=date_source,
                     )
                     dict.__setitem__(
                         self.entries,

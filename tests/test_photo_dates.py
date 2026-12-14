@@ -38,6 +38,7 @@ def test_a_name_with_a_date_is_used_as_is(tmp_path: Path) -> None:
         entry = library.all_entries()[0]
         assert entry.date == datetime(2018, 2, 3, 4, 5, 6)
         assert entry.time_known is True
+        assert entry.date_source == "name"
     finally:
         library.close()
 
@@ -57,6 +58,7 @@ def test_the_capture_time_comes_from_the_photo_when_the_name_has_none(
         entry = library.all_entries()[0]
         assert entry.date == datetime(2017, 3, 4, 5, 6, 7), entry.date
         assert entry.time_known is True
+        assert entry.date_source == "exif"
     finally:
         library.close()
 
@@ -70,5 +72,6 @@ def test_a_guessed_date_does_not_claim_a_known_time(tmp_path: Path) -> None:
         entry = library.all_entries()[0]
         assert entry.date == datetime.fromtimestamp(1556976120)
         assert entry.time_known is False, "تاريخ مخمَّن يُعلَن أن وقته معروف"
+        assert entry.date_source == "mtime"
     finally:
         library.close()

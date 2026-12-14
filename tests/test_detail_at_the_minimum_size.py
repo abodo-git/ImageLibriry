@@ -117,3 +117,44 @@ def test_a_zoomed_photo_still_covers_its_window_after_a_resize(
         assert instance._offset[1] <= 0 and instance._offset[1] + height >= view_height
     finally:
         finish(instance, library)
+
+
+def test_a_guessed_date_says_so_in_the_detail_view(tmp_path: Path) -> None:
+    """التاريخ المخمَّن يُقال في بطاقة التفاصيل، والمأخوذ من الاسم لا يُقال."""
+    library = library_with(1, tmp_path)
+    try:
+        entry = library.all_entries()[0]
+        assert entry.date_source == "name"
+        instance, _body, _viewport = open_detail_at(library, 920, 640)
+
+        def texts(control) -> list[ft.Text]:
+            found: list[ft.Text] = []
+            stack = [control]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, ft.Text):
+                    found.append(node)
+                for attr in ("content", "controls"):
+                    child = getattr(node, attr, None)
+                    if isinstance(child, list):
+                        stack.extend(child)
+                    elif child is not None:
+                        stack.append(child)
+            return found
+
+        note = "هذا التاريخ من وقت تعديل الملف، لا من الصورة"
+        shown = [text for text in texts(instance.root) if text.value == note]
+        assert shown, "السطر غير موجود في بطاقة التفاصيل"
+        assert all(text.visible is False for text in shown), (
+            "السطر ظاهر لصورة تاريخها من اسمها"
+        )
+
+        # والآن صورة تاريخها من تاريخ تعديل الملف
+        entry.date_source = "mtime"
+        instance.show_detail(entry)
+        shown = [text for text in texts(instance.root) if text.value == note]
+        assert shown and any(text.visible is not False for text in shown), (
+            "السطر لا يظهر حين يكون التاريخ مخمَّناً"
+        )
+    finally:
+        library.close()
