@@ -6432,18 +6432,22 @@ class Library:
         صار الفلتر يخفي عين ما وُجد ليكشفه.
         """
         failed = set(self.thumb_failure_map())
-        existing = self._existing_thumbnails()
         paths: list[str] = []
         for row in self.conn.execute(
-            "SELECT rel_path FROM items WHERE status = 'ok'"
+            "SELECT rel_path, thumb FROM items WHERE status = 'ok'"
             " ORDER BY date DESC, rel_path ASC"
         ):
             rel_path = row["rel_path"]
             if rel_path in failed:
                 paths.append(rel_path)
                 continue
-            name = (Path(rel_path).parent / thumb_file_name(rel_path)).as_posix()
-            if name not in existing:
+            thumb = row["thumb"]
+            if thumb is None:
+                # الفهرس يقول لا مصغرة: لا سؤال للقرص أصلاً
+                paths.append(rel_path)
+                continue
+            # الفهرس يقول لها مصغرة: يُسأل عن ملفها وحده، لا عن الشجرة كلها
+            if not (self.root / thumb).is_file():
                 paths.append(rel_path)
         return paths
 
