@@ -801,25 +801,46 @@ class SettingsScreen(ScreenBase):
             self._error(error)
             return
         self.show_library()
+        self._toast(self._rescan_result(report))
+
+    @staticmethod
+    def _rescan_result(report) -> str:
+        """ما فعله الإجراء فعلاً: قرأ كم، وتغيّر كم — في جملة واحدة دائماً.
+
+        كان لكل حال سطرها: حالٌ يقول «تغيّر محتوى N» بلا كم قُرئ، وحالٌ يقول
+        «أضيفت N» بلا الاثنين. ومن قرأ «تغيّر 3» لا يعرف أغيّر ثلاثاً من عشرة
+        أم من مئة ألف. والسطر يقول الاثنين، ثم ما وقع من إضافات وتغييرات.
+        """
         if report.cancelled:
-            self._toast(
+            return (
                 f"أُوقفت إعادة القراءة بعد {photo_count(report.checked, accusative=True)}"
-                f" من {photo_count(report.planned, accusative=True)}. أعدها لإكمال الباقي"
+                f" من {photo_count(report.planned, accusative=True)}، وتغيّر محتوى"
+                f" {photo_count(report.changed, accusative=True)}."
+                " أعدها لإكمال الباقي"
             )
-        elif report.changed:
+        head = (
+            f"أُعيدت القراءة: قُرئت {photo_count(report.checked)}"
+            f" من {photo_count(report.planned, accusative=True)}"
+        )
+        parts: list[str] = []
+        if report.changed:
             # «تغيّر المحتوى» ادّعاء عن الملف كله، والمقارنة أول 128 كيلوبايت:
             # تُقال المسافة المفحوصة حتى لا يُفهم الرقم أكبر مما هو.
-            self._toast(
-                f"أُعيدت القراءة: تغيّر محتوى {photo_count(report.changed, accusative=True)}"
-                f" في أول {size_label(HASH_SAMPLE)} من كل صورة، وتُبنى مصغراتها من جديد"
+            parts.append(
+                f"تغيّر محتوى {photo_count(report.changed, accusative=True)}"
+                f" في أول {size_label(HASH_SAMPLE)} من كل صورة، وتُبنى مصغراتها"
+                " من جديد"
             )
-        elif report.added:
-            self._toast(f"أُعيدت القراءة: أضيفت {photo_count(report.added)}")
-        else:
-            self._toast(
-                f"أُعيدت القراءة: قورن أول {size_label(HASH_SAMPLE)} من"
-                f" {photo_count(report.checked, accusative=True)}، ولم يتغيّر منها شيء"
+        if report.added:
+            parts.append(f"أُضيفت {photo_count(report.added)}")
+        if not parts:
+            # مسافة المقارنة تُقال هنا أيضاً: «لم يتغيّر» بلا «قورن أول كم»
+            # تترك القارئ يحسب أن الملف كله قُورن.
+            return (
+                f"{head}، ولم يتغيّر منها شيء"
+                f" — قورن أول {size_label(HASH_SAMPLE)} من كل صورة"
             )
+        return f"{head}، و" + "، و".join(parts)
 
     def _retry_library(self, root: Path) -> None:
         """يعيد فتح المكتبة التي فشل فتحها بعد أن يزول السبب."""

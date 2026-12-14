@@ -134,7 +134,10 @@ def test_the_rescan_button_finds_a_file_added_outside_the_program(
         )
         assert library.count("ok") == 2
         said = page.dialogs[-1].content.value
-        assert "أضيفت" in said, said
+        # الوصل تغيّر: السطر صار جملة واحدة تبدأ بالعدد المقروء، فصار
+        # «وأُضيفت». المقيس أن الإضافة تُقال، لا حرف الواو.
+        assert "أُضيفت" in said, said
+        assert "قُرئت" in said, said
     finally:
         library.close()
 
