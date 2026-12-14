@@ -1290,6 +1290,15 @@ class DetailScreen(ZoomPane, ScreenBase):
                                 size=9,
                                 color=MUTED,
                             ),
+                            # العضو الذي ذهب ملفه: البطاقة في الشبكة تقولها،
+                            # وهذه الشريحة كانت تعرض اسماً وتاريخاً وصورة
+                            # مصغّرة كأنها موجودة. يُقال هنا أيضاً.
+                            ft.Text(
+                                GONE_FILE,
+                                size=9,
+                                color=DANGER,
+                                visible=not file_is_there(other),
+                            ),
                         ],
                         spacing=0,
                         tight=True,
