@@ -13,6 +13,8 @@ from core import (
     folder_example,
     format_date_ltr,
     isolate_ltr,
+    parse_date_input,
+    parse_timestamp_parts,
     photo_count,
     picture_source,
 )
@@ -64,6 +66,9 @@ class DetailScreen(ZoomPane, ScreenBase):
 
         def rename(_event) -> None:
             self._rename_dialog(entry)
+
+        def fix_date(_event) -> None:
+            self._date_dialog(entry)
 
         def delete(_event) -> None:
             self._delete_dialog(entry)
@@ -165,6 +170,28 @@ class DetailScreen(ZoomPane, ScreenBase):
                                         size=11,
                                         color=MUTED,
                                         visible=entry.date_source == "mtime",
+                                    ),
+                                    # اسم الملف يسبق EXIF في الفحص، فالاسم قد
+                                    # يحمل تاريخاً يخالف ما تقوله الصورة عن
+                                    # نفسها. الصمت هنا كان يجعل التاريخين
+                                    # يظهران بشكل واحد، والفرق بينهما فرق ثقة.
+                                    ft.Text(
+                                        "هذا التاريخ من اسم الملف، وقد يخالف"
+                                        " تاريخ الصورة",
+                                        size=11,
+                                        color=MUTED,
+                                        visible=entry.date_source == "name",
+                                    ),
+                                    ft.TextButton(
+                                        "صحّح التاريخ",
+                                        icon=ft.Icons.EVENT_OUTLINED,
+                                        on_click=fix_date,
+                                        style=ft.ButtonStyle(
+                                            color=MUTED,
+                                            padding=ft.Padding.symmetric(
+                                                horizontal=0, vertical=0
+                                            ),
+                                        ),
                                     ),
                                     ft.Text(
                                         entry.rel_path,
@@ -728,6 +755,104 @@ class DetailScreen(ZoomPane, ScreenBase):
                 ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
                 ft.FilledButton("حفظ", on_click=save),
             ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        self.page.show_dialog(dialog)
+
+    def _date_dialog(self, entry: Entry) -> None:
+        """يصحّح صاحب الصورة تاريخها: بيده، أو من اسم ملفها.
+
+        والحقل لا يخترع وقتاً: من كتب تاريخاً بلا ساعة يبقى وقته مجهولاً، فلا
+        يُعرض «00:00» على صورة لا نعرف ساعتها - وهي القاعدة نفسها التي بُني
+        عليها تمييز الصفوف القديمة، وأول موضع تصل فيه إلى يد المستخدم.
+
+        والقراءة من الاسم لا تُعرض إلا إذا كان في الاسم تاريخ: ``reread_date``
+        تسقط إلى وقت تعديل الملف حين لا تجد تاريخاً في الاسم، فزرٌّ يبدو
+        بريئاً كان سيستبدل تاريخاً كتبه صاحب الصورة بتاريخ نسخ الملف.
+        """
+        from_name = parse_timestamp_parts(Path(entry.rel_path).stem)
+        current = (
+            entry.date.strftime("%Y-%m-%d %H:%M")
+            if entry.time_known
+            else entry.date.strftime("%Y-%m-%d")
+        )
+        field = ft.TextField(
+            value=current,
+            autofocus=True,
+            label="تاريخ الصورة",
+            hint_text="2026-05-01 أو 2026-05-01 10:10",
+            border=self._input_border(),
+        )
+        source_note = {
+            "name": "التاريخ الحالي من اسم الملف.",
+            "exif": "التاريخ الحالي من بيانات الصورة نفسها.",
+            "mtime": "التاريخ الحالي من وقت تعديل الملف، لا من الصورة.",
+        }.get(entry.date_source or "", "لا يُعرف من أين جاء التاريخ الحالي.")
+
+        def save(_event) -> None:
+            parts = parse_date_input(field.value or "")
+            if parts is None:
+                field.error = "اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10"
+                field.update()
+                return
+            self.page.pop_dialog()
+            try:
+                self.library.set_date(entry, parts[0], parts[1])
+            except Exception as exc:
+                self._error(
+                    failure_text("حفظ تاريخ الصورة", exc, photo_label(entry))
+                )
+                return
+            self.show_detail(entry)
+            self._toast(
+                f"تاريخ الصورة صار {format_date_ltr(entry.date, entry.time_known)}"
+            )
+
+        def take_from_name(_event) -> None:
+            self.page.pop_dialog()
+            try:
+                self.library.reread_date(entry)
+            except Exception as exc:  # pragma: no cover - يحتاج قرصاً فاشلاً
+                self._error(
+                    failure_text("قراءة التاريخ من الاسم", exc, photo_label(entry))
+                )
+                return
+            self.show_detail(entry)
+            self._toast(
+                f"تاريخ الصورة صار {format_date_ltr(entry.date, entry.time_known)}"
+            )
+
+        actions: list[ft.Control] = [
+            ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
+        ]
+        if from_name is not None:
+            actions.append(
+                ft.TextButton("اقرأ من اسم الملف", on_click=take_from_name)
+            )
+        actions.append(ft.FilledButton("حفظ", on_click=save))
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("تاريخ الصورة"),
+            content=ft.Column(
+                [
+                    field,
+                    ft.Text(source_note, size=11, color=MUTED),
+                    ft.Text(
+                        "تاريخ بلا ساعة يعني وقتاً مجهولاً، فلا يُعرض وقت."
+                        + (
+                            ""
+                            if from_name is not None
+                            else " واسم الملف لا يحمل تاريخاً يُقرأ."
+                        ),
+                        size=11,
+                        color=MUTED,
+                    ),
+                ],
+                tight=True,
+                spacing=10,
+            ),
+            actions=actions,
             actions_alignment=ft.MainAxisAlignment.END,
         )
         self.page.show_dialog(dialog)

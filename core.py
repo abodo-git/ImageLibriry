@@ -515,6 +515,30 @@ def parse_timestamp_parts(value: str) -> tuple[datetime, bool] | None:
     return (parsed, match.group("hour") is not None)
 
 
+_TYPED_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
+
+
+def parse_date_input(value: str) -> tuple[datetime, bool] | None:
+    """تاريخ كتبه صاحب الصورة بيده، وهل كتب معه ساعة.
+
+    وليس ``parse_timestamp_parts``: تلك تقرأ أسماء الملفات، وقواعدها قواعد
+    اسم - تحتاج الثواني، وتقبل الفواصل التي تكتبها الكاميرات. ومن يكتب
+    تاريخاً في حقل يقصد «2019-03-04» أو «2019-03-04 17:45»، ولا شيء آخر.
+    فقاعدتان لقارئين مختلفين، ولكل واحدة اختبارها.
+
+    والثواني لا تُضاف من عندنا: من كتب ساعة بلا ثوانٍ فساعته معروفة ودقيقته
+    معروفة، ومن كتب تاريخاً وحده فساعته مجهولة - وهذا الفرق هو ما يُعرض.
+    """
+    text = value.strip()
+    for shape in _TYPED_DATE_FORMATS:
+        try:
+            parsed = datetime.strptime(text, shape)
+        except ValueError:
+            continue
+        return (parsed, "%H" in shape)
+    return None
+
+
 def exif_taken_at(path: Path) -> datetime | None:
     """وقت التصوير كما تقوله الصورة عن نفسها، أو None.
 
