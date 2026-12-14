@@ -6703,7 +6703,9 @@ class Library:
             cropped.save(output, "JPEG", quality=88, optimize=True)
 
         old_thumb = entry.thumb_path
+        old_crop, old_rotate, old_angle = entry.crop, entry.rotate, entry.angle
         stored = self._stored(entry)
+        old_stored = (stored.crop, stored.rotate, stored.angle, stored.thumb_path)
         entry.thumb_path = output
         entry.crop = list(pixels)
         entry.rotate = rotation
@@ -6712,13 +6714,37 @@ class Library:
         stored.crop = list(pixels)
         stored.rotate = rotation
         stored.angle = tilt
-        self._touch(
-            entry.rel_path,
-            thumb=self._thumb_rel(output),
-            crop=json.dumps(list(pixels)),
-            rotate=rotation,
-            angle=tilt,
-        )
+        for attempt in (1, 2):
+            try:
+                self._touch(
+                    entry.rel_path,
+                    thumb=self._thumb_rel(output),
+                    crop=json.dumps(list(pixels)),
+                    rotate=rotation,
+                    angle=tilt,
+                )
+            except Exception:
+                if attempt == 1:
+                    # المحاولة الثانية للقفل العابر: الكتابة تفشل مرة ثم تنجح،
+                    # وإعادة المحاولة تحوّل النافذة إلى عطل كتابة حقيقي بدل
+                    # عارض واحد يترك ملفاً جديداً بجوار صفّ قديم.
+                    continue
+                # فشلت الثانية: لا يُترك ملف القصّ الجديد بجوار صفّ يحمل القصّ
+                # القديم. إعادة التوليد تثق بالصفّ لا بالملف (‏`ensure_thumbnail`
+                # و`rebuild_thumbnail` يطبّقان `entry.crop` من الصفّ)، فتباعد
+                # الملف عن الصفّ يردّ القصّ بصمت بعد أسبوع بلا سبب ظاهر. الحذف
+                # يجعل الاثنين يتفقان فوراً: المصغرة مشتقّة، وتُبنى من الصفّ
+                # بالقصّ القديم، والمستخدم يرى الخطأ في اللحظة.
+                with contextlib.suppress(Exception):
+                    output.unlink(missing_ok=True)
+                entry.thumb_path = old_thumb
+                entry.crop, entry.rotate, entry.angle = old_crop, old_rotate, old_angle
+                stored.crop, stored.rotate, stored.angle, stored.thumb_path = old_stored
+                with contextlib.suppress(Exception):
+                    self.conn.rollback()
+                raise
+            else:
+                break
         # البصمة تُسجَّل بعد أن صار الصفّ يصف ما في الملف: القصّ الجديد. تسجيلها
         # قبل تحديث الصفّ كان يجعل كل قصّ يبدو مصغرةً بإعدادات قديمة، فيُعرض
         # «مصغرتها بُنيت بإعدادات غير حالية» عن صورة قُصّت للتوّ.
