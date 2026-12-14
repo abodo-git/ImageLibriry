@@ -156,3 +156,37 @@ def test_the_build_marks_itself_before_it_starts(tmp_path: Path, monkeypatch) ->
         assert not library.needs_search_index, "الفهرس الجاهز يُطلب بناؤه مرة أخرى"
     finally:
         library.close()
+
+
+def test_a_search_that_matches_only_a_missing_photo_says_so(tmp_path: Path) -> None:
+    """صورة عرف الفهرس أن ملفها ذهب: البحث لا يمشي عليها، والعدّ يقول صفراً.
+
+    صفر بلا كلمة يُقرأ «ليست في مكتبتي»، وهي فيه: اسمها وتاريخها محفوظان. فيُقال
+    العدد في سطر العدّ.
+    """
+    from ui.library import LibraryScreen
+
+    library = library_with(tmp_path)
+    try:
+        (tmp_path / "Data" / "a" / "بحر.الساحل.jpg").unlink()
+        library.scan()
+        # «الساحل» في اسم واحد فقط، وملفه ذهب: النتيجة صفر ولا كلمة عن السبب.
+        assert [e.name for e in library.search("الساحل")] == []
+        assert library.count_matching(None, "الساحل", None, "missing") == 1
+
+        screen = object.__new__(LibraryScreen)
+        screen.library = library
+        screen.active_category = None
+        screen.query = "الساحل"
+        screen.hide_duplicates = False
+        screen.no_thumb_only = False
+        screen.guessed_date_only = False
+        screen._total = 0
+        line = LibraryScreen._count_line(screen)
+        assert "وفي المفقود" in line, line
+        assert "مطابقة" in line, line
+
+        screen.query = "قطة"
+        assert "وفي المفقود" not in LibraryScreen._count_line(screen)
+    finally:
+        library.close()

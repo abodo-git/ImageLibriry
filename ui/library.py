@@ -1445,8 +1445,28 @@ class LibraryScreen(ScreenBase):
         if self.guessed_date_only:
             suffix += " · تاريخ مخمَّن"
         if self.query.strip():
-            return f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
+            return (
+                f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
+                f"{self._missing_search_note()}"
+            )
         return f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
+
+    def _missing_search_note(self) -> str:
+        """ما طابق البحث في الصور المعروفة الغياب: البحث لا يمشي عليها.
+
+        البحث يقرأ الصور الموجودة (status='ok')، فصورة عرف الفهرس أن ملفها ذهب
+        لا تظهر في نتيجة بحثها — والعدّ يقول صفراً بلا كلمة، فيظنّ من يبحث عن
+        صورة يتذكّرها أنها ليست في مكتبته. وهي فيه: اسمها وتاريخها وقصّها
+        محفوظة، ولها تحذير في أعلى الشاشة. فيُقال العدد هنا.
+        """
+        if not self.query.strip():
+            return ""
+        matching = self.library.count_matching(
+            self.active_category, self.query, None, "missing"
+        )
+        if not matching:
+            return ""
+        return f" · وفي المفقود {photo_count(matching)} مطابقة"
 
     def _scope_label(self) -> str:
         if self.active_category is None:
