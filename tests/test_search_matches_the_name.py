@@ -190,3 +190,24 @@ def test_a_search_that_matches_only_a_missing_photo_says_so(tmp_path: Path) -> N
         assert "وفي المفقود" not in LibraryScreen._count_line(screen)
     finally:
         library.close()
+
+
+def test_a_bare_digit_asks_about_the_name_not_the_date(tmp_path: Path) -> None:
+    """«1» ليست تاريخاً: تاريخ كل صورة 2020-01-01 فيه 1، فكانت تطابق الكل.
+
+    قيس على مكتبة 250 صورة: بحث «صورة 1» يعطي 250 نتيجة (الكل) لأن تاريخها
+    يحمل 1. وبعد الإصلاح يعطي ما في اسمه أو مساره 1 فقط.
+    """
+    library = library_with(tmp_path)
+    try:
+        assert core.looks_like_a_date("2026")
+        assert core.looks_like_a_date("2026-09")
+        assert core.looks_like_a_date("09-01")
+        assert not core.looks_like_a_date("1")
+        assert not core.looks_like_a_date("25")
+        # «قطة» اسمها ومسارها بلا 1، وتاريخها (‏2020-01-01) فيه 1.
+        assert "قطة" not in names_for(library, "1"), "الرقم المجرّد طابق التاريخ"
+        # والكلمة التي تشبه تاريخاً تسأل التاريخ.
+        assert "قطة" in names_for(library, "2020-01-01")
+    finally:
+        library.close()

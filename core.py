@@ -878,6 +878,16 @@ SPELLING_VARIANTS_LIMIT = 32
 ARABIC_MARKS = "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0670\u0640"
 
 
+# كلمة تُسأل عن التاريخ: أرقام وفواصلها، أربعة محارف فأكثر. وأقل من ذلك رقم
+# في اسم، لا تاريخ: «1» في «2026-01-01» ليس ما كتبه صاحب المكتبة.
+DATE_QUERY = re.compile(r"^[0-9\-:/\.]{4,}$")
+
+
+def looks_like_a_date(word: str) -> bool:
+    """هل هذه الكلمة تسأل عن تاريخ؟ (‏2026، 2026-09، 09-01، 18:30)"""
+    return bool(DATE_QUERY.match(word))
+
+
 def spelling_variants(word: str) -> list[str]:
     """كل الكتابات الشائعة للكلمة، والكلمة كما كُتبت أولاً.
 
@@ -4419,17 +4429,26 @@ class Library:
             for word in words:
                 variants = spelling_variants(word)
                 parts = []
+                # التاريخ يُبحث بكلمة تشبه تاريخاً، لا بكل رقم: «صورة 1» كانت
+                # تطابق الصور كلها لأن تاريخها «2026-01-01» فيه 1 — فيضيع ما
+                # كتبه صاحب المكتبة وسط نتائج لا علاقة لها به. والكلمة التي
+                # تُسأل عن التاريخ هي رقمية بفواصل، أربعة محارف فأكثر («2026»،
+                # «2026-09»، «09-01»).
+                ask_date = looks_like_a_date(word)
                 for variant in variants:
-                    # التاريخ يُبحث كما يُعرض (إلى الدقيقة) لا كما يُخزَّن: المخزَّن
-                    # يحمل أجزاء الثانية، فكان بحث «3» يطابق ثماني صور من عشر
-                    # لأن «844178» فيها 3 — نتيجة لا علاقة لها بالاسم ولا يقول
-                    # شيء إنها جاءت من الطابع الزمني.
-                    parts.append(
-                        "(instr(lower(name), ?) > 0"
-                        " OR instr(lower(substr(date, 1, 16)), ?) > 0"
-                        " OR instr(lower(rel_path), ?) > 0)"
-                    )
-                    params += [variant, variant, variant]
+                    if ask_date:
+                        parts.append(
+                            "(instr(lower(name), ?) > 0"
+                            " OR instr(lower(substr(date, 1, 16)), ?) > 0"
+                            " OR instr(lower(rel_path), ?) > 0)"
+                        )
+                        params += [variant, variant, variant]
+                    else:
+                        parts.append(
+                            "(instr(lower(name), ?) > 0"
+                            " OR instr(lower(rel_path), ?) > 0)"
+                        )
+                        params += [variant, variant]
                 clauses.append("(" + " OR ".join(parts) + ")")
         if exclude:
             clauses.append(
