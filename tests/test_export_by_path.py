@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from pathlib import Path
 
 import flet as ft
+import pytest
 from PIL import Image
 from test_ui_flows import FakePage
 
@@ -179,6 +181,43 @@ def test_a_file_in_the_export_field_says_it_is_a_file(
         assert "لا يوجد" not in error.value, error.value
     finally:
         app.thumbs.stop()
+        library.close()
+
+
+def test_a_failed_export_leaves_no_half_written_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """تصدير فشل في منتصفه: لا ملف تالف بالاسم المتوقع في مجلد المستخدم.
+
+    الكتابة المباشرة على الاسم النهائي كانت تترك نصف ملف حين يفشل القرص،
+    فيبدو كأنه صُدّر وهو تالف، ويكتب التصدير التالي بجواره _2 لأن الاسم صار
+    مشغولاً.
+    """
+    source = tmp_path / "lib" / "Data" / "d" / "2026-09-15_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (200, 140), (200, 40, 40)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=False)
+    out = tmp_path / "export"
+    try:
+        library.scan()
+        entry = next(iter(library.entries.values()))
+
+        real_save = Image.Image.save
+
+        def save_then_fail(self, fp, *args, **kwargs):
+            if Path(fp).parent == out:
+                Path(fp).write_bytes(b"\xff\xd8\xff\xe0half")
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_save(self, fp, *args, **kwargs)
+
+        monkeypatch.setattr(Image.Image, "save", save_then_fail)
+        with pytest.raises(OSError):
+            library.export_entry(entry, out)
+        monkeypatch.setattr(Image.Image, "save", real_save)
+
+        left = sorted(path.name for path in out.iterdir()) if out.exists() else []
+        assert left == [], f"بقي ملف نصف مكتوب في مجلد التصدير: {left}"
+    finally:
         library.close()
 
 
