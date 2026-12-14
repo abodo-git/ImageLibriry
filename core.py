@@ -5801,6 +5801,23 @@ class Library:
         self.conn.commit()
         return output
 
+    def _rebuild_after_change(self, entry: Entry, *, fit: bool = False) -> None:
+        """يعيد بناء ما هو مشتقّ بعد تغيير محفوظ، وفشله لا يُلغي التغيير.
+
+        القصّ والتدوير والتسوية تُكتب في الفهرس وتُثبَّت قبل هذه الخطوة. فشل
+        المصغرة بعدها لا يعني أن العملية لم تقع، وقول «تعذّر» عنها يجعل
+        المستخدم يعيدها أو يظنّ ما حفظه ضاع. وتُسجَّل في قائمة فشل المصغرات،
+        فيجدها زرّ الإعادة ويقول سببها بدل أن تختفي.
+        """
+        try:
+            if fit:
+                self.ensure_fit_thumbnail(entry)
+            else:
+                self.ensure_thumbnail(entry)
+        except Exception as error:  # noqa: BLE001 - يُسجَّل ويُقال، لا يُبتلع
+            with contextlib.suppress(Exception):
+                self.record_thumb_failure(entry.rel_path, failure_record(error))
+
     def set_angle(self, entry: Entry, angle: float) -> Entry:
         """يسوّي الصورة بزاوية صغيرة، ويعيد بناء مصغرتها.
 
@@ -5824,7 +5841,7 @@ class Library:
         )
         self.conn.commit()
         self._delete_previews(entry)
-        self.ensure_thumbnail(entry)
+        self._rebuild_after_change(entry)
         return entry
 
     def export_entries(
@@ -6010,7 +6027,7 @@ class Library:
         )
         self.conn.commit()
         self._delete_previews(entry)
-        self.ensure_thumbnail(entry)
+        self._rebuild_after_change(entry)
         return entry
 
     def rotate_entries(
@@ -6354,9 +6371,10 @@ class Library:
         # القصّ غيّر المصغرة، والبصمة تصف المصغرة: تتبعها.
         self._fill_colour_from(entry.rel_path, output, replace=True)
         self.conn.commit()
-        # وما يُعرض في القائمة هو المصغرة الكاملة، فتُبنى من القصّ الجديد.
+        # وما يُعرض في القائمة هو المصغرة الكاملة، فتُبنى من القصّ الجديد -
+        # وفشلها لا يُلغي قصّاً حُفظ: الصفّ يقول القصّ، والمصغرة تُبنى تالياً.
         self._drop_fit(entry)
-        self.ensure_fit_thumbnail(entry)
+        self._rebuild_after_change(entry, fit=True)
         if old_thumb is not None and old_thumb != output and old_thumb.exists():
             old_thumb.unlink(missing_ok=True)
         return output
