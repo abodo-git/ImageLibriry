@@ -122,7 +122,7 @@ class TrashScreen(ScreenBase):
             progress = self.progress_reporter(bar, count, name, stop)
 
             def finish(report) -> None:
-                self.page.pop_dialog()
+                self.close_progress_dialog()
                 self.show_library()
                 if report.cancelled:
                     self._toast(

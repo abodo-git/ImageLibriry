@@ -371,8 +371,7 @@ class ScreenBase:
             overflow=ft.TextOverflow.ELLIPSIS,
             text_align=ft.TextAlign.LEFT,
         )
-        self.page.show_dialog(
-            ft.AlertDialog(
+        dialog = ft.AlertDialog(
                 title=ft.Text(title),
                 content=ft.Column(
                     [bar, count, name],
@@ -387,9 +386,36 @@ class ScreenBase:
                         on_click=lambda _event: self.stop_progress(stop, count),
                     )
                 ],
-            )
         )
+        self.page.show_dialog(dialog)
+        # الحوار نفسه يُحفظ: إنهاؤه يُغلقه بعينه، لا «آخر ما فُتح».
+        self._progress_dialogs.append(dialog)
         return bar, count, name, stop
+
+    @property
+    def _progress_dialogs(self) -> list:
+        dialogs = self.__dict__.get("_open_progress_dialogs")
+        if dialogs is None:
+            dialogs = []
+            self.__dict__["_open_progress_dialogs"] = dialogs
+        return dialogs
+
+    def close_progress_dialog(self) -> None:
+        """يُغلق حوار التقدّم الذي فتحه هذا العمل، لا آخر حوار فُتح.
+
+        ``page.pop_dialog`` يُغلق أعلى حوار **مفتوح**، لا الحوار المقصود. ورسالة
+        عابرة (SnackBar) تصل أثناء العمل — مثل «حُسبت بصمة الألوان» — تصير هي
+        الأعلى، فيُغلقها الإنهاء ويبقى حوار التقدّم مفتوحاً، والرسالة الأخيرة
+        لا تُرى. قيس ذلك على حوار التدوير: بعد الإيقاف بقي الحوار مفتوحاً.
+        """
+        dialog = self._progress_dialogs.pop() if self._progress_dialogs else None
+        if dialog is None:  # pragma: no cover - مسار قديم بلا حوار محفوظ
+            with contextlib.suppress(Exception):
+                self.page.pop_dialog()
+            return
+        with contextlib.suppress(Exception):  # pragma: no cover - نافذة أُغلقت
+            dialog.open = False
+            dialog.update()
 
     def stop_progress(self, stop: threading.Event, count: ft.Text) -> None:
         stop.set()

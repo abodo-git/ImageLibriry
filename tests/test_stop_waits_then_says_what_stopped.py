@@ -61,11 +61,18 @@ class RealThreadPage:
         pass
 
     def show_dialog(self, dialog) -> None:
+        # كـFlet: الحوار يُفتح عند العرض، و``pop_dialog`` يُغلق أعلى **مفتوح**،
+        # لا آخر ما أُضيف. بلا هذا التقليد يبدو الإصلاح ناجحاً وهو ليس كذلك.
+        dialog.open = True
         self.titles.append(getattr(getattr(dialog, "title", None), "value", "") or "")
         self.dialogs.append(dialog)
 
     def pop_dialog(self):
-        return self.dialogs.pop() if self.dialogs else None
+        for dialog in reversed(self.dialogs):
+            if getattr(dialog, "open", False):
+                dialog.open = False
+                return dialog
+        return None
 
     def run_thread(self, handler, *args, **kwargs):
         thread = threading.Thread(target=handler, args=args, kwargs=kwargs, daemon=True)
@@ -78,7 +85,12 @@ class RealThreadPage:
 
 
 def alerts(page) -> list[ft.AlertDialog]:
-    return [d for d in page.dialogs if isinstance(d, ft.AlertDialog)]
+    """الحوارات المفتوحة فقط: حوار أُغلق لا يُعدّ معروضاً."""
+    return [
+        d
+        for d in page.dialogs
+        if isinstance(d, ft.AlertDialog) and getattr(d, "open", True)
+    ]
 
 
 def texts(control) -> list[str]:

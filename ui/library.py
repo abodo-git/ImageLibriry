@@ -2248,7 +2248,7 @@ class LibraryScreen(ScreenBase):
         progress = self._batch_progress(bar, count, name, stop)
 
         def finish(report) -> None:
-            self.page.pop_dialog()
+            self.close_progress_dialog()
             self._refresh_list()
             if not report.done:
                 if report.failure:
@@ -2327,7 +2327,7 @@ class LibraryScreen(ScreenBase):
         progress = self._batch_progress(bar, count, name, stop)
 
         def finish(report) -> None:
-            self.page.pop_dialog()
+            self.close_progress_dialog()
             self._refresh_list()
             if report.cancelled:
                 message = (
@@ -2624,7 +2624,7 @@ class LibraryScreen(ScreenBase):
             progress = self._batch_progress(bar, count, name, stop)
 
             def finish(report) -> None:
-                self.page.pop_dialog()
+                self.close_progress_dialog()
                 self._refresh_list()
                 if not report.done:
                     if report.failure:
@@ -3305,7 +3305,7 @@ class LibraryScreen(ScreenBase):
 
     def _finish_refresh(self, added: int, report) -> None:
         """يقول ما جرى في التحديث: أين توقّف، أو ما اختفى، أو ما أُضيف."""
-        self.page.pop_dialog()
+        self.close_progress_dialog()
         self.show_library()
         if report is not None and report.cancelled:
             self._toast(

@@ -34,7 +34,7 @@ class DedupeScreen(ScreenBase):
         self, moved: int, refused: list[str], done: int, total_groups: int
     ) -> None:
         """يقول ما نُقل، أو أين توقّف وما تُرك، أو أي صورة رُفضت ولماذا."""
-        self.page.pop_dialog()
+        self.close_progress_dialog()
         self.show_library()
         if done < total_groups:
             tail = (
@@ -93,7 +93,7 @@ class DedupeScreen(ScreenBase):
             # الحوار قد يكون أُغلق (إلغاء) قبل وصول النتائج: إغلاقه مرة أخرى
             # ليس شرطاً لعرضها.
             with contextlib.suppress(Exception):
-                self.page.pop_dialog()
+                self.close_progress_dialog()
             scanner = self.dedupe_scanner
             if stop.is_set() or (scanner is not None and scanner.stopped):
                 # نتائج ناقصة لا تُعرض كمراجعة: من يوقف لا يُسأل عن نقل
