@@ -101,7 +101,11 @@ def test_no_page_pop_dialog_is_left_in_the_ui() -> None:
     """``page.pop_dialog`` ممنوع: يُغلق حواراً لم يفتحه من ينادي عليه."""
     offenders: list[str] = []
     for path in sorted(ROOT.glob("ui/*.py")) + [ROOT / "main.py"]:
-        for number, line in enumerate(path.read_text().splitlines(), start=1):
+        # بترميز صريح: ترميز ويندوز الافتراضي cp1252 لا يقرأ العربية، وسقط
+        # هذا الحارس على ويندوز وحده بـUnicodeDecodeError قبل أن يقرأ سطراً.
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
             if re.search(r"\.pop_dialog\(", line):
                 offenders.append(f"{path.name}:{number}: {line.strip()}")
     assert not offenders, offenders
