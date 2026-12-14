@@ -75,6 +75,15 @@ ALERT_REFRESH_SECONDS = 2.0
 # سقف رسائل الجلسة على الشريط: ثلاث تُعرض، وما زاد يُطوى في سطر يقول كم بقي
 # وزر يفتحه. والقائمة نفسها تُحفظ بعشرين، يُسقط الأقدم منها: جلسة طويلة لا
 # يجوز أن تحوّل الشريط إلى جدار نص يضيع فيه المهم.
+# شريط التحذيرات: أشدّها أولاً، وبحدّ ارتفاع لا ينمو بعده.
+# ثلث النافذة سقفاً: الشريط يأخذ مساحة الشبكة، وشريط يأخذ نصف الشاشة عند أسوأ
+# حالة هو نفسه عيب الشبكة الذي نطارده. وما زاد عن السقف يُمرَّر داخل الشريط،
+# فلا تُخفى معلومة ولا يُدفن خبر مهم تحت ثلاثة أخبار عادية.
+ALERTS_STRIP_SHARE = 3
+ALERTS_STRIP_MIN = 120
+ALERTS_STRIP_FALLBACK = 240
+ALERT_ROW_HEIGHT = 48
+ALERT_WITH_DETAIL_HEIGHT = 74
 EVENT_ALERTS_SHOWN = 3
 EVENT_ALERTS_KEPT = 20
 
@@ -223,8 +232,6 @@ class _BlurMedia:
         self.stack.update()
 
 
-
-
 class LibraryScreen(ScreenBase):
     """شاشة المكتبة: الشبكة المترقّمة، البحث، الشريط الجانبي، والبطاقات."""
 
@@ -317,8 +324,15 @@ class LibraryScreen(ScreenBase):
             self._event_notices: list[EventNotice] = []
             self._events_expanded = False
         self._absorb_notices()
-        self._alerts_area = ft.Column(self._build_alerts(summary), spacing=8)
+        self._alerts_area = ft.Column(
+            self._build_alerts(summary), spacing=8, scroll=ft.ScrollMode.AUTO
+        )
         self._alerts_area.visible = bool(self._alerts_area.controls)
+        self._alerts_host = ft.Container(
+            content=self._alerts_area,
+            height=self._alerts_strip_height(self._alerts_area.controls),
+            visible=self._alerts_area.visible,
+        )
         # الشريط يُبنى مرة ويُستبدل محتواه عند الطي أو الإخفاء: إعادة بناء الصفحة
         # كاملة لكل سهم تُعيد رسم الشبكة وتفقد موضع التمرير.
         self.sidebar_host = ft.Container(content=self._build_sidebar(summary))
@@ -334,7 +348,7 @@ class LibraryScreen(ScreenBase):
         self.filter_host = ft.Container(content=self._build_filter_area())
         self.root.content = self._page_shell(
             self.header_host,
-            self._alerts_area,
+            self._alerts_host,
             ft.Row(
                 [
                     self.sidebar_host,
@@ -376,21 +390,52 @@ class LibraryScreen(ScreenBase):
                 " السبب غير معروف، وتفاصيله في تلميح البطاقة."
             )
         else:
-            head = (
-                f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}."
-                f" أول سبب: {reason}."
-            )
+            head = f"تعذّر تجهيز المصغرات: {photo_count(len(failures))}. أول سبب: {reason}."
         return head + " ولم يحذف البرنامج صورة منها."
 
+    def _alerts_strip_height(self, alerts: list[ft.Control]) -> int | None:
+        """ارتفاع شريط التحذيرات: بلا حدّ حتى ثلث النافذة، ثم يثبت ويُمرَّر.
+
+        الشريط لا ينمو بعد السقف: الشاشة التي تأخذ نصفها تحذيرات لا تترك
+        صورها. وما زاد يُقرأ بالتمرير داخل الشريط، فلا يُخفى شيء ولا يُدفن
+        خبر مهم تحت أخبار عادية.
+
+        والارتفاع يُقدَّر من عدد الأسطر لا من قياسها: القياس يحتاج رسماً،
+        والقاعدة هنا «لا ينمو» لا «يبلغ هذا الحدّ بالضبط».
+        """
+        if not alerts:
+            return None
+        page_height = getattr(self.page, "height", None) or 0
+        cap = int(page_height / ALERTS_STRIP_SHARE) if page_height else ALERTS_STRIP_FALLBACK
+        cap = max(cap, ALERTS_STRIP_MIN)
+        needed = sum(
+            ALERT_WITH_DETAIL_HEIGHT
+            if isinstance(getattr(alert, "content", None), ft.Column)
+            else ALERT_ROW_HEIGHT
+            for alert in alerts
+        ) + 8 * (len(alerts) - 1)
+        return cap if needed > cap else None
+
     def _build_alerts(self, summary: dict[str, int] | None = None) -> list[ft.Control]:
-        """تحذيرات البيانات: مجلد غير متاح، ملفات مفقودة، أو نتيجة ترقية."""
-        alerts: list[ft.Control] = []
+        """تحذيرات البيانات، مرتّبة بالأشدّ لا بالأحدث.
+
+        الترتيب يُقال في المستند: ما يمسّ ملفاته أو يمنع عملاً أولاً (مجلد
+        البيانات، ملفات مفقودة، فحص تعذّر، وما جرى لملفاته)، ثم ما يمسّ عرضاً
+        (المصغرات، حساب الألوان). والأحداث تُرتَّب بوقوعها بينها، لا تُرفع
+        فوق الأشدّ لأنها أحدث.
+        """
+        placed: list[tuple[int, int, ft.Control]] = []
+
+        def add(rank: int, control: ft.Control) -> None:
+            placed.append((rank, len(placed), control))
+
         if summary is None:
             summary = self.library.summary_counts()
         # يُقاس الآن لا عند الإقلاع: مجلد أُعيد بعد أن غاب (قرص وُصل، أو مجلد
         # أُنشئ) يبقى التحذير عنه حتى يُفحص، وهو ادّعاء عن القرص لا يُقاس.
         if not self._data_folder_present():
-            alerts.append(
+            add(
+                0,
                 self._alert(
                     # المسار يُعزل: نص لاتيني داخل جملة عربية يزحزح كلماتها
                     "مجلد البيانات غير موجود أو غير قابل للقراءة: "
@@ -405,12 +450,13 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self.open_library_dialog(),
                         style=ft.ButtonStyle(color="#991B1B"),
                     ),
-                )
+                ),
             )
         else:
             missing = summary["missing"]
             if missing:
-                alerts.append(
+                add(
+                    1,
                     self._alert(
                         # «مفقودة» ادّعاء عن القرص، وهو من الفهرس: يُقال معه
                         # متى فُحص القرص، وإلا قرأ صاحبه خبراً بلا تاريخ.
@@ -427,7 +473,7 @@ class LibraryScreen(ScreenBase):
                             on_click=lambda _event: self._on_refresh(None),
                             style=ft.ButtonStyle(color="#92400E"),
                         ),
-                    )
+                    ),
                 )
         pending_thumbs = summary["pending"]
         if pending_thumbs and summary["ok"]:
@@ -435,10 +481,7 @@ class LibraryScreen(ScreenBase):
             # يبقى صادقاً وهو متوقف، أما «جاري» فلا. فتقول الجملة الحالتين.
             running = bool(getattr(getattr(self, "thumbs", None), "running", False))
             if running:
-                said = (
-                    f"جاري تجهيز المصغرات: {photo_verb('بقي')}"
-                    f" {photo_count(pending_thumbs)}."
-                )
+                said = f"جاري تجهيز المصغرات: {photo_verb('بقي')} {photo_count(pending_thumbs)}."
                 action = None
             else:
                 # تحذير حالة بلا زر: كان يقول الطريق بكلمات («من الإعدادات ←
@@ -452,20 +495,22 @@ class LibraryScreen(ScreenBase):
                     on_click=self._retry_missing_thumbs,
                     style=ft.ButtonStyle(color="#334155"),
                 )
-            alerts.append(
+            add(
+                4,
                 self._alert(
                     said,
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.AUTO_AWESOME_OUTLINED,
                     action=action,
-                )
+                ),
             )
         failures = getattr(self, "_thumb_failures", {})
         if failures:
             first_path, raw_error = next(iter(failures.items()))
             message = self._thumb_failure_message(failures, reason_text(raw_error))
-            alerts.append(
+            add(
+                3,
                 self._alert(
                     # ما يُعرف هنا فعلُ البرنامج، لا حال القرص: المصغرة فشلت،
                     # وأما «الصورة سليمة في مكانها» فادّعاء عن القرص لا يُقاس
@@ -482,11 +527,12 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self._retry_failed_thumbs(),
                         style=ft.ButtonStyle(color="#991B1B"),
                     ),
-                )
+                ),
             )
         trouble = getattr(self.library.last_scan, "trouble", None)
         if trouble:
-            alerts.append(
+            add(
+                2,
                 self._alert(
                     trouble,
                     bgcolor="#FFFBEB",
@@ -498,7 +544,7 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self._on_refresh(None),
                         style=ft.ButtonStyle(color="#92400E"),
                     ),
-                )
+                ),
             )
         self._absorb_notices()
         if self._events_expanded:
@@ -507,7 +553,8 @@ class LibraryScreen(ScreenBase):
             shown = self._event_notices[-EVENT_ALERTS_SHOWN:]
         hidden = len(self._event_notices) - len(shown)
         if hidden > 0:
-            alerts.append(
+            add(
+                2,
                 self._alert(
                     f"{event_count(hidden)} أخرى في هذه الجلسة لم تُعرض.",
                     bgcolor="#EFF6FF",
@@ -519,12 +566,13 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self._expand_events(),
                         style=ft.ButtonStyle(color="#1E3A8A"),
                     ),
-                )
+                ),
             )
         for notice in shown:
             bgcolor, color = ("#FEF2F2", "#991B1B") if notice.danger else ("#EFF6FF", "#1E3A8A")
             icon = ft.Icons.STORAGE_OUTLINED if notice.danger else ft.Icons.INFO_OUTLINE
-            alerts.append(
+            add(
+                2,
                 self._alert(
                     notice.text,
                     bgcolor=bgcolor,
@@ -536,7 +584,7 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event, text=notice.text: self._dismiss_notice(text),
                         style=ft.ButtonStyle(color=color),
                     ),
-                )
+                ),
             )
         # الجاري آخر القائمة لا أولها: سطر يزول وحده لا يزحزح تقريراً يحتاج
         # قراراً. قيس في إطار من الشاشة: التقرير التالف كان تحت سطر الحساب.
@@ -547,18 +595,19 @@ class LibraryScreen(ScreenBase):
             # التحذيرات: التطبيق يعرف أنه يعمل ولا يقول.
             done, total = progress
             # الباقي لا المنجز: عند الصفر يصير «لا صور من صورتين» كلاماً مكسوراً
-            alerts.append(
+            add(
+                5,
                 self._alert(
                     f"جاري حساب بصمة الألوان: {photo_verb('بقي')} "
                     f"{photo_count(max(total - done, 1), accusative=True)}"
-                     f" من {photo_count(total, accusative=True)}. "
+                    f" من {photo_count(total, accusative=True)}. "
                     "التشابه اللوني يظهر بعدها.",
                     bgcolor="#F1F5F9",
                     color="#334155",
                     icon=ft.Icons.PALETTE_OUTLINED,
-                )
+                ),
             )
-        return alerts
+        return [control for _, _, control in sorted(placed, key=lambda item: (item[0], item[1]))]
 
     def _absorb_notices(self) -> None:
         """ينقل أحداث المكتبة إلى قائمة الشاشة مرة واحدة.
@@ -1213,9 +1262,7 @@ class LibraryScreen(ScreenBase):
         # علامة صغيرة على البطاقة نفسها حين لا يشهد فحصٌ للرقم: التلميح لا
         # يُقرأ إلا بيد، والحالة الوحيدة التي تستحق أن تُرى بلا لمس هي رقم
         # لا سند له. والعلامة على كل بطاقة تصير ضجيجاً في يوم عادي.
-        mark_text = (
-            ft.Text(mark, size=11, color=DANGER, tooltip=tooltip) if mark else None
-        )
+        mark_text = ft.Text(mark, size=11, color=DANGER, tooltip=tooltip) if mark else None
         tile = ft.Container(
             border_radius=10,
             bgcolor="#EFF6FF" if selected else None,
@@ -1229,8 +1276,8 @@ class LibraryScreen(ScreenBase):
         action = activate
 
         def ring(on: bool) -> None:
-            self._focus_action = action if on else (
-                None if self._focus_action is action else self._focus_action
+            self._focus_action = (
+                action if on else (None if self._focus_action is action else self._focus_action)
             )
 
             def draw() -> None:
@@ -1287,11 +1334,8 @@ class LibraryScreen(ScreenBase):
         row.append(name_button)
         if category is not None:
             row.append(self._category_menu(category))
-        tile.content = ft.Row(
-            row, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER
-        )
+        tile.content = ft.Row(row, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         return tile
-
 
     def _category_menu(self, category: str) -> ft.Control:
         """إعادة تسمية أو حذف: الفعلان على التصنيف نفسه، من مكانه."""
@@ -1470,9 +1514,7 @@ class LibraryScreen(ScreenBase):
         """
         if not self.query.strip():
             return ""
-        matching = self.library.count_matching(
-            self.active_category, self.query, None, "missing"
-        )
+        matching = self.library.count_matching(self.active_category, self.query, None, "missing")
         if not matching:
             return ""
         return f" · وفي المفقود {photo_count(matching)} مطابقة"
@@ -1662,10 +1704,7 @@ class LibraryScreen(ScreenBase):
         """
         disagreeing, considered = self.library.count_date_disagreements()
         if not considered:
-            return (
-                "لا صورة لها تاريخ في اسمها وبيانات في صورتها،"
-                " فلا خلاف يمكن قياسه"
-            )
+            return "لا صورة لها تاريخ في اسمها وبيانات في صورتها، فلا خلاف يمكن قياسه"
         return (
             f"تاريخ الاسم يخالف تاريخ الصورة في {photo_count(disagreeing, accusative=True)}"
             f" من {photo_count(considered, accusative=True)} لها تاريخ في الاسم وبيانات في الصورة"
@@ -1878,9 +1917,7 @@ class LibraryScreen(ScreenBase):
         يسلب الصفحة ارتفاعها المحدود، فينطبق الشريط الجانبي على عرضه ولا يُرسم
         منه بكسل واحد (docs/measuring-ui.md).
         """
-        return ft.KeyboardListener(
-            content=self.grid, expand=True, on_key_down=self._on_key_down
-        )
+        return ft.KeyboardListener(content=self.grid, expand=True, on_key_down=self._on_key_down)
 
     def _sync_list_area(self) -> None:
         if self.no_thumb_only and self._total:
@@ -2146,13 +2183,11 @@ class LibraryScreen(ScreenBase):
             paths = self._no_thumb_paths() if self.no_thumb_only else None
             if self.guessed_date_only:
                 guessed = self._guessed_date_paths()
-                paths = guessed if paths is None else [
-                    path for path in paths if path in set(guessed)
-                ]
+                paths = (
+                    guessed if paths is None else [path for path in paths if path in set(guessed)]
+                )
             return list(paths or [])
-        return self.library.paths_in_view(
-            self.active_category, self.query, self._exclude
-        )
+        return self.library.paths_in_view(self.active_category, self.query, self._exclude)
 
     def _select_all_in_view(self, _event=None) -> None:
         """يحدّد كل ما في العرض، لا الصفحة المحمَّلة وحدها.
@@ -2164,10 +2199,7 @@ class LibraryScreen(ScreenBase):
         if not paths:
             self._toast("لا شيء في هذا العرض")
             return
-        self.selected = {
-            entry.rel_path: entry
-            for entry in self.library.entries_for_paths(paths)
-        }
+        self.selected = {entry.rel_path: entry for entry in self.library.entries_for_paths(paths)}
         self._refresh_list()
 
     def _batch_entries(self) -> list[Entry]:
@@ -2192,9 +2224,7 @@ class LibraryScreen(ScreenBase):
                 if report.failure:
                     # رسالة مبنيّة هنا لا تمرّ بـ``failure_text``، فتُكتب في
                     # السجل من هنا وإلا كان فشل على الشاشة بلا سطر.
-                    failure_log.record(
-                        "تدوير الصور", None, report.failure_name, report.failure
-                    )
+                    failure_log.record("تدوير الصور", None, report.failure_name, report.failure)
                     self._error(f"تعذّر تدوير {_failed_name(report)}: {report.failure}")
                 return
             if report.cancelled:
@@ -2364,9 +2394,7 @@ class LibraryScreen(ScreenBase):
             before = item.rel_path
             moved_entry = self.library.move_to_category(item, target)
             if Path(moved_entry.rel_path).name != Path(before).name:
-                renamed.append(
-                    (Path(before).name, Path(moved_entry.rel_path).name)
-                )
+                renamed.append((Path(before).name, Path(moved_entry.rel_path).name))
             return moved_entry
 
         run = run_batch(entries, move_one)
@@ -2440,9 +2468,7 @@ class LibraryScreen(ScreenBase):
                 if parts is None:
                     self._error("اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10")
                     return
-                report = self.library.correct_dates(
-                    entries, date=parts[0], time_known=parts[1]
-                )
+                report = self.library.correct_dates(entries, date=parts[0], time_known=parts[1])
             self._exit_select_mode()
             self._refresh_list()
             self._toast(
@@ -2467,8 +2493,7 @@ class LibraryScreen(ScreenBase):
                         sources,
                         field,
                         ft.Text(
-                            "ما لا تاريخ له في المصدر المختار يُترك كما هو،"
-                            " ويُقال عدده في النتيجة.",
+                            "ما لا تاريخ له في المصدر المختار يُترك كما هو، ويُقال عدده في النتيجة.",
                             size=11,
                             color=MUTED,
                         ),
@@ -2477,9 +2502,7 @@ class LibraryScreen(ScreenBase):
                     spacing=10,
                 ),
                 actions=[
-                    ft.TextButton(
-                        "إلغاء", on_click=lambda _event: self.page.pop_dialog()
-                    ),
+                    ft.TextButton("إلغاء", on_click=lambda _event: self.page.pop_dialog()),
                     ft.FilledButton("صحّح", on_click=save),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -2570,9 +2593,7 @@ class LibraryScreen(ScreenBase):
                 if not report.done:
                     if report.failure:
                         # كما في التدوير: جملة مبنيّة هنا، وسطرها يُكتب هنا.
-                        failure_log.record(
-                            "حذف الصور", None, report.failure_name, report.failure
-                        )
+                        failure_log.record("حذف الصور", None, report.failure_name, report.failure)
                         self._error(f"تعذّر حذف {_failed_name(report)}: {report.failure}")
                     return
                 if report.cancelled:
@@ -2743,10 +2764,7 @@ class LibraryScreen(ScreenBase):
             # المفتاح نفسه هو ما أخفى الصور: نسبتها إلى التصنيف تجعل المستخدم
             # يبحث عن سبب غير موجود، و«الكل» مختار بالفعل.
             title = "كل ما هنا له مصغرة"
-            subtitle = (
-                "«بلا مصغرة (لا صور)» يخفيها الآن، فلم يبقَ ما يُعرض."
-                " أطفئه لتراها."
-            )
+            subtitle = "«بلا مصغرة (لا صور)» يخفيها الآن، فلم يبقَ ما يُعرض. أطفئه لتراها."
             show_add = False
         elif not matched and self.active_category is not None:
             title = "لا توجد صور في هذا التصنيف"
@@ -2986,36 +3004,36 @@ class LibraryScreen(ScreenBase):
                     offset=ft.Offset(0, 3),
                 ),
                 content=ft.Column(
-                [
-                    media,
-                    ft.Container(
-                        height=CARD_CAPTION_HEIGHT,
-                        padding=ft.Padding.symmetric(horizontal=12, vertical=10),
-                        content=ft.Column(
-                            [
-                                ft.Text(
-                                    entry.name,
-                                    size=14,
-                                    weight=ft.FontWeight.W_600,
-                                    color=TEXT,
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                                ft.Text(
-                                    card_date(entry)[0],
-                                    size=11,
-                                    color=MUTED,
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                    tooltip=card_date(entry)[1],
-                                ),
-                            ],
-                            spacing=2,
-                            tight=True,
+                    [
+                        media,
+                        ft.Container(
+                            height=CARD_CAPTION_HEIGHT,
+                            padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+                            content=ft.Column(
+                                [
+                                    ft.Text(
+                                        entry.name,
+                                        size=14,
+                                        weight=ft.FontWeight.W_600,
+                                        color=TEXT,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    ft.Text(
+                                        card_date(entry)[0],
+                                        size=11,
+                                        color=MUTED,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                        tooltip=card_date(entry)[1],
+                                    ),
+                                ],
+                                spacing=2,
+                                tight=True,
+                            ),
                         ),
-                    ),
-                ],
-                spacing=0,
+                    ],
+                    spacing=0,
                 ),
             ),
         )
@@ -3034,8 +3052,8 @@ class LibraryScreen(ScreenBase):
         action = activate
 
         def ring(on: bool) -> None:
-            self._focus_action = action if on else (
-                None if self._focus_action is action else self._focus_action
+            self._focus_action = (
+                action if on else (None if self._focus_action is action else self._focus_action)
             )
 
             def draw() -> None:
@@ -3149,15 +3167,18 @@ class LibraryScreen(ScreenBase):
             try:
                 area.controls = self._build_alerts()
                 area.visible = bool(area.controls)
+                host = getattr(self, "_alerts_host", None)
+                if host is not None:
+                    host.height = self._alerts_strip_height(area.controls)
+                    host.visible = area.visible
+                    host.update()
                 area.update()
             except Exception:  # pragma: no cover - نافذة أُغلقت: الرسم فيها لا يُبلَّغ عنه
                 pass
 
         self.on_ui_thread(draw)
 
-    def _on_thumb_failed(
-        self, rel_path: str, raw: str, error: BaseException | None
-    ) -> None:
+    def _on_thumb_failed(self, rel_path: str, raw: str, error: BaseException | None) -> None:
         """يعلّم بطاقة الصورة أن مصغرتها تعذّرت، من خيط العامل، بسببها.
 
         النصّ الخام يبقى في ``_thumb_failures`` لأنه ما في السجل، والشريط
@@ -3172,9 +3193,7 @@ class LibraryScreen(ScreenBase):
         # اسم الملف لا الاسم المعروض: التلميح يجب أن يدلّ على الملف الذي فشل،
         # وهذا ما يبحث عنه صاحبه على القرص وفي السجل.
         shown = (
-            failure_text("تجهيز المصغرة", error, Path(rel_path).name)
-            if error is not None
-            else raw
+            failure_text("تجهيز المصغرة", error, Path(rel_path).name) if error is not None else raw
         )
         self._queue_alerts_refresh()
         slot = self._card_slots.get(rel_path)
@@ -3365,9 +3384,7 @@ class LibraryScreen(ScreenBase):
                         on_click=lambda _event: self._add_by_path(field, error),
                         style=self._button_style(),
                     ),
-                    ft.TextButton(
-                        "إغلاق", on_click=lambda _event: self.page.pop_dialog()
-                    ),
+                    ft.TextButton("إغلاق", on_click=lambda _event: self.page.pop_dialog()),
                 ],
             )
         )
@@ -3380,9 +3397,7 @@ class LibraryScreen(ScreenBase):
             self.page.update()
             return
         paths = [
-            Path(part.strip().strip('"')).expanduser()
-            for part in raw.splitlines()
-            if part.strip()
+            Path(part.strip().strip('"')).expanduser() for part in raw.splitlines() if part.strip()
         ]
         missing = [path for path in paths if not path.exists()]
         if missing:
