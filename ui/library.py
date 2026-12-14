@@ -1540,7 +1540,7 @@ class LibraryScreen(ScreenBase):
     def _count_line(self) -> str:
         """سطر العدّ: يقول إنه عدّ ما عُرض لا عدّ ما في المكتبة."""
         scope = self._scope_label()
-        suffix = " · بدون المكرر" if self.hide_duplicates else ""
+        suffix = self._hidden_duplicates_suffix()
         if self.no_thumb_only:
             suffix += " · بلا مصغرة"
         if self.guessed_date_only:
@@ -1554,6 +1554,24 @@ class LibraryScreen(ScreenBase):
             f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
             f"{self._gone_files_note()}"
         )
+
+    def _hidden_duplicates_suffix(self) -> str:
+        """كم أخفى «إخفاء المكرر» برقم، لا «هناك المزيد».
+
+        «بدون المكرر» وحدها تقول إن تصفيةً تعمل ولا تقول ماذا أخذت. والفرق بين
+        عدّ ما طابق وعدّ ما عُرض هو المحجوب في هذا العرض بعينه (تصنيفاً وبحثاً)،
+        لا في المكتبة كلها.
+        """
+        if not self.hide_duplicates:
+            return ""
+        shown = self._total
+        matched = self.library.count_matching(self.active_category, self.query, None)
+        hidden = max(0, matched - shown)
+        if not hidden:
+            # لم يُخفَ شيء: لا سطر يقول «بدون المكرر» بلا رقم، فالقارئ يسأل
+            # «وكم أخفى؟». والفلتر نفسه ظاهر في شريطه.
+            return ""
+        return f" · بدون المكرر: {photo_count(hidden)}"
 
     def _gone_files_note(self) -> str:
         """كم بطاقة معروضة ملفها ليس على القرص: من البطاقات المرسومة وحدها.
