@@ -1,0 +1,80 @@
+"""كل نصّ عدّ في الواجهة يقول عن أي شيء يتكلّم، ولا يدّعي عن المكتبة ما ليس فيها.
+
+«14 صورة في «الكل»» تُقرأ «في مكتبتي 14 صورة». وهي عدّ لما اختير للعرض: فلتر
+مفتوح، أو «بلا مصغرة»، أو بحث. فالنصّ صار «المعروض في «الكل»: 14 صورة». وشارة
+التاريخ على البطاقة كانت تعرض تاريخاً بلا علامة، ومن يقرأه يحسبه تاريخ الصورة،
+وقد يكون وقت تعديل الملف.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image
+
+from core import DATE_SOURCE_EXIF, DATE_SOURCE_MTIME, DATE_SOURCE_NAME, Library
+from ui.labels import GUESSED_DATE_MARK, card_date
+
+
+class Entry:
+    """أقلّ ما تحتاجه شارة التاريخ: تاريخ ومصدره."""
+
+    def __init__(self, source, known: bool = True) -> None:
+        self.date = datetime(2026, 9, 1, 10, 10, 0)
+        self.time_known = known
+        self.date_source = source
+
+
+def test_a_guessed_date_is_marked_on_the_card_and_says_why() -> None:
+    for source in (None, DATE_SOURCE_MTIME):
+        shown, note = card_date(Entry(source))
+        assert shown.startswith(GUESSED_DATE_MARK), (source, shown)
+        assert "لا من الصورة" in note or "لا يُعرف" in note, note
+
+
+def test_a_known_date_is_shown_without_the_mark_and_says_where_it_came_from() -> None:
+    for source in (DATE_SOURCE_EXIF, DATE_SOURCE_NAME):
+        shown, note = card_date(Entry(source))
+        assert not shown.startswith(GUESSED_DATE_MARK), (source, shown)
+        assert "من" in note, note
+
+
+def test_the_count_line_says_what_it_counts(tmp_path: Path) -> None:
+    """النصّ نفسه: «المعروض في …» لا «N صورة في …»."""
+    from ui.library import LibraryScreen
+
+    source = tmp_path / "lib" / "Data" / "a" / "2026-09-01_101010.jpg"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 40), (10, 20, 30)).save(source)
+    library = Library(root=tmp_path / "lib", scan_now=True)
+
+    class CountText:
+        value = ""
+
+        def update(self) -> None:
+            pass
+
+    screen = object.__new__(LibraryScreen)
+    screen.library = library
+    screen.count_text = CountText()
+    screen.active_category = None
+    screen.query = ""
+    screen.hide_duplicates = False
+    screen.no_thumb_only = False
+    screen.guessed_date_only = False
+    screen._total = 1
+    screen._loaded = 1
+    screen._thumb_failures = {}
+    screen._missing_count_version = library.write_version
+    screen._exclude = []
+    try:
+        line = LibraryScreen._count_line(screen)
+        assert line.startswith("المعروض في"), line
+        assert "صورة" in line
+        screen.query = "قطة"
+        line = LibraryScreen._count_line(screen)
+        assert line.startswith("النتائج في"), line
+        assert "نتيجة" in line
+    finally:
+        library.close()

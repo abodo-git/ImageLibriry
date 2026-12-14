@@ -24,7 +24,6 @@ from core import (
     category_count,
     describe_io_error,
     event_count,
-    format_date_ltr,
     group_count,
     isolate_ltr,
     isolate_rtl,
@@ -44,7 +43,7 @@ from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
 from ui.colour_tool import ColourPickFlow, ColourToolView
 from ui.justified import AspectCache, JustifiedRow, pack_rows
-from ui.labels import photo_verb
+from ui.labels import card_date, photo_verb
 from ui.theme import (
     ACCENT,
     BORDER,
@@ -1347,6 +1346,18 @@ class LibraryScreen(ScreenBase):
         self.active_category = category
         self.show_library(restore=False)
 
+    def _count_line(self) -> str:
+        """سطر العدّ: يقول إنه عدّ ما عُرض لا عدّ ما في المكتبة."""
+        scope = self._scope_label()
+        suffix = " · بدون المكرر" if self.hide_duplicates else ""
+        if self.no_thumb_only:
+            suffix += " · بلا مصغرة"
+        if self.guessed_date_only:
+            suffix += " · تاريخ مخمَّن"
+        if self.query.strip():
+            return f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
+        return f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
+
     def _scope_label(self) -> str:
         if self.active_category is None:
             return "الكل"
@@ -1593,16 +1604,10 @@ class LibraryScreen(ScreenBase):
         self._loaded = len(page)
         self._fill_grid(page, append=False)
         self._sync_list_area()
-        scope = self._scope_label()
-        suffix = " · بدون المكرر" if self.hide_duplicates else ""
-        if self.no_thumb_only:
-            suffix += " · بلا مصغرة"
-        if self.guessed_date_only:
-            suffix += " · تاريخ مخمَّن"
-        if self.query.strip():
-            self.count_text.value = f"{result_count(self._total)} في «{scope}»{suffix}"
-        else:
-            self.count_text.value = f"{photo_count(self._total)} في «{scope}»{suffix}"
+        # النصّ يقول عن أي شيء يتكلّم: «14 صورة في «الكل»» تُقرأ «في مكتبتي 14
+        # صورة»، وهي كذب إن كان في المكتبة أكثر (فلتر مفتوح، أو صور بلا مصغرة).
+        # وهذا العدّ يعدّ ما اختير للعرض لا ما على القرص، فيُسمّى بذلك: المعروض.
+        self.count_text.value = self._count_line()
         self._refresh_sidebar()
         if update:
             self.list_area.update()
@@ -2783,11 +2788,12 @@ class LibraryScreen(ScreenBase):
                     padding=ft.Padding.symmetric(horizontal=10, vertical=5),
                     bgcolor="#0F172AB8",
                     content=ft.Text(
-                        format_date_ltr(entry.date, entry.time_known),
+                        card_date(entry)[0],
                         size=11,
                         color="#FFFFFF",
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
+                        tooltip=card_date(entry)[1],
                     ),
                 )
             )
@@ -2868,11 +2874,12 @@ class LibraryScreen(ScreenBase):
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
                                 ft.Text(
-                                    format_date_ltr(entry.date, entry.time_known),
+                                    card_date(entry)[0],
                                     size=11,
                                     color=MUTED,
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS,
+                                    tooltip=card_date(entry)[1],
                                 ),
                             ],
                             spacing=2,

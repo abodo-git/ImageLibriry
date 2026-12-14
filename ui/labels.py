@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core import file_count
+from core import date_source_note, file_count, format_date_ltr, is_guessed_date_source
 
 # جنس المعدود هو الذي يحدد صيغة الفعل قبله: «صورة» و«مجموعة» و«نتيجة» مؤنثة،
 # و«ملف» و«مجلد» مذكران. رسالة تكتب فعلها بيدها تخطئ في أحد الجنسين، فالفعل
@@ -94,3 +94,18 @@ def size_label(size: int) -> str:
     if size == 1:
         return "بايت واحد"
     return f"{size} بايت"
+
+
+# علامة التاريخ المخمَّن على البطاقة. البطاقة تعرض تاريخاً واحداً، ومن يقرأه
+# يحسبه تاريخ الصورة؛ وتاريخٌ جاء من وقت تعديل الملف أو من لا شيء ليس تاريخ
+# الصورة. العلامة تقول ذلك بلا كلمة طويلة، والتلميح يقول من أين جاء.
+GUESSED_DATE_MARK = "≈"
+
+
+def card_date(entry) -> tuple[str, str]:
+    """تاريخ البطاقة ونصّ تلميحه: مخمَّن يُعلَّم، ومعروف يُقال مصدره."""
+    shown = format_date_ltr(entry.date, entry.time_known)
+    source = getattr(entry, "date_source", None)
+    if is_guessed_date_source(source):
+        return f"{GUESSED_DATE_MARK} {shown}", date_source_note(source)
+    return shown, date_source_note(source)
