@@ -22,6 +22,7 @@ from core import (
     photo_count,
     progress_count,
     save_window_size,
+    spot_count,
     window_size,
 )
 from thumbs import ThumbWorker
@@ -62,6 +63,18 @@ def integrity_sentence(report) -> str:
     if report.clean:
         return f"الفهرس والقرص متفقان: {photo_count(report.rows)} بلا خلل."
     parts: list[str] = []
+    if getattr(report, "unreadable", None):
+        # يُقال أولاً: كل عدد بعده أقلّ من الحقيقة، والقارئ يجب أن يعرف ذلك
+        # قبل أن يقرأ الأعداد لا بعدها.
+        parts.append(
+            f"تعذّر فحص {spot_count(len(report.unreadable))} من المكتبة، فما فيه"
+            " لم يُفحص والأعداد التالية أقلّ من الحقيقة"
+        )
+    if getattr(report, "unchecked", None):
+        parts.append(
+            f"{photo_count(len(report.unchecked))} في الفهرس داخل موضع لم يُفحص،"
+            f" فلا يُقال إن ملفها غائب، أوّلها «{report.unchecked[0]}»"
+        )
     if report.missing:
         parts.append(
             f"{photo_count(len(report.missing))} في الفهرس بلا ملف،"

@@ -624,6 +624,13 @@ def file_count(count: int) -> str:
     )
 
 
+def spot_count(count: int) -> str:
+    """عدد مواضع المكتبة (مجلد أو ملف) التي لم تُفحص: موضع واحد، موضعان، 3 مواضع."""
+    return arabic_count(
+        count, one="موضع واحد", two="موضعان", few="مواضع", many="موضعاً"
+    )
+
+
 def event_count(count: int) -> str:
     """عدد أحداث الجلسة: حدث واحد، حدثان، 3 أحداث، 11 حدثاً."""
     return arabic_count(
@@ -1574,8 +1581,16 @@ class IntegrityReport:
     untracked: list[str] = field(default_factory=list)
     # صفوف في السلة لا ملف لها فيها: لا يمكن استرجاعها.
     missing_in_trash: list[str] = field(default_factory=list)
-    # مجلدات تعذّرت قراءتها، فما فيها لم يُقارَن ولم يُدّعَ عنه شيء.
+    # مجلدات اختفت من القرص بين المشي وقراءته: ما فيها لم يُقارَن.
     lost_folders: list[str] = field(default_factory=list)
+    # مجلدات وعناصر قائمة تعذّر فحصها (صلاحية أو عطل قرص): ما فيها لم يُنظر
+    # إليه أصلاً. وهذا ثالث ما يقوله التقرير، لا تفصيلاً في الاثنين الآخرين:
+    # تقرير وُجد ليقول الفرق بين الفهرس والقرص لا يجوز أن يسكت عن الأماكن
+    # التي لم ينظر إليها، لأن سكوته هناك يصير عدداً خاطئاً.
+    unreadable: list[str] = field(default_factory=list)
+    # صفوف في الفهرس داخل منطقة لم تُقرأ: لا يُقال إن ملفها غائب (لم يُنظر)
+    # ولا إنها سليمة (لم تُقَس).
+    unchecked: list[str] = field(default_factory=list)
     # صفوف سليمة بلا مصغرة على القرص: الشبكة تعرض مكانها فراغاً.
     no_thumbnail: list[str] = field(default_factory=list)
     # صفوف مصغرتها موجودة وبطاقتها غائبة: البطاقة تُبنى من المصغرة، فغيابها
@@ -1602,6 +1617,15 @@ class IntegrityReport:
     orphan_backups: list[str] = field(default_factory=list)
 
     @property
+    def partial(self) -> bool:
+        """هل الأعداد أقلّ من الحقيقة لأن مناطق لم تُقرأ؟
+
+        الأعداد في هذا التقرير تُبنى مما مشى عليه الفحص؛ ومنطقة لم تُقرأ
+        تجعل «3 في المجلد بلا صفّ» عدداً ناقصاً يقرأه المستخدم كأنه كامل.
+        """
+        return bool(self.unreadable or self.lost_folders or self.unchecked)
+
+    @property
     def clean(self) -> bool:
         """هل اتفق الاثنان؟ المجلدات التي تعذّرت قراءتها لا تُعدّ اتفاقاً."""
         return not (
@@ -1609,6 +1633,8 @@ class IntegrityReport:
             or self.untracked
             or self.missing_in_trash
             or self.lost_folders
+            or self.unreadable
+            or self.unchecked
             or self.no_thumbnail
             or self.no_card
             or self.stale_derived
@@ -2933,7 +2959,12 @@ class Library:
                 " thumb_stamp, rotate, angle, crop, content_hash FROM items"
                 " ORDER BY rel_path"
             ).fetchall()
-        on_disk = self._walk(report.lost_folders)
+        skipped_entries: list[str] = []
+        on_disk = self._walk(report.lost_folders, report.unreadable, skipped_entries)
+        # الموضع الذي لم يُفحص واحد في نظر التقرير، سواء كان مجلداً أو عنصراً:
+        # كلاهما يعني «لم أنظر هنا»، وكلاهما يجعل الأعداد أقلّ من الحقيقة.
+        report.unreadable.extend(skipped_entries)
+        skipped_areas = list(report.unreadable) + list(report.lost_folders)
         known: set[str] = set()
         for row in rows:
             rel_path = row["rel_path"]
@@ -2948,7 +2979,14 @@ class Library:
             elif status == "ok":
                 report.rows += 1
                 if rel_path not in on_disk:
-                    report.missing.append(rel_path)
+                    # داخل منطقة لم تُقرأ: لا يُقال «بلا ملف» ولا «سليم».
+                    if any(
+                        rel_path == area or rel_path.startswith(f"{area}/")
+                        for area in skipped_areas
+                    ):
+                        report.unchecked.append(rel_path)
+                    else:
+                        report.missing.append(rel_path)
                     continue
                 # المشتقات تُقاس بعد التأكد من الأصل: مصغرة صورة غائبة ليست
                 # مشكلة مصغرة.
