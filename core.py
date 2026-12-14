@@ -3887,6 +3887,8 @@ class Library:
             self.notices.append(report.trouble)
         report.lost_dirs = lost
         self.last_scan = report
+        # الفحص يضيف صفوفاً ويغيّر تواريخ: العدّ المخزَّن لم يبقَ صادقاً.
+        self._date_disagreements = None
 
         return report
 
@@ -4866,6 +4868,9 @@ class Library:
             time_known=1 if time_known else 0,
         )
         self.conn.commit()
+        # عدّ الخلاف المخزَّن صار قديماً: تاريخ تغيّر. تلميح يقول رقماً عن حال
+        # لم تبقَ أسوأ من رقم بطيء.
+        self._date_disagreements = None
 
     # -- التكرارات --------------------------------------------------------
 

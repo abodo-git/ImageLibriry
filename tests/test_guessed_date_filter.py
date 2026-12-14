@@ -186,3 +186,34 @@ def test_the_chip_tooltip_carries_both_numbers(tmp_path: Path) -> None:
         assert "لا خلاف يمكن قياسه" in note, note
     finally:
         library.close()
+
+
+def test_correcting_a_date_invalidates_the_stored_count(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """رقم مخزَّن عن حال لم تبقَ: تصحيح تاريخ يجب أن يُعيد العدّ.
+
+    بعد تصحيح أربعمئة تاريخ، تلميح يقول الرقم القديم يجعل المستخدم يظنّ
+    التصحيح لم يقع.
+    """
+    from datetime import datetime
+
+    library = make_library(tmp_path, ["name"])
+    try:
+        rel = "d/IMG_0001.jpg"
+        library.conn.execute(
+            "UPDATE items SET date = '2019-03-04 10:10:10', date_source = 'name'"
+            " WHERE rel_path = ?",
+            (rel,),
+        )
+        library.conn.commit()
+        monkeypatch.setattr(
+            core, "exif_taken_at", lambda path: datetime(2019, 3, 4, 20, 0)
+        )
+        assert library.count_date_disagreements() == (0, 1)
+
+        # تاريخ مختلف: صار خلافاً، والعدّ المخزَّن يجب ألّا يقول غير ذلك
+        library.set_date(library.entries[rel], datetime(2015, 1, 1), True)
+        assert library.count_date_disagreements() == (1, 1)
+    finally:
+        library.close()
