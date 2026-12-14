@@ -1747,6 +1747,10 @@ class ScanReport:
     # عناصر (ملفات أو مجلدات) تعذّر فحص وجودها أثناء السرد: ليست مفقودة، وما
     # تحتها لا يُعلَن مفقوداً، وتُسمّى على الشاشة.
     unreadable_entries: list[str] = field(default_factory=list)
+    # صور تغيّر محتواها فأُسقط قصّها وتدويرها وتسويتها: إعدادات كانت تصف
+    # الصورة السابقة. تُسمّى أولها، ويُقال العدد.
+    cleared_edits: int = 0
+    cleared_edits_name: str = ""
     # نص واحد يصف ما تُخطّي أثناء الفحص، أو "" إن لم يُتخطَّ شيء. يُعرض في
     # شريط التحذيرات وفي رسالة عابرة معاً، فمصدره واحد.
     trouble: str = ""
@@ -3785,7 +3789,8 @@ class Library:
         rows = {
             row["rel_path"]: row
             for row in self.conn.execute(
-                "SELECT rel_path, size, mtime, content_hash, status, thumb FROM items"
+                "SELECT rel_path, size, mtime, content_hash, status, thumb,"
+                " crop, rotate, angle FROM items"
             )
         }
 
@@ -3939,6 +3944,28 @@ class Library:
                     # المصغرة والبطاقة تصفان الصورة السابقة، لا هذه.
                     self._drop_thumbs(rel_path, entry)
                     report.invalidated += 1
+                    # والقص والتدوير والتسوية قياسات بكسل أُخذت على الصورة
+                    # السابقة: تُطبَّق على صورة أخرى فتُظهر منطقة لا تخصّها.
+                    # ولا سبيل للتمييز بين نسخة مصحّحة من الصورة نفسها وصورة
+                    # أخرى بالاسم نفسه، والقاعدة الواحدة الصادقة خير من قاعدة
+                    # تحاول التمييز بلا دليل. والقيمة تُقال، لا تُسقط صامتة.
+                    if row["crop"] or row["rotate"] or row["angle"]:
+                        report.cleared_edits += 1
+                        if not report.cleared_edits_name:
+                            report.cleared_edits_name = Path(rel_path).name
+                        self.conn.execute(
+                            "UPDATE items SET crop = NULL, rotate = 0, angle = 0"
+                            " WHERE rel_path = ?",
+                            (rel_path,),
+                        )
+                        if entry is not None:
+                            entry.crop = None
+                            entry.rotate = 0
+                            entry.angle = 0
+                        self.conn.execute(
+                            "DELETE FROM thumb_failures WHERE rel_path = ?",
+                            (rel_path,),
+                        )
             elif row["status"] == "missing":
                 self.conn.execute(
                     "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
@@ -4033,6 +4060,16 @@ class Library:
                 f"اختفى {file_count(report.vanished)} بين سرده وقراءته فتُخطّي،"
                 " ولم يُضف إلى المكتبة. أعد الفحص ليجده إن عاد."
             )
+        if report.cleared_edits:
+            line = (
+                f"تغيّر محتوى {photo_count(report.cleared_edits)}، فأُسقط قصّها"
+                " وتدويرها وتسويتها: كانت إعدادات تصف الصورة السابقة، ولو"
+                " طُبّقت على الصورة الجديدة لأظهرت منطقة لا تخصّها. أوّلها:\n"
+                "\u2066"
+                + report.cleared_edits_name
+                + "\u2069 أعد القص إن أردته."
+            )
+            report.trouble = (report.trouble + "\n" + line).strip()
         if blocked_by_trash:
             line = (
                 f"{file_count(len(blocked_by_trash))} في مجلد المكتبة مسارها محجوز"
