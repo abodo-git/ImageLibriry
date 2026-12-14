@@ -212,8 +212,10 @@ def test_correcting_a_date_invalidates_the_stored_count(
         )
         assert library.count_date_disagreements() == (0, 1)
 
-        # تاريخ مختلف: صار خلافاً، والعدّ المخزَّن يجب ألّا يقول غير ذلك
-        library.set_date(library.entries[rel], datetime(2015, 1, 1), True)
+        # تاريخ مختلف: صار خلافاً، والعدّ المخزَّن يجب ألّا يقول غير ذلك.
+        # والمصدر ``name`` صريحاً: الافتراضي صار ``user``، والمكتوب بيد
+        # صاحبه لا يُعدّ خلافاً بين الاسم والصورة (test_date_source_readers).
+        library.set_date(library.entries[rel], datetime(2015, 1, 1), True, "name")
         assert library.count_date_disagreements() == (1, 1)
     finally:
         library.close()

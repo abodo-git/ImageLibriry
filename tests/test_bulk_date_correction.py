@@ -91,11 +91,13 @@ def test_one_failure_is_named_and_the_rest_continue(tmp_path: Path, monkeypatch)
         for entry in library.all_entries():
             real(library, entry, datetime(2001, 1, 1), True)
 
-        def failing(self, entry, date, time_known=True) -> None:
+        # التوقيع يحمل المصدر أيضاً: ``set_date`` صار يكتب من أين جاء
+        # التاريخ، والمقلّد الذي لا يعرف الوسيط الرابع يُسقط النداء كله.
+        def failing(self, entry, date, time_known=True, source="user") -> None:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise OSError(28, "No space left on device")
-            real(self, entry, date, time_known)
+            real(self, entry, date, time_known, source)
 
         monkeypatch.setattr(Library, "set_date", failing)
         report = library.correct_dates(list(library.all_entries()), from_name=True)

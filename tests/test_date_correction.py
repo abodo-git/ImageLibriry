@@ -213,15 +213,20 @@ def test_the_two_controls_do_not_overwrite_each_other(tmp_path: Path) -> None:
         row = library.row(rel_path)
         assert row is not None
         assert row["date"] == "2001-02-03 04:05:00"
-        assert row["date_source"] == "name", (
+        # الرسالة هنا كانت تقول «لم يُنسب إلى يده» والشرط يثبّت «name»:
+        # تناقضٌ في الاختبار نفسه، والشرط هو الذي كان خطأ.
+        assert row["date_source"] == "user", (
             "تاريخ كتبه صاحب الصورة لم يُنسب إلى يده"
         )
 
-        # ولمس الزرّ هو الذي يعيده إلى تاريخ الاسم
+        # ولمس الزرّ هو الذي يعيده إلى تاريخ الاسم، ومصدره معه
         library.reread_date(library.entries[rel_path])
         row = library.row(rel_path)
         assert row is not None
         assert row["date"] == "2026-05-01 10:10:10"
+        assert row["date_source"] == "name", (
+            "تاريخ قُرئ من الاسم نُسب إلى يد صاحبه"
+        )
     finally:
         library.close()
 

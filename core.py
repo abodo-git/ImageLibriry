@@ -1071,12 +1071,33 @@ DATE_SOURCE_META = "backfill_date_source"
 # المصادر التي تجعل التاريخ مخمَّناً: وقت تعديل الملف (تاريخ النسخ)، أو صفّ
 # رُحّل من قبل أن يُسجَّل مصدره. القاعدة واحدة، يقرأها الاستعلام واللوحة معاً،
 # فلا تقول الشريحة «مخمَّن» عن صفّ تقول اللوحة إنه معروف.
+DATE_SOURCE_USER = "user"
+# كل مصدر يكتبه التطبيق في العمود. مصدر جديد يُضاف هنا أولاً، وإلا سقط في
+# الفرع الأخير من كل قارئ يقرأ العمود وأخبر عن تاريخه بشيء غير صحيح.
+# وtests/test_date_source_readers.py يمنع مقارنة بمصدر لا يعرفه هذا الثابت.
+KNOWN_DATE_SOURCES: tuple[str, ...] = ("name", "exif", "mtime", DATE_SOURCE_USER)
 GUESSED_DATE_SOURCES: tuple[str | None, ...] = (None, "mtime")
+UNKNOWN_DATE_SOURCE_NOTE = "لا يُعرف من أين جاء التاريخ الحالي."
 
 
 def is_guessed_date_source(source: str | None) -> bool:
     """هل هذا التاريخ مخمَّن (لا نعرف من أين جاء أو جاء من وقت النسخ)؟"""
     return source in GUESSED_DATE_SOURCES
+
+
+def date_source_note(source: str | None) -> str:
+    """جملة «من أين جاء التاريخ الحالي» في نافذة التصحيح، لكل مصدر معروف.
+
+    الجملة هنا لا في الواجهة: مصدر جديد بلا جملة كان يظهر «لا يُعرف» وهو
+    معروف، فيُكذّب التطبيق صاحبه في شيء يعرفه عن نفسه.
+    """
+    notes = {
+        "name": "التاريخ الحالي من اسم الملف.",
+        "exif": "التاريخ الحالي من بيانات الصورة نفسها.",
+        "mtime": "التاريخ الحالي من وقت تعديل الملف، لا من الصورة.",
+        DATE_SOURCE_USER: "التاريخ الحالي كتبته أنت، لا قرأه البرنامج.",
+    }
+    return notes.get(source or "", UNKNOWN_DATE_SOURCE_NOTE)
 FOLDER_META = "backfill_folder"
 COLOUR_GRIDS = (4, 8, 12)
 # البصمة تُقرأ من المصغرة لا من الأصل: المصغرة هي ما يراه المستخدم،
@@ -4327,7 +4348,11 @@ class Library:
             ):
                 report.unchanged += 1
                 return
-            self.set_date(entry, wanted, known)
+            # من الاسم ليس تاريخاً كتبه بيده: المصدر يبقى الاسم. والمكتوب
+            # بيده يُنسب إليه، وإلا صار التطبيق يقول له إن تاريخه من غيره.
+            self.set_date(
+                entry, wanted, known, "name" if from_name else DATE_SOURCE_USER
+            )
             report.changed += 1
             report.done.append(entry)
 
@@ -4346,9 +4371,12 @@ class Library:
                 parsed, time_known = datetime.fromtimestamp(entry.path.stat().st_mtime), True
             except OSError:
                 parsed, time_known = entry.date, entry.time_known
+            # السقوط إلى وقت الملف يبقى وقتَ الملف في العمود أيضاً.
+            source = "mtime"
         else:
             parsed, time_known = parts
-        self.set_date(entry, parsed, time_known)
+            source = "name"
+        self.set_date(entry, parsed, time_known, source)
         return parsed
 
     def _clean_category(self, name: str) -> str:
@@ -4856,16 +4884,32 @@ class Library:
         entry.name = clean_name
         self._stored(entry).name = clean_name
 
-    def set_date(self, entry: Entry, date: datetime, time_known: bool = True) -> None:
+    def set_date(
+        self,
+        entry: Entry,
+        date: datetime,
+        time_known: bool = True,
+        source: str = DATE_SOURCE_USER,
+    ) -> None:
+        """يضبط تاريخ صورة، ويكتب معه من أين جاء.
+
+        الافتراضي ``user``: كل نداء من الواجهة هو تاريخ كتبه صاحب المكتبة
+        بيده. ومن يقرأ التاريخ من مصدر - الاسم أو بيانات الصورة أو وقت
+        الملف - يمرّر مصدره صريحاً، وإلا نُسب إلى يده ما لم يكتبه، وبقي
+        تاريخه في «تاريخ مخمَّن» إلى الأبد.
+        """
         entry.date = date
         entry.time_known = time_known
+        entry.date_source = source
         stored = self._stored(entry)
         stored.date = date
         stored.time_known = time_known
+        stored.date_source = source
         self._touch(
             entry.rel_path,
             date=date.isoformat(sep=" "),
             time_known=1 if time_known else 0,
+            date_source=source,
         )
         self.conn.commit()
         # عدّ الخلاف المخزَّن صار قديماً: تاريخ تغيّر. تلميح يقول رقماً عن حال

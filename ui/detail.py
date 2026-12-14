@@ -793,11 +793,8 @@ class DetailScreen(ZoomPane, ScreenBase):
             hint_text="2026-05-01 أو 2026-05-01 10:10",
             border=self._input_border(),
         )
-        source_note = {
-            "name": "التاريخ الحالي من اسم الملف.",
-            "exif": "التاريخ الحالي من بيانات الصورة نفسها.",
-            "mtime": "التاريخ الحالي من وقت تعديل الملف، لا من الصورة.",
-        }.get(entry.date_source or "", "لا يُعرف من أين جاء التاريخ الحالي.")
+        # الجملة من core: مصدر جديد بلا جملة كان يظهر «لا يُعرف» وهو معروف.
+        source_note = core.date_source_note(entry.date_source)
 
         def save(_event) -> None:
             parts = parse_date_input(field.value or "")
