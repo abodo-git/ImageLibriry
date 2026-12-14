@@ -1358,11 +1358,33 @@ class LibraryScreen(ScreenBase):
         return self.library.paths_without_thumbnail()
 
     def _retry_missing_thumbs(self, _event=None) -> None:
-        """الطريق إلى خارج الفلتر: مصغرة مفقودة أو مسجّلة فشلاً تُصنع الآن."""
+        """الطريق إلى خارج الفلتر: مصغرة مفقودة أو مسجّلة فشلاً تُصنع الآن.
+
+        ما يُنهي الحلقة: دفعة لا تُنتج مصغرة واحدة، لا «حتى لا تبقى صورة
+        ناقصة». والفرق ليس لفظياً - الدفعة التي لا تُنتج شيئاً تعني أن كل ما
+        فيها إما سُجّل فشلاً دائماً (فخرج من ``next_missing_thumbs``) وإما
+        تعذّر تعذّراً عابراً (فلا يُسجَّل، ويُعاد في الطابور بمهلته). وصورة
+        تالفة دائماً تُسجَّل فشلاً في أول محاولة، فتخرج من القائمة، فتنتهي
+        الحلقة بدل أن تدور عليها.
+
+        والحدّ الأعلى صريح: كل دورة تنجح فيها صورة تُخرجها من القائمة، فعدد
+        الدورات لا يتجاوز عدد الصور الناقصة في البداية، ولو نجحت واحدة في كل
+        دورة. والدورة التي تفشل كلها تنتهي بالشرط الأول.
+
+        والفشل هنا كان يُسقط الإجراء كله: قفل فهرس في أثناء تسجيل فشل يخرج من
+        هذه الدالة، فلا تُقال الكلمة ولا يُحدَّث العرض. صار يُقال ويُوقَف.
+        """
         self.library.clear_thumb_failures()
         made = 0
-        while True:
-            step = self.library.fill_missing_thumbs(50, include_vanished=True)
+        planned = len(self.library.paths_without_thumbnail())
+        rounds = 0
+        while rounds <= planned:
+            rounds += 1
+            try:
+                step = self.library.fill_missing_thumbs(50, include_vanished=True)
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب لا يُبتلع
+                self._error(failure_text("إعادة صنع المصغرات", exc))
+                break
             if not step:
                 break
             made += step

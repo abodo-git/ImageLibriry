@@ -4598,6 +4598,11 @@ class Library:
         ``delete_file=False`` يضع قبراً (status='hidden') ويترك الملف كما هو،
         فلا يعيده الفحص التالي إلى المكتبة. ``delete_file=True`` يحذف الملف
         الأصلي أيضاً.
+
+        تحذير لمن يوصل زراً بهذا المسار: ليس له مستدعٍ في التطبيق اليوم،
+        تقيسه الاختبارات وحدها، وحلقة حذف المعايناته في ``_delete_previews``
+        غير محروسة (بلا try). من يصل به زراً يرث الحلقة بلا تاريخها: فشل حذف
+        معاينة واحدة يُسقط الإزالة كلها. المسار المحروس اليوم هو ``trash``.
         """
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
@@ -4620,7 +4625,12 @@ class Library:
         self._save_groups()
 
     def forget(self, entry: Entry) -> None:
-        """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط."""
+        """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط.
+
+        تحذير كالذي في ``remove``: لا مستدعٍ له في التطبيق اليوم، وحلقة
+        ``_delete_previews`` التي يمرّ بها غير محروسة. من يصل به زراً يرث
+        الحلقة بلا تاريخها.
+        """
         for group in list(self.duplicate_groups):
             if entry.rel_path in group:
                 group.remove(entry.rel_path)
