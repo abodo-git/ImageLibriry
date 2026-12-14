@@ -1541,10 +1541,14 @@ class LibraryScreen(ScreenBase):
         """سطر العدّ: يقول إنه عدّ ما عُرض لا عدّ ما في المكتبة."""
         scope = self._scope_label()
         suffix = self._hidden_duplicates_suffix()
+        # كل تصفية على هذا السطر برقمها. والرقم هو عدد المعروض نفسه حين تكون
+        # التصفية مفعّلة: العرض **هو** تلك المجموعة، ورقم يخالف المعروض يكون
+        # ادّعاءً عن صور لا تُرى. وكانت هاتان بلا رقم بينما «بدون المكرر» برقم:
+        # ثلاثة توكنات على سطر واحد، اثنان برقم وواحد لا، وهو عيب في السطر.
         if self.no_thumb_only:
-            suffix += " · بلا مصغرة"
+            suffix += f" · بلا مصغرة: {photo_count(self._total)}"
         if self.guessed_date_only:
-            suffix += " · تاريخ مخمَّن"
+            suffix += f" · تاريخ مخمَّن: {photo_count(self._total)}"
         if self.query.strip():
             return (
                 f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
