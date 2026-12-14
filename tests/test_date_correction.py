@@ -79,19 +79,23 @@ def date_lines(app) -> dict[str, bool]:
             found["name"] = bool(control.visible)
         elif control.value.startswith("هذا التاريخ من وقت تعديل الملف"):
             found["mtime"] = bool(control.visible)
+        elif control.value.startswith("لا يُعرف من أين جاء هذا التاريخ"):
+            found["unknown"] = bool(control.visible)
     return found
 
 
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("name", {"name": True, "mtime": False}),
-        ("exif", {"name": False, "mtime": False}),
-        ("mtime", {"name": False, "mtime": True}),
+        ("name", {"name": True, "mtime": False, "unknown": False}),
+        ("exif", {"name": False, "mtime": False, "unknown": False}),
+        ("mtime", {"name": False, "mtime": True, "unknown": False}),
+        # صفّ رُحّل من قبل أن يُسجَّل المصدر: الصمت كان يُقرأ «سليم»
+        (None, {"name": False, "mtime": False, "unknown": True}),
     ],
 )
 def test_the_panel_says_where_the_date_came_from(
-    tmp_path: Path, source: str, expected: dict[str, bool]
+    tmp_path: Path, source: str | None, expected: dict[str, bool]
 ) -> None:
     library = make_library(tmp_path)
     try:

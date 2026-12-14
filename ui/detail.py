@@ -182,6 +182,16 @@ class DetailScreen(ZoomPane, ScreenBase):
                                         color=MUTED,
                                         visible=entry.date_source == "name",
                                     ),
+                                    # صفّ رُحّل من قبل أن يُسجَّل المصدر: لا
+                                    # يُعرف من أين جاء تاريخه. والصمت هنا كان
+                                    # يُقرأ «سليم»، وهو آخر ما هو عليه.
+                                    ft.Text(
+                                        "لا يُعرف من أين جاء هذا التاريخ،"
+                                        " فتحقّق منه قبل أن تعتمد عليه",
+                                        size=11,
+                                        color=MUTED,
+                                        visible=not entry.date_source,
+                                    ),
                                     ft.TextButton(
                                         "صحّح التاريخ",
                                         icon=ft.Icons.EVENT_OUTLINED,
