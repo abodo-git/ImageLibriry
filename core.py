@@ -4835,15 +4835,18 @@ class Library:
         if not entry.path.exists():
             return None
 
-        output = self.thumbnail_path_for(entry.rel_path)
         written = False
         for _attempt in range(3):
+            # الصفّ قد يكون اختفى في أثناء الطابور: نُقلت الصورة أو ذهبت إلى
+            # السلة. لا يُكتب ملف لمسار لا صفّ له، ولا تُسجَّل بصمة عليه.
+            row = self.row(entry.rel_path)
+            if row is None:
+                return None
             # البصمة تُقرأ قبل البناء: هي وصف الإعدادات التي ستُبنى بها هذه
             # البكسلات. قراءتها بعد الكتابة كانت تسجّل إعداداتٍ غيّرها المستخدم
             # في أثناء البناء، فتُعرض مصغرة قصٍّ قديم كأنها الحالية، ولا شيء
             # يعيد بناءها لأن الصفّ يقول إنها حديثة.
-            row = self.row(entry.rel_path)
-            stamp = self._thumb_stamp(row) if row is not None else None
+            stamp = self._thumb_stamp(row)
             with open_photo(entry.path) as handle, Image.open(handle) as image:
                 # draft يجعل libjpeg يفكّ ترميز JPEG بمقاس أصغر مباشرةً (1/2 أو 1/4)
                 # بدل فك 12 ميجابكسل كاملة لصنع مصغرة 600 بكسل. لا أثر له على غير JPEG.
@@ -4887,6 +4890,11 @@ class Library:
 
             row = self.row(entry.rel_path)
             current = self._thumb_stamp(row) if row is not None else None
+            # الاسم يُحسب الآن لا قبل البناء: صورة نُقلت إلى تصنيف آخر في
+            # أثناء البناء صار لها اسم مصغرة آخر، وكتابتها بالاسم القديم كانت
+            # تترك الملف في مكان وتضع الصفّ يشير إليه من مسار آخر - ملف يهبط
+            # حيث لا ينتظره أحد.
+            output = self.thumbnail_path_for(entry.rel_path)
             if stamp is not None and current != stamp:
                 # الإعدادات تغيّرت في أثناء البناء: ما في اليد لا يصف الصفّ
                 # الآن. إن كان صاحب التغيير قد كتب مصغرته فهي الصحيحة وتُعاد
@@ -4903,6 +4911,7 @@ class Library:
         if not written:  # pragma: no cover - تغيّرت الإعدادات في كل محاولة
             # لا تُترك الصورة بلا مصغرة أبداً: تُكتب البكسلات ببصمتها هي،
             # فيبقى الصفّ صادقاً ولو أنها لم تطابق الإعدادات الحالية.
+            output = self.thumbnail_path_for(entry.rel_path)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(data)
             thumb_stamp = self._record_thumb_stamp(entry, stamp)
@@ -5390,6 +5399,9 @@ class Library:
             try:
                 if self.ensure_thumbnail(entry) is not None:
                     made += 1
+                elif self.row(entry.rel_path) is None:
+                    # اختفت في أثناء الدفعة: ليست فشلاً، ولا سجل لها.
+                    continue
                 else:
                     self.record_thumb_failure(entry.rel_path, "لم تُصنع المصغرة")
             except (OSError, ValueError) as exc:

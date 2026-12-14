@@ -161,6 +161,10 @@ class ThumbWorker:
                     continue
                 try:
                     if self.library.ensure_thumbnail(entry) is None:
+                        if self.entry_for(rel_path) is None:
+                            # الصورة لم تعد في المكتبة: نُقلت أو ذُهب بها إلى
+                            # السلة في أثناء البناء. ليست فشلاً، فلا تُسجَّل.
+                            continue
                         self._report_failure(rel_path, None, "لم تُصنع المصغرة")
                     else:
                         if self.fit_wanted:
