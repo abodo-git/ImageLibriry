@@ -19,7 +19,9 @@ def test_rewriting_a_row_keeps_rotate_angle_crop_and_the_added_date(
 ) -> None:
     library = Library(root=tmp_path, scan_now=False)
     try:
-        library._insert_entry("c/صورة.jpg", "صورة.jpg", datetime(2026, 1, 2, 3, 4, 5))
+        library._insert_entry(
+            "c/صورة.jpg", "صورة.jpg", datetime(2026, 1, 2, 3, 4, 5), date_source="name"
+        )
         library.conn.execute(
             "UPDATE items SET rotate = 1, angle = 2.5, crop = ?,"
             " added_at = '2026-01-01 00:00:00' WHERE rel_path = ?",
@@ -28,7 +30,11 @@ def test_rewriting_a_row_keeps_rotate_angle_crop_and_the_added_date(
         library.conn.commit()
 
         library._insert_entry(
-            "c/صورة.jpg", "اسم جديد.jpg", datetime(2026, 5, 5, 5, 5, 5), size=1234
+            "c/صورة.jpg",
+            "اسم جديد.jpg",
+            datetime(2026, 5, 5, 5, 5, 5),
+            size=1234,
+            date_source="name",
         )
 
         row = library.row("c/صورة.jpg")
@@ -48,13 +54,15 @@ def test_the_search_index_sees_the_new_name_after_rewriting(tmp_path: Path) -> N
     """المشغّل يعمل على UPDATE: اسم جديد يُبحث عنه، والقديم لا يطابق."""
     library = Library(root=tmp_path, scan_now=False)
     try:
-        library._insert_entry("c/صورة.jpg", "قديم.jpg", datetime(2026, 1, 2, 3, 4, 5))
+        library._insert_entry(
+            "c/صورة.jpg", "قديم.jpg", datetime(2026, 1, 2, 3, 4, 5), date_source="name"
+        )
         library.conn.commit()
         library.ensure_search_index()
         assert library.filtered_paths(None, "قديم") == ["c/صورة.jpg"]
 
         library._insert_entry(
-            "c/صورة.jpg", "بديل.jpg", datetime(2026, 1, 2, 3, 4, 5)
+            "c/صورة.jpg", "بديل.jpg", datetime(2026, 1, 2, 3, 4, 5), date_source="name"
         )
         library.conn.commit()
 

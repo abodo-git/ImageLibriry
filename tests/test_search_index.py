@@ -146,11 +146,15 @@ def test_replacing_a_row_leaves_no_stale_index_entry(library: Library) -> None:
     لاحقاً صورة أخرى لا تحتوي النص.
     """
     library.ensure_search_index()
-    library._insert_entry("c/مستبدل.jpg", "قديم-جدا.jpg", datetime(2026, 6, 1))
+    library._insert_entry(
+        "c/مستبدل.jpg", "قديم-جدا.jpg", datetime(2026, 6, 1), date_source="name"
+    )
     library.conn.commit()
     assert library.filtered_paths(None, "قديم") == ["c/مستبدل.jpg"]
 
-    library._insert_entry("c/مستبدل.jpg", "بديل-تماما.jpg", datetime(2026, 6, 2))
+    library._insert_entry(
+        "c/مستبدل.jpg", "بديل-تماما.jpg", datetime(2026, 6, 2), date_source="name"
+    )
     library.conn.commit()
     assert library.filtered_paths(None, "بديل") == ["c/مستبدل.jpg"]
     assert library.filtered_paths(None, "قديم") == []

@@ -181,6 +181,7 @@ def test_a_rescan_does_not_throw_the_signatures_away(tmp_path: Path) -> None:
             "d/2026-09-01_101010.jpg",
             photo.stem,
             __import__("datetime").datetime(2026, 9, 1, 10, 10, 10),
+            date_source="name",
         )
         library.conn.commit()
         assert library.colour_of("d/2026-09-01_101010.jpg") == before

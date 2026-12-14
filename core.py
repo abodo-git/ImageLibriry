@@ -3289,7 +3289,9 @@ class Library:
         status: str = "ok",
         time_known: bool = True,
         colour: bytes | None = None,
-        date_source: str | None = "name",
+        # بلا افتراضي عمداً: من يُدخل صفاً يعرف من أين جاء تاريخه. الاسم
+        # الافتراضي كان يُنسب إلى الاسم تاريخاً لم يُقرأ منه (32cc6e5).
+        date_source: str | None,
     ) -> None:
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         # الصف القائم يُحدَّث ولا يُمحى: INSERT OR REPLACE يحذف الصف ويكتب آخر
@@ -4315,6 +4317,9 @@ class Library:
                 size=size,
                 mtime=mtime,
                 time_known=time_known,
+                # الاسم يُكتب من هذا التاريخ نفسه (stem فوق)، فالمصدر name
+                # صادق: الاسم يحمله.
+                date_source="name",
             )
             self.conn.commit()
             entry = Entry(
