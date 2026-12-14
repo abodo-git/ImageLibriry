@@ -106,6 +106,46 @@ def test_a_locked_thumbnail_is_retried_not_recorded(tmp_path: Path) -> None:
         library.close()
 
 
+def test_the_yield_is_a_turn_given_away_not_a_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """مهلة صغيرة بعد كل دفع، وليست إعادة: الصفوف كلها تُملأ ولا يُعاد شيء.
+
+    القياس: كل دفع يُتبَع بمهلة ``COLOUR_COMMIT_YIELD`` - ترك الدور لكاتب آخر،
+    لا انتظار نتيجة. ولذلك لا تُعاد صورة بسببها، ولا تُسجَّل. ولو صارت المهلة
+    ثوانٍ لصار حساب مكتبة فيها آلاف الصور انتظاراً لا حساباً.
+    """
+    library = make_library(tmp_path, 20)
+    library.conn.execute("UPDATE items SET colour = NULL")
+    library.conn.commit()
+
+    sleeps: list[float] = []
+    real_sleep = time.sleep
+
+    def counted(seconds: float) -> None:
+        sleeps.append(seconds)
+        real_sleep(0)
+
+    # خمسة صفوف لكل دفع: أربعة دفعات لعشرين صورة
+    monkeypatch.setattr(core, "COLOUR_COMMIT_ROWS", 5)
+    monkeypatch.setattr(core.time, "sleep", counted)
+    try:
+        filled = library.fill_missing_colours()
+    finally:
+        monkeypatch.undo()
+
+    assert filled == 20, "الدفعات تخلّفت عن صفوفها"
+    assert library.conn.execute(
+        "SELECT count(*) FROM items WHERE colour IS NULL"
+    ).fetchone()[0] == 0
+    assert sleeps, "لا مهلة بعد الدفع: الكاتب الآخر لا يجد دوره"
+    assert all(seconds == core.COLOUR_COMMIT_YIELD for seconds in sleeps), sleeps
+    assert len(sleeps) == 4, f"مهلة لكل دفع: {len(sleeps)} لأربعة دفعات"
+    # المهلة جزء من الفاصل الذي يُدفع عنده، لا تأخيراً بين الصور
+    assert core.COLOUR_COMMIT_YIELD < core.COLOUR_COMMIT_SECONDS
+    library.close()
+
+
 def test_the_bar_says_how_much_of_the_backfill_is_left(tmp_path: Path) -> None:
     """دقائق من القراءة لا تمرّ بلا كلمة: سطر يقول الباقي، ويزول عند الانتهاء."""
     library = make_library(tmp_path, 2)

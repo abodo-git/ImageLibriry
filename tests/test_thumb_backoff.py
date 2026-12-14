@@ -65,6 +65,42 @@ def test_a_locked_index_is_retried_with_a_delay_not_in_a_spin(tmp_path: Path) ->
         library.close()
 
 
+def test_the_retry_table_is_the_process_and_the_delay_is_short(
+    tmp_path: Path,
+) -> None:
+    """جدول الإعادة في الذاكرة وحدها، ومهلته جزء من ثانية لا ثوانٍ.
+
+    الأمران مقصودان لا عارضان، ويُكتبان هنا لأن توحيد سياسة الإعادة قد يغيّرهما
+    بلا أن يسقط اختبار: المهلة الطويلة تُبقي صورة بلا مصغرة ثانية كاملة لكل
+    محاولة على مكتبة فيها آلاف؛ والجدول غير المحفوظ يعني أن إعادة تشغيل تُنسى
+    الإعادة - والصورة لا تضيع: لم تُسجَّل فشلاً، فالفحص التالي يعيدها.
+    """
+    library = make_library(tmp_path, count=1)
+    entry = library.all_entries()[0]
+    worker = ThumbWorker(library)
+    try:
+        assert 0 < worker.retry_delay <= 1.0, (
+            f"مهلة إعادة {worker.retry_delay} ثانية: تأخير لا مهلة"
+        )
+        worker._report_failure(entry.rel_path, "database is locked")
+        assert entry.rel_path in worker._retry, "لم تُجدول إعادة"
+        due = worker._retry[entry.rel_path]
+        wait = due - time.monotonic()
+        assert 0 < wait <= worker.retry_delay, f"إعادة بعد {wait:.2f} ثانية"
+
+        # عامل جديد على المكتبة نفسها لا يعرف الإعادة المنتظرة: الجدول في
+        # الذاكرة، لا في الفهرس - والصورة ليست فاشلة، فالفحص التالي يعيدها.
+        fresh = ThumbWorker(library)
+        try:
+            assert fresh._retry == {}
+            assert library.count_thumb_failures() == 0, "قفل مؤقت سُجّل فشلاً دائماً"
+        finally:
+            fresh.stop()
+    finally:
+        worker.stop()
+        library.close()
+
+
 def test_the_retry_lands_once_the_index_is_free_again(tmp_path: Path) -> None:
     """المهلة لا تُلغي الإعادة: بعد أن يهدأ الفهرس تُصنع المصغرة."""
     library = make_library(tmp_path, count=1)
