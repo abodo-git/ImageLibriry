@@ -3845,23 +3845,34 @@ class Library:
                 if adopted is not None:
                     # نفس المحتوى ظهر بمسار جديد: ننقله بالسجل القديم
                     # فنحتفظ بالاسم والتاريخ والقص ومجموعة التكرار.
-                    self.conn.execute(
-                        "UPDATE items SET rel_path = ?, folder = ?, size = ?,"
-                        " mtime = ?, status = 'ok', updated_at = ?"
-                        " WHERE rel_path = ?",
-                        (
-                            rel_path,
-                            folder_of(rel_path),
-                            stat.st_size,
-                            stat.st_mtime,
-                            now,
-                            adopted,
-                        ),
-                    )
-                    self.conn.execute(
-                        "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
-                        (rel_path, adopted),
-                    )
+                    with self.conn:
+                        self.conn.execute(
+                            "UPDATE items SET rel_path = ?, folder = ?, size = ?,"
+                            " mtime = ?, status = 'ok', updated_at = ?"
+                            " WHERE rel_path = ?",
+                            (
+                                rel_path,
+                                folder_of(rel_path),
+                                stat.st_size,
+                                stat.st_mtime,
+                                now,
+                                adopted,
+                            ),
+                        )
+                        self.conn.execute(
+                            "UPDATE duplicate_members SET rel_path = ?"
+                            " WHERE rel_path = ?",
+                            (rel_path, adopted),
+                        )
+                        # وسجلّا الفشل مفتاحهما المسار: يتبعان الصورة، وإلا
+                        # بقيا على مسار صار حرّاً وحُرِم ساكنه الجديد من
+                        # مصغرته (قيس: نُقل الملف من Explorer، فبقي السجلّ
+                        # على المسار القديم).
+                        self._carry_failure_records(adopted, rel_path)
+                    # والمفتاح القديم لا يبقى في الذاكرة: كان يبقى كائناً
+                    # بلا صفّ في الخريطة، فمن يقرأ الخريطة يجد صورة في مسار
+                    # لا صفّ له (قيس: بعد النقل كان في الذاكرة مفتاحان).
+                    dict.pop(self.entries, adopted, None)
                     row = self.row(rel_path)
                     if row is not None:
                         dict.__setitem__(
