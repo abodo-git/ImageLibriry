@@ -1456,14 +1456,21 @@ class LibraryScreen(ScreenBase):
 
             def done() -> None:
                 self._missing_busy = False
-                if paths is not None:
-                    self._missing_count = len(paths)
-                    self._missing_count_version = version
-                    chip = getattr(self, "_no_thumb_chip", None)
-                    if chip is not None:
-                        with contextlib.suppress(Exception):
-                            chip.label = self._no_thumb_label()
-                            chip.update()
+                if paths is None:
+                    return
+                changed = self._missing_count != len(paths)
+                self._missing_count = len(paths)
+                self._missing_count_version = version
+                chip = getattr(self, "_no_thumb_chip", None)
+                if chip is not None:
+                    with contextlib.suppress(Exception):
+                        chip.label = self._no_thumb_label()
+                        chip.update()
+                # والفلتر مفتوح: القائمة نفسها تغيّرت، فلا يكفي العدد. النسخة
+                # كُتبت فوق، فرسم القائمة لا يطلب حساباً جديداً (لا دورة).
+                if changed and self.no_thumb_only:
+                    with contextlib.suppress(Exception):
+                        self._refresh_list(keep_position=True)
 
             self.on_ui_thread(done)
 

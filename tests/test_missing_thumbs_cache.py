@@ -210,3 +210,35 @@ def test_a_write_makes_the_label_follow_after_one_repaint(tmp_path: Path) -> Non
         )
     finally:
         library.close()
+
+
+def test_the_open_filter_follows_the_count(tmp_path: Path) -> None:
+    """والفلتر مفتوح: القائمة تتبع العدد، لا العدد وحده.
+
+    بعد أن يكتب عامل المصغرات، العدد يصحّ في الشريحة - والقائمة كانت تبقى
+    كما هي، فتعرض صورة صار لها مصغرة حتى الرسم التالي.
+    """
+    from test_rotate_batch import FakePage
+
+    import main as app_module
+
+    library = make_library(tmp_path)
+    app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
+    app.thumbs.stop()
+    try:
+        app.no_thumb_only = True
+        gone = "d/IMG_0000.jpg"
+        library.conn.execute("UPDATE items SET thumb = NULL WHERE rel_path = ?", (gone,))
+        library.conn.commit()
+        app._start_missing_thumbs_count()
+        app._refresh_list(update=False)
+        shown_before = len(app._no_thumb_paths())
+        assert shown_before >= 1, shown_before
+
+        # المصغرة صُنعت (كتابة في الفهرس)، ثم حساب جديد
+        give_thumb(library, gone)
+        app._start_missing_thumbs_count()
+
+        assert gone not in app._no_thumb_paths(), "الفلتر ما زال يعرض صورة لها مصغرة"
+    finally:
+        library.close()
