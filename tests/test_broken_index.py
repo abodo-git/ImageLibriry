@@ -108,6 +108,77 @@ def test_a_locked_index_is_not_moved_aside(tmp_path: Path, monkeypatch) -> None:
     assert broken_files(root) == []
 
 
+def test_the_write_ahead_log_is_carried_aside_with_the_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """ملفا الجانب يُنقلان مع الفهرس، ولا يبقيان بجانب الفهرس الجديد.
+
+    يُنادى النقل نفسه مباشرة، وإغلاق الاتصالات يُعطَّل: إغلاق آخر اتصال
+    يُفرّغ ``-wal`` ويحذفه، فلو تُرك يعمل لما بقي ملف جانبي يُنقل أصلاً.
+    """
+    root = library_with_one_photo(tmp_path)
+    library = Library(root=root, scan_now=False)
+    monkeypatch.setattr(Library, "_drop_connections", lambda self: None)
+    try:
+        (root / "library.db-wal").write_bytes(b"wal bytes" * 40)
+        library._set_aside_broken_index(sqlite3.DatabaseError("file is not a database"))
+
+        moved = broken_files(root)
+        assert len(moved) == 1
+        assert (root / f"{moved[0].name}-wal").read_bytes() == b"wal bytes" * 40
+        assert not (root / "library.db-wal").exists(), (
+            "بقي ملف -wal بجانب فهرس جديد، وهو يحمل ما عدّه SQLite مكتوباً"
+        )
+        assert not (root / "library.db").exists()
+    finally:
+        library.close()
+
+
+@pytest.mark.parametrize("fails_on", ["library.db", "library.db-wal"])
+def test_a_failed_move_leaves_the_index_in_place(
+    tmp_path: Path, monkeypatch, fails_on: str
+) -> None:
+    """نصف نقل أسوأ من لا نقل، من أي جهة فشل.
+
+    الحقن عند حدّ النظام: ``Path.replace`` يُرفع ``OSError`` لملف واحد ويترك
+    الباقي يمرّ. وأي الملفين فشل، الحال بعدها واحدة: الفهرس في مكانه وملفه
+    الجانبي معه، فلا فهرس في اسم لا يعرفه أحد ولا ``-wal`` بجانب فهرس جديد.
+
+    وأي الملفين فشل هو الفرق بين القديم والجديد: كان الفهرس يُنقل أولاً، فإذا
+    فشل ``-wal`` بعده ذهب الفهرس وبقي ملفه الجانبي وحده.
+    """
+    root = library_with_one_photo(tmp_path)
+    library = Library(root=root, scan_now=False)
+    original = sqlite3.DatabaseError("file is not a database")
+    real_replace = Path.replace
+    raised_for: list[str] = []
+
+    def replace_or_fail(self: Path, target: Path) -> Path:
+        if self.name == fails_on:
+            raised_for.append(self.name)
+            raise OSError(13, "Permission denied")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Library, "_drop_connections", lambda self: None)
+    try:
+        (root / "library.db-wal").write_bytes(b"wal bytes" * 40)
+        monkeypatch.setattr(Path, "replace", replace_or_fail)
+        with pytest.raises(sqlite3.DatabaseError) as caught:
+            library._set_aside_broken_index(original)
+
+        # الخطأ الأصلي يُرفع كما هو، لا OSError النقل
+        assert caught.value is original
+        assert raised_for == [fails_on], "لم تقع الحقنة، فالاختبار لا يقيس شيئاً"
+        # الفهرس في مكانه، وملفه الجانبي معه، ولا أثر لنصف نقل
+        assert (root / "library.db").exists(), "ذهب الفهرس وبقي ملفه الجانبي وحده"
+        assert (root / "library.db-wal").read_bytes() == b"wal bytes" * 40
+        assert broken_files(root) == []
+        assert not list(root.glob("library-broken-*.db-wal"))
+    finally:
+        monkeypatch.undo()
+        library.close()
+
+
 def test_a_failed_open_registers_its_connection_so_it_gets_closed(
     tmp_path: Path, monkeypatch
 ) -> None:

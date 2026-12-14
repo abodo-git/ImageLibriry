@@ -2342,18 +2342,40 @@ class Library:
         التكرارات، وقائمة السلة. لا يُحذف أبداً: يُنقل باسم يحمل وقته، ويُبنى
         فهرس جديد، وتُقرأ الصور من القرص كما هي. ولو تعذّر النقل لا يُبنى فهرس
         فوق التالف، لأن ذلك يمحو فرصة استعادته.
+
+        والنقل نفسه له نقطة التزام واحدة: ملف الفهرس. فملفاه الجانبيان
+        (``-wal`` و``-shm``) يُنقلان قبله، ولو فشل أحدهما لم يُنقل شيء يُعوَّض
+        عنه؛ ولو فشل هو بعد نجاحهما رُدّا إلى مكانهما. والفرق ليس ترتيباً
+        أنيقاً: نصف نقل يُبقي الفهرس في مكان لا يعرفه أحد وملف ``-wal`` يحمل
+        أحدث ما كُتب بجانب فهرس جديد.
         """
         self._drop_connections()
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         target = self.root / f"library-broken-{stamp}.db"
+        # ملفات الجانب أولاً، والفهرس آخراً: نقل الفهرس هو نقطة الالتزام.
+        # بالترتيب المعاكس كان نصف نقل يقع: الفهرس يُنقل، ثم يفشل ملف `-wal`
+        # فيُرفع الخطأ والفهرس قد ذهب - والفتح التالي يجد لا ملف فينشئ فهرساً
+        # جديداً وملف `-wal` القديم بجانبه، وهو يحمل ما عدّه SQLite مكتوباً.
+        # فالملف الذي لا يُعوَّض يُنقل أخيراً، وما نُقل قبله يُردّ إن فشل.
+        sides = [
+            (
+                self.db_file.with_name(self.db_file.name + suffix),
+                target.with_name(target.name + suffix),
+            )
+            for suffix in ("-wal", "-shm")
+        ]
+        moved: list[tuple[Path, Path]] = []
         try:
-            self.db_file.replace(target)
-            for suffix in ("-wal", "-shm"):
-                side = self.db_file.with_name(self.db_file.name + suffix)
+            for side, side_target in sides:
                 if side.exists():
-                    side.replace(target.with_name(target.name + suffix))
+                    side.replace(side_target)
+                    moved.append((side, side_target))
+            self.db_file.replace(target)
         except OSError:
             # لا نُكمل بفهرس جديد فوق ملف لم نستطع نقله: قد يكون سليماً لغيرنا.
+            for side, side_target in reversed(moved):
+                with contextlib.suppress(OSError):
+                    side_target.replace(side)
             raise error from None
         self.corrupt_index_notice = (
             f"{describe_io_error(error)}، فنُقل كما هو إلى {isolate_ltr(target.name)} "
