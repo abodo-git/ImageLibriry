@@ -121,6 +121,7 @@ class BulkImportScreen(ScreenBase):
 
     def _run_bulk_add(self, paths: list[Path]) -> None:
         stop = self._import_stop
+        before = self._photos_in_library()
         try:
             report = self.library.import_files(
                 paths,
@@ -129,7 +130,7 @@ class BulkImportScreen(ScreenBase):
             )
         except Exception as exc:  # pragma: no cover - خطأ غير متوقع في خيط
             message = failure_text("إضافة الصور", exc)
-            self.on_ui_thread(lambda: self._finish_import_error(message))
+            self.on_ui_thread(lambda: self._finish_import_error(message, before))
             return
         self.on_ui_thread(lambda: self._finish_import(report))
 
@@ -218,6 +219,8 @@ class BulkImportScreen(ScreenBase):
     def _run_import(self, source: Path) -> None:
         allow_own_folder = getattr(self, "_import_own_folder", False)
         stop = self._import_stop
+        # العدّ قبل العمل: الفشل يجب أن يقول كم صورة وصلت قبله.
+        before = self._photos_in_library()
         try:
             report = self.library.import_folder(
                 source,
@@ -228,16 +231,49 @@ class BulkImportScreen(ScreenBase):
             )
         except ValueError as exc:
             message = str(exc)
-            self.on_ui_thread(lambda: self._finish_import_error(message))
+            self.on_ui_thread(lambda: self._finish_import_error(message, before))
             return
         except Exception as exc:  # pragma: no cover - خطأ غير متوقع في خيط
             message = failure_text("الاستيراد", exc)
-            self.on_ui_thread(lambda: self._finish_import_error(message))
+            self.on_ui_thread(lambda: self._finish_import_error(message, before))
             return
         self.on_ui_thread(lambda: self._finish_import(report))
 
-    def _finish_import_error(self, message: str) -> None:
+    def _photos_in_library(self) -> int | None:
+        """عدد الصور في المكتبة الآن، أو ``None`` إن تعذّر عدّه.
+
+        ``None`` لا يعني صفراً: يعني أن العدّ لم يقع، فلا يُبنى عليه رقم.
+        """
+        with contextlib.suppress(Exception):
+            return self.library.count("ok")
+        return None
+
+    def _photos_arrived_since(self, before: int | None) -> int:
+        if before is None:
+            return 0
+        now = self._photos_in_library()
+        if now is None:
+            return 0
+        return max(0, now - before)
+
+    def _finish_import_error(self, message: str, before: int | None = None) -> None:
+        """الفشل يقول ما وقع قبله: الصور التي وصلت ليست ضائعة ولا مسكوتاً عنها.
+
+        كان الحوار يُغلق، والشاشة لا تُحدَّث، والسطر يقول السبب وحده: من استورد
+        خمسين صورة فوصلت عشرون ثم انقطع، رأى رسالة فشل وشاشة قديمة، ولم يعرف
+        أن عشرين صورة في مكتبته. والقاعدة نفسها التي تحكم الإيقاف: الرقم يُقال،
+        والشاشة تُحدَّث ليرى ما وصل.
+        """
         self.close_dialog()
+        arrived = self._photos_arrived_since(before)
+        if arrived:
+            with contextlib.suppress(Exception):
+                # الرسم تحسين لا شرط: فشله لا يمحو الرسالة التي تشرح ما جرى.
+                self.show_library()
+            message = (
+                f"{message} وقد أُضيفت {photo_count(arrived)} قبل التوقّف،"
+                " وهي في المكتبة الآن."
+            )
         self._error(message)
 
     def _finish_import(self, report: ImportReport) -> None:
