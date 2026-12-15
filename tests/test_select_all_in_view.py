@@ -90,7 +90,9 @@ def test_select_all_follows_the_chip_not_the_library(tmp_path: Path) -> None:
                 (f"d/IMG_000{index}.jpg",),
             )
         library.conn.commit()
-        library.load()
+        # ``load`` حُذف (قرار 64): الشاشة تُبنى على فهرس مفتوح من جديد.
+        library.close()
+        library = Library(root=tmp_path, scan_now=False)
         app = app_module.ImageLibraryApp(FakePage(), library=library, auto_scan=False)
         app.thumbs.stop()
         app.select_mode = True

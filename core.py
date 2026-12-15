@@ -3610,13 +3610,6 @@ class Library:
 
     # -- التحميل ----------------------------------------------------------
 
-    def load(self) -> None:
-        """يعيد بناء الخريطة من الفهرس كاملة (تُستخدم عند الحاجة لكل السجلات)."""
-        dict.clear(self.entries)
-        self.fill(self.entries)
-        self.duplicate_groups = self._load_groups()
-        self.stamp_legacy_groups()
-
     def entry_from_row(self, row: sqlite3.Row) -> Entry:
         thumb = row["thumb"]
         crop = row["crop"]
@@ -5903,29 +5896,6 @@ class Library:
             )
             excluded.extend(rel_path for _, rel_path in dated[1:])
         return excluded
-
-    def forget(self, entry: Entry) -> None:
-        """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط.
-
-        تحذير كالذي في ``remove``: لا مستدعٍ له في التطبيق اليوم. وحلقة
-        ``_delete_previews`` التي يمرّ بها لا ترفع، فمعاينة مقفولة لا تمنع
-        نسيان السجل.
-        """
-        for group in list(self.duplicate_groups):
-            if entry.rel_path in group:
-                group.remove(entry.rel_path)
-                if len(group) < 2:
-                    self.duplicate_groups.remove(group)
-        dict.pop(self.entries, entry.rel_path, None)
-        # كما في الإزالة: البطاقة والعرض الكامل ملفان مشتقّان يبقيان بلا صفّ
-        # إن لم يُحذفا هنا، فلا يعرف أحد أنهما موجودان.
-        self._drop_thumbs(entry.rel_path, entry)
-        self._delete_previews(entry)
-        with self.conn:
-            self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
-        self._save_groups()
-
-    # -- السلة ------------------------------------------------------------
 
     def trash_entries(
         self,

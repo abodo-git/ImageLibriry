@@ -105,7 +105,16 @@ def test_a_photo_forgotten_during_the_build_leaves_no_file(
             picture = real(image, rotate, angle)
             if not gone["done"]:
                 gone["done"] = True
-                library.forget(entry)
+                # كاتب ثانٍ يزيل الصفّ وملفاته المشتقة في أثناء البناء — وهو ما
+                # كانت ``forget`` تحاكيه؛ حُذفت في القرار 64 لأن البرنامج لا
+                # يناديها، فبقي السيناريو نفسه (صفٌّ يزول تحت البناء) بكتابة
+                # مباشرة، وقاعدة واحدة: من يزيل صفًا يُسقط ملفاته المشتقة.
+                with library.conn:
+                    library.conn.execute(
+                        "DELETE FROM items WHERE rel_path = ?", (entry.rel_path,)
+                    )
+                library._drop_thumbs(entry.rel_path, entry)
+                dict.pop(library.entries, entry.rel_path, None)
             return picture
 
         monkeypatch.setattr(core, "adjusted_picture", forget_lands_mid_build)
@@ -181,7 +190,16 @@ def test_a_photo_discarded_mid_build_is_not_logged_as_a_failure(
             picture = real(image, rotate, angle)
             if not gone["done"]:
                 gone["done"] = True
-                library.forget(entry)
+                # كاتب ثانٍ يزيل الصفّ وملفاته المشتقة في أثناء البناء — وهو ما
+                # كانت ``forget`` تحاكيه؛ حُذفت في القرار 64 لأن البرنامج لا
+                # يناديها، فبقي السيناريو نفسه (صفٌّ يزول تحت البناء) بكتابة
+                # مباشرة، وقاعدة واحدة: من يزيل صفًا يُسقط ملفاته المشتقة.
+                with library.conn:
+                    library.conn.execute(
+                        "DELETE FROM items WHERE rel_path = ?", (entry.rel_path,)
+                    )
+                library._drop_thumbs(entry.rel_path, entry)
+                dict.pop(library.entries, entry.rel_path, None)
             return picture
 
         monkeypatch.setattr(core, "adjusted_picture", forget_lands_mid_build)

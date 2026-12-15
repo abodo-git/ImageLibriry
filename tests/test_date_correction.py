@@ -104,7 +104,9 @@ def test_the_panel_says_where_the_date_came_from(
             "UPDATE items SET date_source = ? WHERE rel_path = ?", (source, rel_path)
         )
         library.conn.commit()
-        library.load()
+        # ``load`` حُذف (قرار 64): تُقرأ الشاشة من فهرس مفتوح من جديد، كما في إقلاع.
+        library.close()
+        library = Library(root=tmp_path, scan_now=False)
         app, _ = open_detail(library, rel_path)
         assert date_lines(app) == expected
         # وسبيل التصحيح حاضر في اللوحة، لا سطر تشخيص وحده

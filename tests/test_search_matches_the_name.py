@@ -28,7 +28,9 @@ def library_with(tmp_path: Path) -> Library:
     # كانت 16:13 فصار «3» يطابق تاريخ كل صورة).
     library.conn.execute("UPDATE items SET date = '2020-01-01 00:00:00'")
     library.conn.commit()
-    library.load()
+    # ``load`` حُذف (قرار 64): فهرس مفتوح من جديد، والفهرس النصي يُبنى بعده.
+    library.close()
+    library = Library(root=tmp_path, scan_now=False)
     library.ensure_search_index()
     return library
 

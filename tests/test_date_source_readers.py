@@ -39,6 +39,7 @@ from test_detail_at_the_minimum_size import finish, library_with, open_detail_at
 from test_guessed_date_filter import make_library
 
 import core
+from core import Library
 
 
 @pytest.fixture(autouse=True)
@@ -154,7 +155,9 @@ def test_a_date_read_from_the_name_is_not_attributed_to_him(tmp_path: Path) -> N
             ("d/2026-05-01_101010.jpg", "d", rel),
         )
         library.conn.commit()
-        library.load()
+        # ``load`` حُذف (قرار 64): تُقرأ الشاشة من فهرس مفتوح من جديد، كما في إقلاع.
+        library.close()
+        library = Library(root=tmp_path, scan_now=False)
         report = library.correct_dates(
             [library.entries["d/2026-05-01_101010.jpg"]], from_name=True
         )

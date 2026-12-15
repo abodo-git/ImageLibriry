@@ -52,7 +52,9 @@ def make_library(root: Path, rows: int = ROWS) -> Library:
                 (library._thumb_rel(thumb), rel_path),
             )
     library.conn.commit()
-    library.load()
+    # ``load`` حُذف (قرار 64): فهرس مفتوح من جديد هو ما تقرأه الشاشة عند الإقلاع.
+    library.close()
+    library = Library(root=root, scan_now=False)
     return library
 
 

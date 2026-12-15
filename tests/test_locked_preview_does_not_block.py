@@ -97,26 +97,6 @@ def test_the_count_is_of_what_was_not_deleted(tmp_path: Path, monkeypatch) -> No
         library.close()
 
 
-def test_forgetting_does_not_raise_on_a_locked_preview(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """النسيان يقيسه الاختبار وحده، ونصّه وعد ألّا يُسقط الإزالة.
-
-    وكان هنا نصف ثانٍ يقيس ``remove`` (الإخفاء)؛ حُذف المسار في القرار 60
-    لأنه لا فعل للمستخدم يُنتجه، فحُذف نصفه معه.
-    """
-    library = make_library(tmp_path, count=2)
-    try:
-        second = library.all_entries()[-1]
-        victim = preview_of(library, second.rel_path)
-        block_unlink(monkeypatch, victim)
-        library.forget(second)
-        monkeypatch.undo()
-        assert library.row(second.rel_path) is None
-    finally:
-        library.close()
-
-
 def test_a_locked_preview_does_not_refuse_a_category_move(
     tmp_path: Path, monkeypatch
 ) -> None:

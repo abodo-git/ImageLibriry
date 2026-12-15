@@ -40,7 +40,9 @@ def make_library(root: Path, sources: list[str | None]) -> Library:
             (source, f"d/IMG_000{index + 1}.jpg"),
         )
     library.conn.commit()
-    library.load()
+    # ``load`` حُذف (قرار 64): فهرس مفتوح من جديد هو ما تقرأه الشاشة عند الإقلاع.
+    library.close()
+    library = Library(root=root, scan_now=False)
     return library
 
 

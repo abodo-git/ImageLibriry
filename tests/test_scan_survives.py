@@ -45,9 +45,11 @@ def test_one_photo_that_cannot_be_read_does_not_stop_the_scan(
         return real(path)
 
     monkeypatch.setattr(core, "exif_taken_at", exif_that_breaks)
-    # نبدأ من مكتبة فارغة من السجلات: نحذف الصور من الفهرس ليمشي عليها الفحص
-    for entry in list(library.all_entries()):
-        library.forget(entry)
+    # نبدأ من مكتبة فارغة من السجلات: تُحذف الصفوف من الفهرس ليمشي عليها الفحص.
+    # (كانت ``forget``؛ حُذفت في القرار 64 لأن البرنامج لا يناديها.)
+    library.conn.execute("DELETE FROM items")
+    library.conn.commit()
+    library.entries.clear()
     assert library.count("ok") == 0
 
     report = library.rescan_from_disk()
@@ -108,8 +110,10 @@ def test_three_failing_photos_are_one_line_with_the_count(
     for name, color in (("one", (10, 20, 30)), ("two", (200, 40, 40)), ("three", (40, 200, 40))):
         make_image(tmp_path / "Data" / "a" / f"{name}.jpg", color)
     library = Library(root=tmp_path)
-    for entry in list(library.all_entries()):
-        library.forget(entry)
+    # كما في الفحص السابق: فهرس فارغ من السجلات، لا ``forget`` (قرار 64).
+    library.conn.execute("DELETE FROM items")
+    library.conn.commit()
+    library.entries.clear()
 
     hits = {"count": 0}
 

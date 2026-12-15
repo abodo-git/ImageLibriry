@@ -4,8 +4,9 @@
 يحذف الصفّ، فإن تركها بقيت بلا صفّ أصلاً — فلا طريق للمستخدم إلى حذفها. وهو
 العطل نفسه الذي أُصلح في الحذف النهائي.
 
-وكان في الملف فحص ثانٍ للإخفاء (``remove``): حُذف المسار في القرار 60 لأنه لا
-فعل للمستخدم يُنتجه، فحُذف فحصه معه.
+وكان في الملف فحصان آخران: للإخفاء (``remove``، حُذف في القرار 60) وللنسيان
+(``forget``، حُذف في القرار 64) — وكلاهما مسار لا يناديه البرنامج، فحُذف
+فحصه معه بدل أن يبقى يقيس كودًا ميتًا.
 """
 
 from __future__ import annotations
@@ -44,16 +45,3 @@ def _derived_files(lib: Library, rel_path: str) -> list[str]:
 
 def _entry(lib: Library, name: str):
     return next(e for e in lib.entries.values() if e.path.name == name)
-
-
-def test_forgetting_a_photo_leaves_no_derived_file(library: Library) -> None:
-    lib = library
-    entry = _entry(lib, "p.jpg")
-    rel_path = entry.rel_path
-    assert _derived_files(lib, rel_path)
-
-    lib.forget(entry)
-
-    assert lib.row(rel_path) is None
-    assert _derived_files(lib, rel_path) == []
-    assert entry.path.exists(), "النسيان يتخلى عن السجل لا عن الملف"
