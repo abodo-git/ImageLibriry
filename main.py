@@ -318,6 +318,24 @@ def already_running_dialog(page: ft.Page) -> ft.AlertDialog:
     )
 
 
+def startup_failure_dialog(page: ft.Page, reason: str) -> ft.AlertDialog:
+    """حوار فشل الإقلاع: يقول السبب بدل نافذة لا تقول شيئاً."""
+    return ft.AlertDialog(
+        modal=True,
+        title=ft.Text("تعذّر فتح المكتبة"),
+        content=ft.Text(
+            f"{reason}\n\nأغلق البرامج الأخرى التي تستخدم الفهرس، ثم أعد فتح البرنامج.",
+            size=12,
+        ),
+        actions=[
+            ft.FilledButton(
+                "إغلاق",
+                on_click=lambda _event: close_window(page),
+            )
+        ],
+    )
+
+
 def main(page: ft.Page) -> None:
     """نقطة الدخول: قفل نسخة واحدة ثم التطبيق."""
     lock = SingleInstance(BASE_DIR / ".imagelib.lock")
@@ -325,7 +343,16 @@ def main(page: ft.Page) -> None:
         page.title = "مكتبة الصور"
         page.show_dialog(already_running_dialog(page))
         return
-    app = ImageLibraryApp(page)
+    try:
+        app = ImageLibraryApp(page)
+    except Exception as exc:  # noqa: BLE001 - نافذة بلا كلمة أسوأ من حوار يقول السبب
+        # قيس (07:19): فشل قراءة الفهرس أثناء بناء الشاشة كان يرفع من هنا
+        # ويترك نافذة بمحتوى ناقص ولا كلمة — أسوأ لحظة يفشل فيها شيء. والالتقاط
+        # ``Exception`` لأن هذا آخر حدّ: أي خطأ هنا يعني نافذة لا تقول شيئاً.
+        page.title = "مكتبة الصور"
+        page.show_dialog(startup_failure_dialog(page, failure_text("فتح المكتبة", exc)))
+        lock.release()
+        return
     app.instance_lock = lock
 
 
