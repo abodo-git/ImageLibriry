@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from pathlib import Path
 
 import flet as ft
@@ -108,6 +109,20 @@ class TrashScreen(ScreenBase):
         return "، ".join(parts)
 
     def _trash_dialog(self) -> None:
+        """يفتح السلة، ويقول سبب تعذّر ذلك بدل زرّ لا يفعل شيئاً.
+
+        الحوار يقرأ الفهرس في ثلاثة مواضع (``trashed_entries``، ``trash_state``،
+        ``data_rel_path``)، وأي فشل قراءة كان يخرج من المعالج ولا يفتح شيئاً ولا
+        يقول لماذا — قيس (08:31) على ``trash_state``: الاستثناء خرج، ولم تُقل
+        كلمة، فالنقر على «السلة» لا يقع له أثر.
+        """
+        try:
+            self._show_trash_dialog()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح السلة", exc))
+
+    def _show_trash_dialog(self) -> None:
+        """جسم الحوار: ``_trash_dialog`` هو الباب المحروس عليه."""
         entries = self.library.trashed_entries()
         # ما في السلة يُقاس على القرص: صفٌّ بقي وملفه ذهب من خارج البرنامج
         # كان يُعرض بجانب زرّ «استعادة» لا يفعل شيئاً غير «ملف السلة غير موجود»،
