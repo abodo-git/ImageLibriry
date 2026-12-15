@@ -24,7 +24,7 @@ from core import (
 )
 from thumbs import ThumbWorker
 from ui.add import AddScreen
-from ui.base import failure_text
+from ui.base import failure_text, scan_result_sentence
 from ui.bulk import BulkImportScreen
 from ui.crop import CropScreen
 from ui.dedupe import DedupeScreen
@@ -270,14 +270,17 @@ class ImageLibraryApp(
         return self.library.ensure_search_index()
 
     def _refresh_after_background(self, added: int, report=None) -> None:
-        """يحدّث شاشة المكتبة من خيط خلفي دون سحب الشاشة من المستخدم."""
+        """يحدّث شاشة المكتبة من خيط خلفي دون سحب الشاشة من المستخدم.
+
+        ونتيجة الفحص تُقال بالجملة المشتركة نفسها التي تقولها الشاشة
+        والإعدادات (``scan_result_sentence``): كانت هنا صيغة ثانية للخبر نفسه
+        نجت لأن حارس الشكل الواحد كان يقرأ ``ui/`` وحدها، فبقي في الإقلاع
+        خبر بصيغة أُزيلت من الشاشة.
+        """
         if self.current is None:
             self.show_library()
-        if added and report is not None and getattr(report, "partial", False):
-            # العدد ناقص لأن المكتبة لم تُفحص كلها، فيُقال معه لا وحده.
-            self._toast(f"أضيفت {photo_count(added)}، ولم تُفحص المكتبة كلها.")
-        elif added:
-            self._toast(f"تم التحديث: أضيفت {photo_count(added)}")
+        if added:
+            self._toast(scan_result_sentence(added, report))
 
     # ------------------------------------------------------------------
     # إعداد الصفحة

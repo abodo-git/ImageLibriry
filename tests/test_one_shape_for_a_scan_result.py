@@ -34,10 +34,25 @@ def test_the_sentence_says_read_then_added_then_changed() -> None:
     assert "لم تُفحص المكتبة كلها" in said, said
 
 
+def scanned_paths() -> list[Path]:
+    """كل ملف قد يكتب خبر فحص: الواجهة، وجذر المشروع (فيه الإقلاع).
+
+    كان الحارس يقرأ ``ui/`` وحدها، فنجت في ``main.py`` صيغة للخبر نفسه
+    أُزيلت من الشاشة، وقالها الفحص في الإقلاع (قيس 05:33).
+    """
+    return sorted(ROOT.glob("ui/*.py")) + sorted(ROOT.glob("*.py"))
+
+
+def test_the_guard_reads_the_startup_module_too() -> None:
+    """نطاق الحارس نفسه يُعدّ: ملف الإقلاع داخل ما يُقرأ."""
+    names = [path.name for path in scanned_paths()]
+    assert "main.py" in names, names
+
+
 def test_no_place_writes_its_own_scan_sentence() -> None:
     """لا صيغة ثانية في الكود: كل موضع ينادي الدالة المشتركة."""
     offenders: list[str] = []
-    for path in sorted(ROOT.glob("ui/*.py")):
+    for path in scanned_paths():
         text = path.read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), start=1):
             if re.search(r"تم التحديث: أضيفت|تم الفحص: لا صور جديدة", line):
