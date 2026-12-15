@@ -2822,6 +2822,19 @@ class Library:
                     (trash_rel, folder_of(trash_rel), now, old_rel),
                 )
                 self._carry_failure_records(old_rel, trash_rel)
+                # والعضوية في مجموعة تكرار تنتقل مع المفتاح كسجلّي الفشل. كان
+                # الترحيل ينقل الصفّ وحده، فتبقى العضوية على مسار Data لا صفّ
+                # له ولا ملف: صورة جديدة تصل إلى ذلك المسار ترث مجموعة لا
+                # تخصّها، وشاشة التكرارات تعرضها قرينة صورة لم ترها (قيس
+                # 00:06). والمسارات الأخرى كلها تنقلها (النقل، والسلة،
+                # والاسترجاع، والفحص، وإعادة تسمية التصنيف).
+                self.conn.execute(
+                    "DELETE FROM duplicate_members WHERE rel_path = ?", (trash_rel,)
+                )
+                self.conn.execute(
+                    "UPDATE duplicate_members SET rel_path = ? WHERE rel_path = ?",
+                    (trash_rel, old_rel),
+                )
         self._dirs = sorted(
             row[0] for row in self.conn.execute(
                 "SELECT DISTINCT folder FROM items WHERE status = 'ok'"
