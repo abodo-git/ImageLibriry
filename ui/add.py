@@ -31,7 +31,22 @@ class AddScreen(ScreenBase):
     def show_add_form(
         self, source: Path, date: datetime, date_source: str
     ) -> None:
-        """نموذج الإضافة: التاريخ المقترح ومصدره، والمصدر يُمرَّر كما هو.
+        """يفتح نموذج الإضافة، ويقول سبب تعذّر ذلك بدل زرّ بلا أثر.
+
+        النموذج يقرأ الفهرس (التصنيفات، والاسم المقترح)، وأي فشل قراءة كان
+        يخرج من المعالج ولا يفتح شيئاً ولا يقول لماذا — قيس (08:56) على
+        ``categories``: الاستثناء خرج، ولم تُقل كلمة (``said=[]``)، فالصورة
+        التي أُضيفت للتوّ لا تجد نموذجاً ولا سبباً.
+        """
+        try:
+            self._show_add_form(source, date, date_source)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح نموذج الإضافة", exc))
+
+    def _show_add_form(
+        self, source: Path, date: datetime, date_source: str
+    ) -> None:
+        """جسم النموذج: ``show_add_form`` هو الباب المحروس عليه.
 
         و``date_source`` ما عرفه المنادي عن مصدر التاريخ المقترح. فإن عدّل
         المستخدم الحقل صار المصدر ``user``، وإن قبله بقي كما هو. وكانت الصورة
