@@ -31,6 +31,25 @@ def log_path() -> Path:
     return recorder.log_dir() / "failures.log"
 
 
+def write_the_limit_once(path: Path) -> None:
+    """يقول في السجل نفسه إنه بلغ حدّه، مرة واحدة.
+
+    الحدّ كان يُطبَّق بالسكوت: يُقرأ آخر سطر ولا يُعرف أن ما بعده لم يُكتب.
+    و``TRUNCATED`` معرَّفة هنا منذ أول يوم ولم تُكتب قطّ (قيس 10:12:
+    ``marker_in_file=False`` والحجم كما هو).
+    """
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - 512))
+            tail = handle.read().decode("utf-8", "replace")
+        if TRUNCATED in tail:
+            return
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(TRUNCATED + "\n")
+    except Exception:  # noqa: BLE001 - السجل لا يُسقط البرنامج
+        return
+
+
 def record(
     action: str, error: BaseException | None, name: str = "", detail: str = ""
 ) -> None:
@@ -42,6 +61,7 @@ def record(
     try:
         path = log_path()
         if path.exists() and path.stat().st_size > MAX_BYTES:
+            write_the_limit_once(path)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         kind = type(error).__name__ if error is not None else "-"
