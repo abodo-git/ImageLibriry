@@ -132,7 +132,7 @@ class AddScreen(ScreenBase):
             thumb_error = ""
             try:
                 self.library.ensure_thumbnail(entry)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, sqlite3.Error) as error:
                 # الفشل كان يُبتلع: صورة بلا مصغرة، ولا تحذير في المكتبة
                 # يعرف بها. يُسجَّل كما يسجّله عامل المصغرات، ويُقال حينها.
                 self.library.record_thumb_failure(entry.rel_path, str(error))

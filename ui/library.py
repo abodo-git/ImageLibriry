@@ -1437,8 +1437,8 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             try:
                 moved = self.library.rename_category(category, field.value or "")
-            except (OSError, ValueError) as exc:
-                # إعادة التسمية تنقل مجلداً: الفشل قد يكون OSError (مجلد مقفول
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # إعادة التسمية تنقل مجلداً وتكتب الفهرس: الفشل قد يكون OSError (مجلد مقفول
                 # أو قرص ممتلئ) لا ValueError. وكان يخرج من هنا بلا كلمة.
                 field.error = describe_io_error(exc)
                 field.update()
@@ -1651,8 +1651,8 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             try:
                 category = self.library.create_category(field.value or "")
-            except (OSError, ValueError) as exc:
-                # الإنشاء يكتب مجلداً على القرص: خطؤه قد يكون OSError.
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # الإنشاء يكتب مجلداً على القرص ويكتب الفهرس: خطؤه قد يكون OSError أو فهرساً مقفلاً.
                 field.error = describe_io_error(exc)
                 field.update()
                 return

@@ -39,10 +39,14 @@ class TrashScreen(ScreenBase):
         # اسمه غيره تجعل بطاقتين متطابقتين التسمية وهما ملفان.
         # الاسم الأصلي يُقرأ من مسار السلة: مفتاح الصفّ هناك، فمقارنة
         # المسار بعد الاستعادة كانت تقول «كان مشغولاً» في كل استعادة.
-        before = self.library.data_rel_path(entry.rel_path)
+        # القراءة قبل الاستعادة محروسة معها، والالتقاط بالثلاثة: كان يمسك
+        # ``OSError`` و``ValueError`` ويسقط ``sqlite3.Error``، ففهرس مقفل يخرج
+        # من معالج «تراجع» بلا كلمة — قيس (09:22) في الموضعين: قراءة
+        # ``data_rel_path`` والكتابة ``restore_from_trash``.
         try:
+            before = self.library.data_rel_path(entry.rel_path)
             restored = self.library.restore_from_trash(entry)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, sqlite3.Error) as exc:
             self._error(failure_text("استعادة الصورة", exc, photo_label(entry)))
             return False
         self.show_library()
