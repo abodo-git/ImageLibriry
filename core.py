@@ -462,9 +462,18 @@ CREATE TABLE IF NOT EXISTS destructive_log (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     ts       TEXT NOT NULL,
     name     TEXT NOT NULL,
+    -- مسار الصورة في المكتبة لحظة خروجها، لا مكان ملفها في السلة: قارئ السجلّ
+    -- بعد أسبوع يعرف المسار الذي كان يراه في مكتبته (قرار 83).
     rel_path TEXT NOT NULL,
     action   TEXT NOT NULL DEFAULT 'purge',
-    seen     INTEGER NOT NULL DEFAULT 0
+    seen     INTEGER NOT NULL DEFAULT 0,
+    -- ومكان الملف لحظة الخروج، لأنه حقيقة أخرى: بها يُعرف أين ذهب الملف،
+    -- ومنها يُستأنف حذف انقطع.
+    trash_path TEXT,
+    -- 'library' للصفوف التي كُتبت بعد القرار 83. وNULL للصفوف الأقدم: كُتب
+    -- فيها مسار السلة حين مرّت الصورة بالسلة، ولا تُعاد كتابتها لأن التخمين
+    -- في سجلّ حذف أسوأ من الاعتراف بالجهل. القارئ يقول ذلك بدل أن يدّعي.
+    path_kind  TEXT
 );
 
 """
@@ -2983,6 +2992,15 @@ class Library:
                 # عمود جديد على جدول قائم: بلا هذا تبقى كل مجموعة موروثة
                 # «غير مقيسة» إلى الأبد، أو أسوأ: تُدّعى مطابقة بلا قياس.
                 conn.execute(f"ALTER TABLE duplicate_members ADD COLUMN {column} {kind}")
+        conn.commit()
+        log_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(destructive_log)")
+        }
+        for column, kind in (("trash_path", "TEXT"), ("path_kind", "TEXT")):
+            if column not in log_columns:
+                # جدول قائم بلا العمودين: يُضافان فارغين، وصفوفه القديمة تبقى
+                # بلا علامة عمداً (قرار 83).
+                conn.execute(f"ALTER TABLE destructive_log ADD COLUMN {column} {kind}")
         conn.commit()
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
         if "card" not in columns:
@@ -6202,25 +6220,44 @@ class Library:
     # بقي الصف غير مقروء، فيُقال للمستخدم عند الإقلاع التالي ما ذهب.
 
     def log_destructive(self, entry: Entry, action: str = "purge") -> None:
-        """يسجّل حذفاً نهائياً قبل أن يُعلَم مقروءاً."""
+        """يسجّل حذفاً نهائياً قبل أن يُعلَم مقروءاً.
+
+        ويُسجَّل **مسار المكتبة** لا مكان الملف في السلة: كان العمود يحمل
+        `Trash/<طابع>/…` للصورة التي مرّت بالسلة، ومسار المكتبة لغيرها، فيتغيّر
+        معناه بالطريق الذي سلكته الصورة، ويقرأ صاحب المكتبة بعد أسبوع مساراً لم
+        يكن في مكتبته قط (قيس 00:26). ومكان الملف حقيقة أخرى في عمود آخر،
+        ومنه يُستأنف حذف انقطع.
+        """
+        row = self.row(entry.rel_path)
+        trash_path = row["trash_path"] if row is not None else None
+        library_path = self.data_rel_path(entry.rel_path) if trash_path else entry.rel_path
         self.conn.execute(
-            "INSERT INTO destructive_log(ts, name, rel_path, action)"
-            " VALUES(?, ?, ?, ?)",
+            "INSERT INTO destructive_log(ts, name, rel_path, action, trash_path, path_kind)"
+            " VALUES(?, ?, ?, ?, ?, 'library')",
             (
                 datetime.now().isoformat(timespec="seconds"),
                 entry.name,
-                entry.rel_path,
+                library_path,
                 action,
+                trash_path,
             ),
         )
         self.conn.commit()
 
-    def unseen_destructive(self) -> list[tuple[str, str]]:
-        """ما حُذف نهائياً ولم يُعلَن للمستخدم بعد."""
+    def unseen_destructive(self) -> list[tuple[str, str, str | None, str | None]]:
+        """ما حُذف نهائياً ولم يُعلَن بعد: الاسم، المسار، مكان الملف، معنى المسار.
+
+        ومعنى المسار ``None`` يعني صفّاً كُتب قبل القرار 83: مساره قد يكون
+        مكان الملف في السلة، فيُقال ذلك ولا يُدّعى أنه مسار مكتبة.
+        """
         rows = self.conn.execute(
-            "SELECT name, rel_path FROM destructive_log WHERE seen = 0 ORDER BY id"
+            "SELECT name, rel_path, trash_path, path_kind FROM destructive_log"
+            " WHERE seen = 0 ORDER BY id"
         )
-        return [(row["name"], row["rel_path"]) for row in rows]
+        return [
+            (row["name"], row["rel_path"], row["trash_path"], row["path_kind"])
+            for row in rows
+        ]
 
     def mark_destructive_seen(self) -> None:
         """يُعلن ما في السجل مقروءاً: العملية اكتملت وقيلت للمستخدم."""
@@ -6298,11 +6335,16 @@ class Library:
             return
         cleared = 0
         still_there = 0
-        for _name, rel_path in rows:
-            row = self.row(rel_path)
+        legacy = 0
+        for _name, rel_path, logged_trash, path_kind in rows:
+            # الصفّ في الفهرس مفتاحه قد يكون مكان الملف في السلة؛ والسجلّ يعطي
+            # المكان مباشرة بعد القرار 83، فيُقرأ منه، والمسار احتياطاً.
+            row = self.row(logged_trash) if logged_trash else self.row(rel_path)
             if row is None:
                 continue
-            trash_path = row["trash_path"]
+            if path_kind is None:
+                legacy += 1
+            trash_path = row["trash_path"] or logged_trash
             if trash_path:
                 file_left = (self.root / trash_path).exists()
             else:
@@ -6310,9 +6352,12 @@ class Library:
             if file_left:
                 still_there += 1
                 continue
+            # الحذف بمفتاح الصفّ نفسه لا بمسار السجلّ: بعد القرار 83 صار
+            # مسار السجلّ مسار المكتبة، ومفتاح الصفّ في السلة مكان الملف.
+            key = row["rel_path"]
             with self.conn:
-                self.conn.execute("DELETE FROM items WHERE rel_path = ?", (rel_path,))
-            dict.pop(self.entries, rel_path, None)
+                self.conn.execute("DELETE FROM items WHERE rel_path = ?", (key,))
+            dict.pop(self.entries, key, None)
             cleared += 1
         first = rows[0][0]
         if len(rows) == 1:
@@ -6326,6 +6371,13 @@ class Library:
             said += "، وأُزيل صفّها من السلة فلا يبقى فيها ما يُستعاد بلا ملف"
         if still_there:
             said += "، والباقي لم يُحذف وما زال في السلة بملفه"
+        if legacy:
+            # صفوف كُتبت قبل القرار 83: المسار فيها قد يكون مكان الملف في
+            # السلة لا مساره في المكتبة، فلا يُقدَّم على أنه مسار مكتبة.
+            said += (
+                f"، ومنها {photo_count(legacy)} سُجّلت قبل تصحيح السجلّ،"
+                " فقد يكون مسارها مكان ملفها في السلة لا مساره في مكتبتك"
+            )
         self.notices.append(said + ". والحذف النهائي لا رجعة فيه.")
         self.mark_destructive_seen()
 

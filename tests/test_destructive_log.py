@@ -38,7 +38,13 @@ def test_a_permanent_delete_is_logged_then_acknowledged(tmp_path: Path) -> None:
     entry = library.trashed_entries()[0]
     library.purge(entry)
 
-    assert [name for name, _ in library.unseen_destructive()] == [entry.name]
+    # الصفّ الجديد يقول مسار المكتبة (لا مكان الملف في السلة) ويحمل مكان
+    # الملف في عموده، والقرار 83.
+    logged = library.unseen_destructive()
+    assert [name for name, *_ in logged] == [entry.name]
+    assert logged[0][1] == "d/2026-05-01_101010.jpg", logged[0][1]
+    assert logged[0][2] and logged[0][2].startswith("Trash/"), logged[0][2]
+    assert logged[0][3] == "library", logged[0][3]
     library.mark_destructive_seen()
     assert library.unseen_destructive() == []
     library.close()
