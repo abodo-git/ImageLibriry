@@ -125,3 +125,58 @@ def test_no_handler_catches_two_of_the_three() -> None:
 def test_every_exemption_has_a_reason() -> None:
     for name, reason in EXEMPT.items():
         assert reason.strip(), f"إعفاء بلا سبب: {name}"
+
+
+def calls_the_library(node: ast.AST) -> bool:
+    """هل يلمس هذا الـ``try`` المكتبة (فهرسه) في جسمه؟"""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+            base = sub.func.value
+            if isinstance(base, ast.Attribute) and base.attr == "library":
+                return True
+            if isinstance(base, ast.Name) and base.id == "library":
+                return True
+    return False
+
+
+def uncovered_library_tries(tree: ast.AST) -> list[tuple[int, str]]:
+    """``try`` يلمس المكتبة ولا معالج فيه يغطّي ``sqlite3.Error``."""
+    found: list[tuple[int, str]] = []
+
+    class Visit(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.stack: list[str] = []
+
+        def visit_FunctionDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Try(self, node):
+            if calls_the_library(node) and node.handlers:
+                covered = any(
+                    {"Exception", "BaseException", "sqlite3.Error"} & caught_names(handler)
+                    for handler in node.handlers
+                )
+                if not covered:
+                    found.append((node.lineno, self.stack[-1] if self.stack else "<module>"))
+            self.generic_visit(node)
+
+    Visit().visit(tree)
+    return found
+
+
+def test_a_try_that_touches_the_library_covers_the_index() -> None:
+    """القاعدة الأوسع: أي ``try`` يلمس المكتبة لا يترك الفهرس خارج الحارس.
+
+    قيس (09:47): ``link_duplicates`` في حوار التكرارات كان داخل ``try`` يمسك
+    ``ValueError`` وحده، ففهرس مقفل يخرج من المعالج والحوار يبقى مفتوحاً بلا
+    كلمة. وهذا شكل ثالث لنفس العيب: ليس «اثنين من الثلاثة» بل «واحد فقط».
+    """
+    offenders: list[str] = []
+    for path in sources():
+        for line, name in uncovered_library_tries(ast.parse(path.read_text(encoding="utf-8"))):
+            offenders.append(f"{path.name}:{line} {name}")
+    assert not offenders, "try يلمس المكتبة بلا تغطية للفهرس: " + "، ".join(offenders)

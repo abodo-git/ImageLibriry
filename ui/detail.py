@@ -1472,6 +1472,13 @@ class DetailScreen(ZoomPane, ScreenBase):
                 error_text.value = str(exc)
                 error_text.update()
                 return
+            except (OSError, sqlite3.Error) as exc:
+                # فشل الفهرس كان يخرج من المعالج والحوار يبقى مفتوحاً بلا كلمة:
+                # نقرة «ربط» لا يقع لها أثر ولا سبب (قيس 09:47). يُقال في سطر
+                # الحوار نفسه، فلا يُغلق ما اختاره المستخدم.
+                error_text.value = failure_text("ربط الصور كتكرارات", exc)
+                error_text.update()
+                return
             self.close_dialog()
             self.show_detail(entry)
             self._toast(
