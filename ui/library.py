@@ -2542,8 +2542,19 @@ class LibraryScreen(ScreenBase):
         return line
 
     def _move_selection_to(self, target: str) -> str:
-        """ينقل المحدد ويعيد سطر نتيجة واحداً: كم نُقل، وكم تعذّر ولماذا."""
+        """ينقل المحدد ويعيد سطر نتيجة واحداً: كم نُقل، وكم تعذّر ولماذا.
+
+        والغائب يُفصل قبل النقل ويُقال بجملة التخطّي، كما في التدوير والتصدير
+        والحذف والقص: «تعذّرت صورة: اختفى الملف أو المجلد» توحي بمحاولة وقعت
+        على ملف، والنقل لا يحتاج الملف أصلاً — الغائب لا يُنقل ولا يُعدّ فاشلاً.
+        """
         entries = [entry for entry in self.selected.values() if entry.status == "ok"]
+        entries, gone = self._split_present(entries)
+        self._exit_select_mode()
+        if not entries:
+            # لا شيء في مكانه: تُقال الجملة بلون الخطأ ولا يُعلن نقل.
+            self._error(gone_batch_text("النقل", gone))
+            return ""
         renamed: list[tuple[str, str]] = []
 
         def move_one(item: Entry) -> Entry:
@@ -2559,7 +2570,6 @@ class LibraryScreen(ScreenBase):
         run = run_batch(entries, move_one)
         moved = run.done
         failures = [(failure.item.name, failure.reason) for failure in run.failures]
-        self._exit_select_mode()
         self.show_library(restore=False)
         line = f"نُقلت {photo_count(moved)} إلى «{target or 'الجذر'}»"
         if renamed:
@@ -2572,6 +2582,7 @@ class LibraryScreen(ScreenBase):
             )
         if failures:
             line += f"، وتعذّرت {photo_count(len(failures))}: {failures[0][0]} — {failures[0][1]}"
+        line += self._gone_note(gone)
         return line
 
     def _batch_date_dialog(self, _event=None) -> None:
@@ -2708,7 +2719,10 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             target = dropdown.value or ""
             self.close_dialog()
-            self._toast(self._move_selection_to(target))
+            line = self._move_selection_to(target)
+            # سطر فارغ يعني أن الجملة قيلت بلون الخطأ هناك (لا شيء في مكانه).
+            if line:
+                self._toast(line)
 
         self.open_dialog(
             ft.AlertDialog(
