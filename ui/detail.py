@@ -1144,6 +1144,16 @@ class DetailScreen(ZoomPane, ScreenBase):
             # الصورة نفسها موجودة في الهدف: نقلها يُنشئ نسخة ثانية على القرص،
             # فلا يُقال «نُقلت» ولا تُنسخ. الاسمُ اسمان: الصورة والملف الموجود.
             twin = self.library.identical_photo_in(entry, target)
+            # مجلد الهدف قد يكون ذهب من القرص (حذفه المستخدم من خارج البرنامج)،
+            # والنقل يُعيد إنشاءه. فمن حذف تصنيفاً يجده عاد بلا كلمة — قيس
+            # (12:20): ``dir_recreated=True`` والرسالة لا تذكر شيئاً.
+            # ولا يُقال «أُعيد» عن تصنيف لا يعرفه الفهرس أصلاً: ذاك مجلد جديد
+            # يُنشأ أول مرة، لا مجلد ذهب. الشرط الثاني يفصل الحالين.
+            target_was_gone = (
+                bool(target)
+                and target in self.library.categories()
+                and not (self.library.data_dir / target).is_dir()
+            )
         except (OSError, ValueError, sqlite3.Error) as exc:
             self._error(failure_text("النقل إلى تصنيف", exc, photo_label(entry)))
             return False
@@ -1171,6 +1181,11 @@ class DetailScreen(ZoomPane, ScreenBase):
             said += (
                 f" باسم {isolate_ltr(Path(entry.rel_path).name)}"
                 f" لأن الاسم {isolate_ltr(Path(before).name)} كان مشغولاً بملف آخر"
+            )
+        if target_was_gone:
+            said += (
+                f"، وأُعيد مجلد التصنيف «{target}» لأنه كان قد ذهب من القرص"
+                " — احذفه من جديد إن كنت تريده محذوفاً"
             )
         self._toast(said)
         return True
