@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
@@ -2656,16 +2657,26 @@ class LibraryScreen(ScreenBase):
         def save(_event) -> None:
             choice = sources.value or "name"
             self.close_dialog()
-            if choice == "name":
-                report = self.library.correct_dates(entries, from_name=True)
-            elif choice in ("exif", "mtime"):
-                report = self.library.correct_dates(entries, source=choice)
-            else:
-                parts = parse_date_input(field.value or "")
-                if parts is None:
-                    self._error("اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10")
-                    return
-                report = self.library.correct_dates(entries, date=parts[0], time_known=parts[1])
+            try:
+                if choice == "name":
+                    report = self.library.correct_dates(entries, from_name=True)
+                elif choice in ("exif", "mtime"):
+                    report = self.library.correct_dates(entries, source=choice)
+                else:
+                    parts = parse_date_input(field.value or "")
+                    if parts is None:
+                        self._error("اكتب التاريخ على شكل 2026-05-01 أو 2026-05-01 10:10")
+                        return
+                    report = self.library.correct_dates(
+                        entries, date=parts[0], time_known=parts[1]
+                    )
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # الحوار أُغلق قبل النداء، فبلا كلمة هنا لا يبقى أثر أصلاً. والتحديد
+                # يبقى قائماً ليُعاد بعد زوال السبب، والقائمة تُحدَّث لأن ما صُحّح
+                # قبل الخطأ وقع فعلاً.
+                self._refresh_list()
+                self._error(failure_text("تصحيح التاريخ", exc))
+                return
             self._exit_select_mode()
             self._refresh_list()
             self._toast(
