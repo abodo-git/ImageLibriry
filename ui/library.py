@@ -2541,7 +2541,13 @@ class LibraryScreen(ScreenBase):
         self.show_library(restore=False)
         line = f"نُقلت {photo_count(report.trashed)} إلى السلة، وتُسترجع من «السلة» في الشريط الجانبي"
         if report.failed:
-            line += f"، وتعذّرت {photo_count(report.failed)}: {report.failure}"
+            # الاسم والسبب: «تعذّرت صورة واحدة» تترك صاحب التصنيف يفتح صوره
+            # واحدة واحدة ليعرف أيّها، والتقرير يعرف اسمها أصلاً.
+            line += (
+                f"، و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
+                f" {_failed_name(report)} — {report.failure}"
+            )
+        line += self._gone_note(getattr(report, "gone", None) or [])
         return line
 
     def _move_selection_to(self, target: str) -> str:

@@ -2263,6 +2263,9 @@ class TrashReport:
     planned: int = 0
     cancelled: bool = False
     done: list[Entry] = field(default_factory=list)
+    # صور ذهب ملفها قبل النقل: لا شيء يُنقل إلى السلة، فتُتخطّى وتُسمّى بغيابها
+    # ولا تُعدّ فاشلة — «تعذّرت» توحي بمحاولة وقعت على ملف.
+    gone: list[Entry] = field(default_factory=list)
 
 
 @dataclass
@@ -6010,6 +6013,10 @@ class Library:
         يُمسّ. التقرير يعيد ما نُقل فعلاً، فالتراجع يستعيده وحده.
         """
         report = TrashReport(planned=len(entries))
+        # الغائب يُفصل هنا أيضاً، لا في الشاشات وحدها: من ينادي ``trash_entries``
+        # مباشرة (حذف تصنيف) كان يُحصي الغائب فاشلاً بلا اسم.
+        present = [entry for entry in entries if file_is_there(entry)]
+        report.gone = [entry for entry in entries if not file_is_there(entry)]
 
         def one(entry: Entry) -> None:
             self.trash(entry)
@@ -6017,7 +6024,7 @@ class Library:
             report.done.append(entry)
 
         run = run_batch(
-            entries,
+            present,
             one,
             should_stop=should_stop,
             progress=_with_names(progress, len(entries)),
