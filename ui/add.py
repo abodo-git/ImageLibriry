@@ -135,8 +135,20 @@ class AddScreen(ScreenBase):
             except (OSError, ValueError, sqlite3.Error) as error:
                 # الفشل كان يُبتلع: صورة بلا مصغرة، ولا تحذير في المكتبة
                 # يعرف بها. يُسجَّل كما يسجّله عامل المصغرات، ويُقال حينها.
-                self.library.record_thumb_failure(entry.rel_path, str(error))
+                #
+                # والتسجيل نفسه يكتب في الفهرس، فقفل الفهرس هنا كان يخرج من
+                # معالج الفشل: لا كلمة عن المصغرة، ولا سطر في المكتبة. قيس
+                # (14:53): ``record_thumb_failure`` كان النداء الوحيد في ``ui/``
+                # داخل ``except`` بلا حارس. فيُقال السبب الأصلي، ويُقال إن
+                # السطر لم يُكتب، بدل أن يُسكت الاثنان.
                 thumb_error = describe_io_error(error)
+                try:
+                    self.library.record_thumb_failure(entry.rel_path, str(error))
+                except (OSError, ValueError, sqlite3.Error) as record_error:
+                    thumb_error = (
+                        f"{thumb_error} (ولم يُسجَّل في سجل المصغرات: "
+                        f"{describe_io_error(record_error)})"
+                    )
             if crop_now.value:
                 self.open_single_crop(entry, return_to_detail=False)
                 return

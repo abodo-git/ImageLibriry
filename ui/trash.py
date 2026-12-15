@@ -183,7 +183,14 @@ class TrashScreen(ScreenBase):
         def confirm_empty(_event) -> None:
             # نقرة ثانية على الزرّ نفسه (نقر مزدوج) تجد السلة قد فرغت: لا
             # يُقال «حُذف نهائياً: لا صور» عن فعل وقع مرة واحدة.
-            if not self.library.trashed_entries():
+            try:
+                still_there = self.library.trashed_entries()
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # قيس (14:53): القراءة كانت بلا حارس، فالنقرة الثانية لا تقول
+                # شيئاً إن كان الفهرس مشغولاً.
+                self._error(failure_text("تفريغ السلة", exc))
+                return
+            if not still_there:
                 return
             self.close_dialog()
             bar, count, name, stop = self.progress_dialog("حذف نهائي", len(entries))

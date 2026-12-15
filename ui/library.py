@@ -1730,6 +1730,18 @@ class LibraryScreen(ScreenBase):
         return self.library.paths_without_thumbnail()
 
     def _retry_missing_thumbs(self, _event=None) -> None:
+        """باب الزرّ محروس: المسح والقياس قبل الحلقة أيضاً يقرآن الفهرس.
+
+        قيس (14:53): ``clear_thumb_failures`` و``paths_without_thumbnail`` كانا
+        قبل ``try`` الحلقة، فالشرح هنا يقول «صار يُقال ويُوقَف» وقفل الفهرس في
+        أوّلهما كان يخرج من المعالج بلا كلمة. الحارس الآن على الباب كله.
+        """
+        try:
+            self._run_missing_thumbs()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("إعادة صنع المصغرات", exc))
+
+    def _run_missing_thumbs(self) -> None:
         """الطريق إلى خارج الفلتر: مصغرة مفقودة أو مسجّلة فشلاً تُصنع الآن.
 
         ما يُنهي الحلقة: دفعة لا تُنتج مصغرة واحدة، لا «حتى لا تبقى صورة
@@ -2338,7 +2350,13 @@ class LibraryScreen(ScreenBase):
         if not paths:
             self._toast("لا شيء في هذا العرض")
             return
-        self.selected = {entry.rel_path: entry for entry in self.library.entries_for_paths(paths)}
+        try:
+            found = self.library.entries_for_paths(paths)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # قيس (14:53): القراءة كانت بلا حارس، فالزرّ لا يحدّد شيئاً ولا يقول.
+            self._error(failure_text("تحديد كل ما في العرض", exc))
+            return
+        self.selected = {entry.rel_path: entry for entry in found}
         self._refresh_list()
 
     def _batch_entries(self) -> list[Entry]:
@@ -2782,7 +2800,12 @@ class LibraryScreen(ScreenBase):
         if not entries:
             self._toast("لا صور محددة")
             return
-        categories = [""] + [value for value in self.library.categories() if value]
+        try:
+            known = self.library.categories()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار النقل", exc))
+            return
+        categories = [""] + [value for value in known if value]
         dropdown = ft.Dropdown(
             label="التصنيف الجديد",
             options=[

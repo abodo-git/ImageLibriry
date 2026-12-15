@@ -910,7 +910,9 @@ class SettingsScreen(ScreenBase):
         self.close_dialog()
         try:
             self.library.data_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # ``data_dir`` يقرأ الفهرس قبل أن يُنشئ؛ و``OSError`` وحده كان
+            # يترك قفل الفهرس يخرج من المعالج بلا كلمة (قيس 14:53).
             self._error(failure_text("إنشاء المجلد", exc))
             return
         self.library.data_available = True

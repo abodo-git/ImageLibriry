@@ -130,7 +130,13 @@ class DetailScreen(ZoomPane, ScreenBase):
             self._export(entry, Path(folder))
 
         def unlink(_event) -> None:
-            self.library.unlink_duplicate(entry.rel_path)
+            try:
+                self.library.unlink_duplicate(entry.rel_path)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # قيس (14:53): الزرّ يكتب في الفهرس بلا حارس، فقفل الفهرس يخرج
+                # من المعالج فلا يُفكّ الربط ولا تُقال كلمة، والزرّ يبدو معطّلاً.
+                self._error(failure_text("فك ربط الصورة", exc, photo_label(entry)))
+                return
             self.show_detail(entry)
             self._toast("تم فك ربط الصورة من مجموعة التكرارات")
 
