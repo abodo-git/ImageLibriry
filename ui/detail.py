@@ -1191,6 +1191,18 @@ class DetailScreen(ZoomPane, ScreenBase):
         return True
 
     def _move_dialog(self, entry: Entry) -> None:
+        """باب حوار النقل محروس: بناؤه يقرأ الفهرس في موضعين.
+
+        قيس (14:29): ``folder_of`` و``categories`` تُقرأ قبل أن يُبنى الحوار؛
+        فإن كان الفهرس مشغولاً خرج الاستثناء من المعالج، فزرّ «نقل» لا يفتح
+        شيئاً ولا يقول لماذا — وهي الحالة نفسها التي حُرس فيها حوار السلة.
+        """
+        try:
+            self._build_move_dialog(entry)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار النقل", exc, photo_label(entry)))
+
+    def _build_move_dialog(self, entry: Entry) -> None:
         if not file_is_there(entry):
             # النقل ينقل ملفاً؛ وملفها غائب فلا حوار يُفتح لاختيار تصنيف
             # لصورة ليست هناك. نفس الجملة التي تقولها البطاقة.
@@ -1285,7 +1297,16 @@ class DetailScreen(ZoomPane, ScreenBase):
         ]
 
     def _open_colour_item(self, rel_path: str) -> None:
-        other = self.library.entries.get(rel_path)
+        """نقرة على صورة في قائمة الألوان: القراءة محروسة، والزرّ يقول سببه.
+
+        قيس (14:29): ``entries.get`` يقرأ الفهرس قبل أي بناء، وإن كان مشغولاً
+        خرج الاستثناء من المعالج فالنقرة لا تفتح شيئاً ولا تقول لماذا.
+        """
+        try:
+            other = self.library.entries.get(rel_path)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح الصورة من قائمة الألوان", exc))
+            return
         if other is not None:
             self.show_detail(other)
 
@@ -1399,6 +1420,18 @@ class DetailScreen(ZoomPane, ScreenBase):
         ]
 
     def _open_link_dialog(self, entry: Entry) -> None:
+        """باب حوار الربط محروس: بناؤه يقرأ الفهرس في ثلاثة مواضع.
+
+        قيس (14:29): ``duplicate_group_of``، ثم ``_similar_in_link``، ثم
+        ``all_entries`` في ``rebuild`` الأخير؛ وأي واحدة تفشل كانت تُخرج
+        الاستثناء من المعالج، فزرّ «ربط» لا يفتح شيئاً ولا يقول لماذا.
+        """
+        try:
+            self._build_link_dialog(entry)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار الربط", exc, photo_label(entry)))
+
+    def _build_link_dialog(self, entry: Entry) -> None:
         group = self.library.duplicate_group_of(entry.rel_path) or []
         checked: set[str] = {member for member in group if member != entry.rel_path}
         error_text = ft.Text("", size=11, color=DANGER)
@@ -1413,7 +1446,17 @@ class DetailScreen(ZoomPane, ScreenBase):
         def rebuild(_event=None) -> None:
             query = (search_field.value or "").strip().lower()
             rows: list[ft.Control] = []
-            for other in self.library.all_entries():
+            try:
+                every = self.library.all_entries()
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # rebuild يُنادى بعد فتح الحوار أيضاً (on_change)، فالحارس هنا
+                # لا عند الباب وحده: فشل القراءة يُقال في سطر الحوار، ولا
+                # يُغلق ما اختاره المستخدم.
+                error_text.value = failure_text("قراءة الصور للربط", exc)
+                if _event is not None:
+                    error_text.update()
+                return
+            for other in every:
                 if other.rel_path == entry.rel_path:
                     continue
                 haystack = (f"{other.name} {other.date:%Y-%m-%d} {other.rel_path}").lower()

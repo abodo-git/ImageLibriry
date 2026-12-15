@@ -1503,6 +1503,18 @@ class LibraryScreen(ScreenBase):
         )
 
     def _delete_category_dialog(self, category: str) -> None:
+        """باب حوار حذف التصنيف محروس: عدّه وأسماؤه تُقرأ قبل بناء الحوار.
+
+        قيس (14:29): ``category_counts`` و``categories`` تُقرأ قبل أن يُبنى
+        الحوار؛ فإن كان الفهرس مشغولاً خرج الاستثناء من المعالج، فبند «حذف
+        التصنيف» لا يفتح شيئاً ولا يقول لماذا.
+        """
+        try:
+            self._build_delete_category_dialog(category)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار حذف التصنيف", exc, f"«{category}»"))
+
+    def _build_delete_category_dialog(self, category: str) -> None:
         """الحذف يقول ما سيحدث قبل أن يحدث: العدد والأسماء والمصير."""
         photos = self.library.category_counts().get(category, 0)
         sub = [other for other in self.library.categories() if other.startswith(category + "/")]
