@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from core import (
     has_time_of_day,
     parse_datetime_text,
 )
-from ui.base import ScreenBase
+from ui.base import ScreenBase, failure_text
 from ui.theme import (
     BORDER,
     CARD,
@@ -89,16 +90,29 @@ class AddScreen(ScreenBase):
                 date_field.error = "صيغة غير صحيحة، استخدم YYYY-MM-DD HH:MM:SS"
                 date_field.update()
                 return
-            entry = self.library.add_image(
-                source,
-                name_field.value or "",
-                parsed,
-                category=(None if category_field.value == "__date__" else category_field.value),
-                # بلا ساعة في النص لا ندّعي ساعة: البطاقة تعرض التاريخ وحده
-                time_known=has_time_of_day(typed),
-                # ما في الحقل الآن: ما اقترحه البرنامج، أو ما كتبه المستخدم.
-                date_source=date_source if typed == prefill else DATE_SOURCE_USER,
-            )
+            try:
+                entry = self.library.add_image(
+                    source,
+                    name_field.value or "",
+                    parsed,
+                    category=(
+                        None
+                        if category_field.value == "__date__"
+                        else category_field.value
+                    ),
+                    # بلا ساعة في النص لا ندّعي ساعة: البطاقة تعرض التاريخ وحده
+                    time_known=has_time_of_day(typed),
+                    # ما في الحقل الآن: ما اقترحه البرنامج، أو ما كتبه المستخدم.
+                    date_source=date_source if typed == prefill else DATE_SOURCE_USER,
+                )
+            except (OSError, ValueError, sqlite3.Error) as error:
+                # الزرّ كان يرفع من معالج الحدث: لا كلمة، ولا شيء يقع، فيبدو
+                # معطّلاً — والنافذة بلا console لا يُقرأ فيها أثر الخطأ. السبب
+                # يُقال، ويبقى النموذج بما كتبه المستخدم ليصلح ويعيد.
+                # والثلاثة معاً: قرص، واسم، وفهرس مقفل — وترك ``sqlite3.Error``
+                # خارج القائمة هو ما جعل هذا الزرّ يرفع مرة أخرى في الاختبار.
+                self._error(failure_text("إضافة الصورة", error, source.name))
+                return
             # مصغرة تلقائية من منتصف الصورة، ثم القص إن طلبه المستخدم الآن
             thumb_error = ""
             try:
