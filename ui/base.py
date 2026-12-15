@@ -612,6 +612,16 @@ class ScreenBase:
         if isinstance(stack, list) and target in stack:
             stack.remove(target)
 
+    def _abort_progress(self, message: str) -> None:
+        """فشل في خيط العمل: يُغلق حوار التقدّم ويُقال السبب.
+
+        كل دفعة تعمل في خيط وتفتح حوار تقدّم. ونداء المكتبة بلا حارس يعني:
+        الحوار يبقى مفتوحاً بشريط لا ينتهي، ولا كلمة — أسوأ من رسالة فشل،
+        لأن الزرّ الذي ضُغط لا ينتهي ولا يقول شيئاً.
+        """
+        self.close_progress_dialog()
+        self._error(message)
+
     def _toast(self, message: str, error: bool = False) -> None:
         self.page.show_dialog(
             ft.SnackBar(

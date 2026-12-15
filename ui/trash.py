@@ -169,9 +169,14 @@ class TrashScreen(ScreenBase):
                     self._toast(said)
 
             def work() -> None:
-                report = self.library.empty_trash(
-                    progress=progress, should_stop=stop.is_set
-                )
+                try:
+                    report = self.library.empty_trash(
+                        progress=progress, should_stop=stop.is_set
+                    )
+                except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار مفتوحاً
+                    message = failure_text("تفريغ السلة", exc)
+                    self.on_ui_thread(lambda: self._abort_progress(message))
+                    return
                 # الإغلاق والرسالة على خيط الواجهة: من خيط العمل لا يصلان
                 self.on_ui_thread(lambda: finish(report))
 

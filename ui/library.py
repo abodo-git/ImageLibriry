@@ -2399,9 +2399,14 @@ class LibraryScreen(ScreenBase):
                 self._toast(message)
 
         def work() -> None:
-            report = self.library.rotate_entries(
-                entries, progress=progress, should_stop=stop.is_set
-            )
+            try:
+                report = self.library.rotate_entries(
+                    entries, progress=progress, should_stop=stop.is_set
+                )
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار مفتوحاً
+                message = failure_text("تدوير الصور", exc)
+                self.on_ui_thread(lambda: self._abort_progress(message))
+                return
             self.on_ui_thread(lambda: finish(report))
 
         runner = getattr(self.page, "run_thread", None)
@@ -2508,9 +2513,14 @@ class LibraryScreen(ScreenBase):
                 self._toast(message)
 
         def work() -> None:
-            report = self.library.export_entries(
-                entries, progress=progress, should_stop=stop.is_set
-            )
+            try:
+                report = self.library.export_entries(
+                    entries, progress=progress, should_stop=stop.is_set
+                )
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار مفتوحاً
+                message = failure_text("تصدير الصور", exc)
+                self.on_ui_thread(lambda: self._abort_progress(message))
+                return
             self.on_ui_thread(lambda: finish(report))
 
         runner = getattr(self.page, "run_thread", None)
@@ -2828,9 +2838,14 @@ class LibraryScreen(ScreenBase):
                 self._toast_undo(message, lambda: self._undo_batch_trash(report.done))
 
             def work() -> None:
-                report = self.library.trash_entries(
-                    present, progress=progress, should_stop=stop.is_set
-                )
+                try:
+                    report = self.library.trash_entries(
+                        present, progress=progress, should_stop=stop.is_set
+                    )
+                except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار مفتوحاً
+                    message = failure_text("حذف الصور", exc)
+                    self.on_ui_thread(lambda: self._abort_progress(message))
+                    return
                 self.on_ui_thread(lambda: finish(report))
 
             runner = getattr(self.page, "run_thread", None)
@@ -3484,7 +3499,12 @@ class LibraryScreen(ScreenBase):
         progress = self.progress_reporter(bar, count, name, stop)
 
         def work() -> None:
-            added = self.library.scan(should_stop=stop.is_set, progress=progress)
+            try:
+                added = self.library.scan(should_stop=stop.is_set, progress=progress)
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار مفتوحاً
+                message = failure_text("تحديث المكتبة", exc)
+                self.on_ui_thread(lambda: self._abort_progress(message))
+                return
             report = self.library.last_scan
             # الإغلاق والرسالة على خيط الواجهة: من خيط العمل لا تصل إلى الشاشة
             self.on_ui_thread(lambda: self._finish_refresh(added, report))
