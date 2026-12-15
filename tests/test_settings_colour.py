@@ -144,4 +144,7 @@ def test_the_section_says_when_a_photo_could_not_be_read(tmp_path: Path) -> None
     shown = said(page.dialogs[-1])
     assert "تعذّرت قراءة بصمتها" in shown, "صورة مفقودة من المقارنة بلا كلمة"
     assert "صورة واحدة" in shown
-    assert "OSError" in shown, "العدد بلا سبب لا يقول ما جرى"
+    # السبب المخزَّن نصّ نظام: يُترجم إن عُرف، ويُقال إنه غير معروف إن لم يُعرف.
+    # وكان الفحص يطلب ظهور "OSError" بلفظه، فكان يقيس نصّ نظام على شاشة عربية —
+    # وهو ما تمنعه القاعدة في `docs/next-release.md` (قرار 77).
+    assert "السبب غير معروف" in shown, "العدد بلا سبب لا يقول ما جرى"

@@ -628,7 +628,11 @@ class SettingsScreen(ScreenBase):
         if not failed:
             return []
         reasons = self.library.colour_failure_map()
-        first = next(iter(reasons.values()), "")
+        # السبب المخزَّن نصّ النظام كما كتبه العامل، فلا يُعرض على شاشة عربية
+        # بلفظه: يُترجم بـ``reason_text`` كما يفعل شريط المصغرات، وما لا يُعرف
+        # يُقال إنه غير معروف (قرار 77). وكان السطر يقول
+        # «أول سبب: cannot identify image file».
+        first = reason_text(next(iter(reasons.values()), "")) or "السبب غير معروف"
         return [
             ft.Text(
                 f"{photo_count(failed)} تعذّرت قراءة بصمتها اللونية، فلا تظهر في "
