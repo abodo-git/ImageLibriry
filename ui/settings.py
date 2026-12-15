@@ -306,6 +306,12 @@ class SettingsScreen(ScreenBase):
             handler = getattr(self, row.action, None) if row.action else None
             if row.fix is not None and handler is not None:
                 line.append(ft.TextButton(row.fix, on_click=handler))
+            elif row.fix is not None:
+                # سطر يقول ما يُفعل، ولا زرّ: الزرّ يسقط حين لا يكون اسم الفعل
+                # دالةً في هذه الشاشة (``getattr`` يُعيد None)، وكان السطر
+                # يبقى بلا مخرج ولا كلمة. قيس (20:48): الأسماء الأربعة كلها
+                # موجودة اليوم — فالحارس هو ما يمنع أن يسقط واحد بصمت.
+                line.append(ft.Text(f"الإصلاح: {row.fix}", size=11, color=MUTED))
             box.controls.append(
                 ft.Row(line, vertical_alignment=ft.CrossAxisAlignment.CENTER)
             )
