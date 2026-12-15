@@ -3391,9 +3391,16 @@ class Library:
         return grid if grid in COLOUR_GRIDS else COLOUR_GRID
 
     def signature_count(self) -> int:
-        """عدد البصمات المحسوبة الآن: الرقم الذي يُقال للمستخدم قبل مسحها."""
+        """عدد البصمات المحسوبة الآن لصور المكتبة: الرقم الذي يُقال قبل مسحها.
+
+        والشرط ``status = 'ok'`` جزء من العدّ لا زيادة: صورة ذهب ملفها ليست
+        صورة ستُعاد بصمتها، والرقم هنا يُقال في حوار «ستُمسح بصمة اللون لـN
+        صور، وتُعاد في الخلف: تقدير كذا». بلا الشرط قال الحوار ذلك عن صورة
+        ليست في المكتبة، وقدّر زمناً لعمل لن يقع (قيس 00:16: 3 بصمات مقابل
+        صورتين). وهو الصنف نفسه الذي أُغلق في القرار 79 من جهة العرض.
+        """
         row = self.conn.execute(
-            "SELECT count(*) AS n FROM items WHERE colour IS NOT NULL"
+            "SELECT count(*) AS n FROM items WHERE status = 'ok' AND colour IS NOT NULL"
         ).fetchone()
         return int(row["n"])
 
