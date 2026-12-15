@@ -1935,10 +1935,16 @@ class RenameReport:
 
     planned: int = 0
     moved: int = 0
+    # صفوف وجدت ملفها في المسار الجديد: نقل المجلد حملها في هذه المحاولة، أو
+    # محاولة سابقة حملتها. فلا يصلح هذا العدّ وحده دليلاً على انقطاع سابق —
+    # في إعادة تسمية عادية كل الصفوف «منتقلة أصلاً».
     already: int = 0
     failed: int = 0
     failure: str = ""
     failure_name: str = ""
+    # محاولة سابقة نقلت المجلد فعلاً (المجلد القديم غير موجود عند البدء):
+    # هذا هو الدليل، لا ``already``.
+    resumed: bool = False
 
 
 @dataclass
@@ -5063,6 +5069,8 @@ class Library:
             return 0
         source = self.data_dir / Path(old)
         target = self.data_dir / Path(target_rel)
+        # الدليل على انقطاع سابق: المجلد القديم ليس هناك والمجلد الجديد هناك.
+        resumed = not source.exists() and target.exists()
         if source.exists() and target.exists():
             # دمج مجلدين بلا قرار إنسان يخلط صوراً في تصنيف لم يطلبه أحد.
             raise UserFacingValueError(
@@ -5083,7 +5091,7 @@ class Library:
                 (old, old + "/%"),
             )
         )
-        report = RenameReport(planned=len(rows))
+        report = RenameReport(planned=len(rows), resumed=resumed)
         moves: list[list[str | None]] = []
 
         def rename_one(row: object) -> None:
