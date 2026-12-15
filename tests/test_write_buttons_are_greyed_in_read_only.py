@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import flet as ft
@@ -155,3 +158,74 @@ def test_a_greyed_button_is_a_writer_and_not_a_navigator(tmp_path: Path) -> None
     finally:
         library.close()
         unlock(root)
+
+
+# -- التعطيل يُرى: قياس من البكسلات ------------------------------------
+
+
+def pixel_tools_present() -> bool:
+    return all(
+        shutil.which(name) for name in ("Xvfb", "xfwm4", "xdotool", "xwininfo", "xwd", "ffmpeg")
+    )
+
+
+def shoot(destination: Path, mode: str) -> Path:
+    """صورة للشاشة على مكتبة بالحالة المطلوبة، بالأداة التي تُشغّل البرنامج."""
+    script = Path(__file__).resolve().parent.parent / "tools" / "shot_read_only.sh"
+    result = subprocess.run(
+        [str(script), str(destination), mode, "1200", "850"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert "SHOT" in result.stdout, result.stdout + result.stderr
+    return destination
+
+
+def orange_box(path: Path):
+    """حدود الزرّ البرتقالي في الصورة القابلة للكتابة: موضعه هو نفسه في الحالتين."""
+    image = Image.open(path).convert("RGB")
+    pixels = image.load()
+    xs: list[int] = []
+    ys: list[int] = []
+    for y in range(0, 140):
+        for x in range(0, image.width):
+            r, g, b = pixels[x, y]
+            if r > 200 and 110 < g < 190 and b < 80:
+                xs.append(x)
+                ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def mean_colour(path: Path, box) -> tuple[float, float, float]:
+    raw = Image.open(path).convert("RGB").crop(box).tobytes()
+    channels = [raw[i] for i in range(len(raw))]
+    count = len(channels) / 3
+    return (
+        sum(channels[0::3]) / count,
+        sum(channels[1::3]) / count,
+        sum(channels[2::3]) / count,
+    )
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win") or not pixel_tools_present(),
+    reason="لا شاشة ولا أدوات التقاط هنا: التعطيل المرئي غير مقيس في هذه البيئة",
+)
+def test_the_disabled_button_looks_disabled_in_pixels(tmp_path: Path) -> None:
+    """`disabled` في الشجرة لا تغيّر بكسلًا. الحارس يقيس ما يراه صاحب المكتبة.
+
+    قيس قبل الإصلاح (01:49): «إضافة صورة» برتقالي (231، 151، 15) في الحالتين،
+    أي زرّ لا يعمل وهو أبرز شيء على الشاشة. وبعد الشفافية صار (105، 90، 81):
+    فرق 84 لكل قناة. والحارس يطلب فرقاً يراه الناس (25 فأكثر)، لا علماً مضبوطاً.
+    """
+    writable = shoot(tmp_path / "writable.png", "writable")
+    readonly = shoot(tmp_path / "readonly.png", "readonly")
+    box = orange_box(writable)
+    assert box is not None, "لم يُوجد الزرّ البرتقالي في الصورة القابلة للكتابة"
+    before = mean_colour(writable, box)
+    after = mean_colour(readonly, box)
+    delta = sum(abs(a - b) for a, b in zip(before, after, strict=True)) / 3
+    assert delta >= 25, (
+        f"الزرّ المعطّل لا يبدو معطّلاً: قبل {before}، بعد {after}، فرق {delta:.1f}"
+    )

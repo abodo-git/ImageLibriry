@@ -447,6 +447,9 @@ READ_ONLY_WHY = (
     "المكتبة إلى مجلد يُكتب فيه من شريط التحذير."
 )
 
+# تعطيل يُرى: قياس 01:49 أن `disabled` وحدها لا تغيّر لوناً على الشاشة.
+DISABLED_OPACITY = 0.38
+
 WRITE_HANDLERS = frozenset(
     {
         "_on_add",
@@ -589,6 +592,12 @@ class ScreenBase:
         for control in walk_controls(controls):
             if handler_names(control) & WRITE_HANDLERS:
                 control.disabled = True
+                # والتعطيل يُرى: `disabled` وحدها في الشجرة لا تغيّر بكسلًا،
+                # و`style=ft.ButtonStyle(color=...)` يغلب لون التعطيل من السمة
+                # فبقي الزرّ البرتقالي برتقالياً وهو لا يعمل (قيس 01:49 في
+                # صورة). فالشفافية تنزل بالزرّ كلّه على أي خلفية - فاتحة أو
+                # داكنة - بلا معرفة الخلفية.
+                control.opacity = DISABLED_OPACITY
                 control.tooltip = READ_ONLY_WHY
 
     def open_single_crop(self, entry: Entry, return_to_detail: bool) -> None:
