@@ -4274,6 +4274,12 @@ class Library:
                         content_hash=digest,
                         size=stat.st_size,
                         mtime=stat.st_mtime,
+                        time_known=time_known,
+                        # المصدر يُحمَل مع الكائن كما في الصفّ: الشاشة تقرأ
+                        # الكائن لا الصفّ، فغيابه هنا يجعلها تقول «لا يُعرف من
+                        # أين جاء هذا التاريخ» عن تاريخ قُرئ من وقت الملف أو
+                        # كتبه صاحب المكتبة بيده (قيس 00:40).
+                        date_source=date_source,
                     ),
                 )
                 report.added += 1
@@ -4917,6 +4923,9 @@ class Library:
                 size=size,
                 mtime=mtime,
                 time_known=time_known,
+                # كما في الصفّ: الشاشة تقرأ الكائن، وغياب المصدر منها يقول
+                # «لا يُعرف» عن تاريخ كتبه صاحب المكتبة بيده (قيس 00:40).
+                date_source=date_source,
             )
             dict.__setitem__(self.entries, rel_path, entry)
         else:
