@@ -11,11 +11,23 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import flet as ft
+import pytest
 from PIL import Image
 
 import main as app_module
 from core import Library
 
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    """لا صفحة حقيقية هنا، فتحديث عنصر تحكم لا معنى له — ويُعاد بعده.
+
+    كان الضبط إسناداً مباشراً داخل كل اختبار بلا إعادة: يبقى في العملية
+    كلها، فيصمت خطأ «Control must be added to the page first» في كل اختبار
+    يعمل بعده. و``test_failure_names`` كان ينجح داخل الحزمة ويسقط وحده لأنه
+    كان يعتمد على هذا التسريب.
+    """
+    monkeypatch.setattr(ft.BaseControl, "update", lambda _self: None)
 
 def drag(instance, start: tuple[float, float], end: tuple[float, float]) -> None:
     """سحب واحد كالذي يرسله العميل: ضغط، تحديث، ثم إفلات."""
@@ -59,7 +71,6 @@ def open_crop(tmp_path: Path, size=(800, 600)):
 
 def test_the_handles_are_the_same_pixel_size_at_one_x_and_four_x(tmp_path: Path) -> None:
     """سبب التصميم نفسه: المقابض على الشاشة لا داخل شجرة مكبَّرة."""
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         one_x = [(h.width, h.height) for h in instance.handles.values()]
@@ -73,7 +84,6 @@ def test_the_handles_are_the_same_pixel_size_at_one_x_and_four_x(tmp_path: Path)
 def test_dragging_inside_the_frame_moves_it_and_leaves_the_image_alone(
     tmp_path: Path,
 ) -> None:
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         instance._box = (0.25, 0.25, 0.75, 0.75)
@@ -91,7 +101,6 @@ def test_dragging_inside_the_frame_moves_it_and_leaves_the_image_alone(
 
 
 def test_resizing_keeps_the_opposite_edge_where_it_was(tmp_path: Path) -> None:
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         instance._box = (0.2, 0.2, 0.8, 0.8)
@@ -106,7 +115,6 @@ def test_resizing_keeps_the_opposite_edge_where_it_was(tmp_path: Path) -> None:
 
 
 def test_the_frame_cannot_be_dragged_outside_the_image(tmp_path: Path) -> None:
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         instance._box = (0.1, 0.1, 0.4, 0.4)
@@ -122,7 +130,6 @@ def test_the_frame_cannot_be_dragged_outside_the_image(tmp_path: Path) -> None:
 
 def test_zoom_keeps_the_frame_centre_where_it_was(tmp_path: Path) -> None:
     """التكبير حول الإطار لا حول النافذة."""
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         # إطار خارج المركز: إطار في المنتصف لا يفرّق بين التكبير حوله وحول
@@ -141,7 +148,6 @@ def test_zoom_keeps_the_frame_centre_where_it_was(tmp_path: Path) -> None:
 
 def test_the_saved_crop_is_the_normalised_box(tmp_path: Path) -> None:
     """ما يُحفظ إحداثيات صورة (0..1): التكبير عرض لا يغيّر ما سيُقص."""
-    ft.BaseControl.update = lambda self: None
     instance, library, entry = open_crop(tmp_path)
     try:
         saved: list[tuple[float, float, float, float]] = []
@@ -160,7 +166,6 @@ def test_the_gesture_is_chosen_once_at_pointer_down(tmp_path: Path) -> None:
     وما زال القرار يُتخذ عند الضغط لا في أثناء السحب: تغيير التكبير في منتصف
     السحب لا يبدّل ما يفعله السحب الجاري.
     """
-    ft.BaseControl.update = lambda self: None
     instance, library, _entry = open_crop(tmp_path)
     try:
         instance._box = (0.25, 0.25, 0.75, 0.75)

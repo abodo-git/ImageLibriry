@@ -11,12 +11,24 @@ import errno
 from pathlib import Path
 
 import flet as ft
+import pytest
 from test_ui_flows import FakePage, make_image
 
 import core
 import main as app_module
 from core import Library, TrashReport
 from ui.library import _failed_name
+
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    """عناصر ``FakePage`` ليست على صفحة، فتحديثها يرفع — ولا معنى له هنا.
+
+    كان هذا الملف ينجح داخل الحزمة ويسقط وحده (3 سقطت / 1 نجح، 06:25) لأن
+    ``test_crop_frame`` كان يضبط ``ft.BaseControl.update`` ضبطاً لا يُعاد،
+    فيصل إلينا ونحن لا نطلب شيئاً. الحارس الآن يمنع ذلك، والحارس هنا مكتوب.
+    """
+    monkeypatch.setattr(ft.BaseControl, "update", lambda _self: None)
 
 
 def test_trash_report_names_the_first_photo_that_failed(tmp_path: Path, monkeypatch) -> None:

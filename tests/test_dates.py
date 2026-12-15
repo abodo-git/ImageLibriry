@@ -89,6 +89,18 @@ def test_adding_a_photo_without_a_time_does_not_invent_one(
         reopened.close()
 
 
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    """تحديث عنصر تحكم لا معنى له في صفحة اختبار — ويُعاد بعد الاختبار.
+
+    كان إسناداً مباشراً بلا إعادة، فيبقى في العملية كلها ويصمت أخطاء تحديث
+    حقيقية في اختبارات تعمل بعده.
+    """
+    import flet as ft
+
+    monkeypatch.setattr(ft.BaseControl, "update", lambda _self: None)
+
+
 def test_the_card_shows_no_clock_for_an_unknown_time(tmp_path: Path) -> None:
     """ما يراه المستخدم: سطر التاريخ على البطاقة بلا ساعة موهومة."""
     import flet as ft
@@ -96,7 +108,6 @@ def test_the_card_shows_no_clock_for_an_unknown_time(tmp_path: Path) -> None:
 
     import main as app_module
 
-    ft.BaseControl.update = lambda self: None
     make_image(tmp_path / "Data" / "d" / "2026-05-01.jpg")
     library = Library(root=tmp_path)
     page = FakePage()

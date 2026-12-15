@@ -545,6 +545,21 @@
     وسياقان: فهرس مقفل وقرص ممتلئ)، ويقيس أن الحوار كان مفتوحاً وقت الفشل —
     إغلاق حوار لم يُفتح ليس إصلاحاً.
 
+31. **حزمة خضراء تعتمد على ترتيب التجميع ليست دليلاً.** قيس (06:25):
+    `tests/test_failure_names.py` وحده = **3 سقطت / 1 نجح**، ونفسه داخل الحزمة
+    الكاملة ينجح. السبب سبعة أسطر في `test_crop_frame.py` وسطر في
+    `test_dates.py` تضبط ``ft.BaseControl.update = lambda self: None`` بلا
+    إعادة: يبقى الضبط في العملية كلها، فيصمت خطأ «Control must be added to
+    the page first» في كل اختبار يعمل بعده، وكانت ثلاثة اختبارات تنجح على
+    تسريب غيرها لا على عملها.
+    الآن كل ضبط عبر ``monkeypatch.setattr`` (يُعاد وحده)، و`test_failure_names`
+    يحمل حارسه المكتوب، وحارس `tests/test_no_test_patches_flet_without_restoring.py`
+    يقرأ كل ملفات `tests/` بـ``ast`` ويسقط على أي إسناد لعنصر من Flet خارج
+    ``monkeypatch``، ويسمّي الملف والسطر؛ ونطاقه مقيس، وله ضابطان: سطر مزروع
+    يُكشف، و``monkeypatch.setattr`` لا يُكشف.
+    والقياس في الاتجاهين: الحزمة كاملة **1267 passed، 3 skipped** بترتيب
+    الملفات، و**1267 passed، 3 skipped** بالترتيب المعاكس.
+
 ## حدّ الحارس: نداء Flet غير المتزامن
 
 `tests/test_no_async_flet_call_is_dropped.py` يمنع نداء دالة Flet غير متزامنة
