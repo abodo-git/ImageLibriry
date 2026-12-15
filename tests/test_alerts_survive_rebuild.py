@@ -65,17 +65,28 @@ def test_the_corrupt_index_notice_survives_a_rebuild(tmp_path: Path) -> None:
 
 def test_a_resolved_condition_takes_its_notice_with_it(tmp_path: Path) -> None:
     root = library_with_one_photo(tmp_path)
+    # الصورة تُفسد قبل بناء الشاشة: العامل يحاول مصغرتها فيفشل ويُبقي السجلّ.
+    # وكان السجلّ يُزرع على صورة سليمة، فالعامل ينجح ويمحو السجلّ في سباق:
+    # قيس 3 سقوطات في 12 تشغيلاً (23:56). والسلوك المقيس هو الشريط لا سرعة
+    # العامل، فالحالة تُثبَّت لا تُرجى.
+    (tmp_path / "Data" / "d" / "2026-01-01_090000.jpg").write_bytes(b"not an image")
     library = Library(root=root, scan_now=True)
-    library.record_thumb_failure("d/2026-01-01_030405.jpg", "cannot identify image file")
+    # المسار الحقيقي للصورة: سجلّ مسار مخترع كان يُظهر تحذيراً عن صورة ليست في
+    # المكتبة، وهو العيب نفسه في قرار 79.
+    library.record_thumb_failure(
+        next(iter(library.entries)), "cannot identify image file"
+    )
     page = FakePage()
     instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
     try:
         instance._refresh_list()
         assert "تعذّر تجهيز المصغرات" in texts(instance.root.content)
         # زال السبب: الشرط لم يعد قائماً، فيجب ألا يبقى نسخة قديمة في الشريط
+        instance.thumbs.stop()
         library.clear_thumb_failures()
-        instance._refresh_list()
-        instance._refresh_alerts()
+        # البناء الكامل هو ما يقرأ الخريطة من جديد (كما يفعل عند فتح الشاشة)؛
+        # إعادة رسم القائمة وحدها ترسم الخريطة القديمة التي في الذاكرة.
+        instance.show_library()
         assert "تعذّر تجهيز المصغرات" not in texts(instance.root.content)
     finally:
         instance.thumbs.stop()

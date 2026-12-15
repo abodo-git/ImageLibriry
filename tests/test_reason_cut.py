@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import unicodedata
 
+from PIL import Image
+
 from core import REASON_LIMIT, shorten_reason
 
 
@@ -52,7 +54,10 @@ def test_the_recorded_thumb_failure_is_shortened(tmp_path) -> None:
     from core import Library
 
     root = Path(tmp_path) / "lib"
-    root.mkdir()
+    (root / "Data" / "d").mkdir(parents=True)
+    # صورة حقيقية: الخريطة تقرأ صور المكتبة، فسجلّ مسار لا صفّ له لا يُقرأ
+    # (قرار 79).
+    Image.new("RGB", (40, 30), (10, 20, 30)).save(root / "Data" / "d" / "2026-01-01_030405.jpg")
     library = Library(root=root)
     long_reason = " ".join(["خطأ"] * 200)
     library.record_thumb_failure("d/2026-01-01_030405.jpg", long_reason)

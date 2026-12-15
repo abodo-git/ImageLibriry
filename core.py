@@ -7228,14 +7228,23 @@ class Library:
             )
 
     def thumb_failure_map(self) -> dict[str, str]:
-        """كل صورة تعذّرت مصغرتها مع سبب الفشل كما سجّله العامل.
+        """كل صورة في المكتبة تعذّرت مصغرتها مع سبب الفشل كما سجّله العامل.
 
         القارئ يحتاج السبب لا العدد فقط: بطاقة تقول "تعذّرت" بلا سبب تترك
         المستخدم بلا خطوة تالية.
+
+        والصفّ الذي ذهب ملفه لا يُعدّ: سجلّه يبقى في الجدول (فإن عاد الملف
+        عاد السبب صحيحاً)، لكن الشريط يعدّ الصور التي في المكتبة. بلا هذا
+        الشرط ظهرت الصورة الواحدة في تحذيرين متناقضين: «ملفاتها مفقودة من
+        Data: صورة واحدة»، و«تعذّر تجهيز المصغرات: صورة واحدة، أول سبب: الملف
+        ليس صورة يمكن قراءتها» — وسببٌ عن ملف ليس في القرص (قيس 23:48).
         """
         return {
             row["rel_path"]: row["error"]
-            for row in self.conn.execute("SELECT rel_path, error FROM thumb_failures")
+            for row in self.conn.execute(
+                "SELECT f.rel_path AS rel_path, f.error AS error FROM thumb_failures f"
+                " JOIN items i ON i.rel_path = f.rel_path AND i.status = 'ok'"
+            )
         }
 
     def paths_with_guessed_date(self) -> list[str]:
@@ -7380,16 +7389,26 @@ class Library:
         )
 
     def colour_failure_map(self) -> dict[str, str]:
-        """كل صورة تعذّرت بصمتها مع سببها، ليُقال السبب لا العدد وحده."""
+        """كل صورة في المكتبة تعذّرت بصمتها مع سببها، ليُقال السبب لا العدد وحده.
+
+        والصفّ الذي ذهب ملفه لا يُعدّ، كسجلّ المصغرات: سببٌ عن ملف ليس في
+        القرص سببٌ لا يخصّ شيئاً، وسجلّه يبقى في الجدول حتى يعود الملف.
+        """
         return {
             row["rel_path"]: row["error"]
-            for row in self.conn.execute("SELECT rel_path, error FROM colour_failures")
+            for row in self.conn.execute(
+                "SELECT f.rel_path AS rel_path, f.error AS error FROM colour_failures f"
+                " JOIN items i ON i.rel_path = f.rel_path AND i.status = 'ok'"
+            )
         }
 
     def count_colour_failures(self) -> int:
         """عدد الصور التي تعذّرت بصمتها، وهو ما يعرضه سطر التحذير."""
         return int(
-            self.conn.execute("SELECT COUNT(*) FROM colour_failures").fetchone()[0]
+            self.conn.execute(
+                "SELECT COUNT(*) FROM colour_failures f"
+                " JOIN items i ON i.rel_path = f.rel_path AND i.status = 'ok'"
+            ).fetchone()[0]
         )
 
     def clear_thumb_failures(self) -> int:

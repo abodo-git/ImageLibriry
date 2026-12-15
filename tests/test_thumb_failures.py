@@ -76,9 +76,12 @@ def no_real_updates(monkeypatch):
 
 def test_failure_map_carries_the_reason(tmp_path: Path) -> None:
     library = make_library(tmp_path)
-    library.record_thumb_failure(BROKEN, ERROR)
+    # على صورة في المكتبة لا على مسار مخترع: الخريطة تقرأ صور المكتبة، وسجلّ
+    # مسار لا صفّ له ولا ملف لا يصف شيئاً (قرار 79).
+    photo = next(iter(library.entries))
+    library.record_thumb_failure(photo, ERROR)
     try:
-        assert library.thumb_failure_map() == {BROKEN: ERROR}
+        assert library.thumb_failure_map() == {photo: ERROR}
     finally:
         library.close()
 
