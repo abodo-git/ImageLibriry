@@ -131,7 +131,10 @@ def test_an_empty_that_fails_does_not_say_deleted(tmp_path: Path, monkeypatch) -
         assert "تعذّر" in said, said
         assert victim.name in said, f"لم يُسمَّ الفاشل: {said}"
         assert "القرص ممتلئ" in said, said
-        assert "نهائياً:" not in said, f"أُعلن الحذف في رسالة فشل: {said}"
+        # الحذف الجزئي يُقال بعدده: ما ذهب يُقال ذهب، وما تعذّر يُقال تعذّر.
+        # والممنوع هو سطر النجاح وحده، لأنه يقول إن السلة فرغت ولم تفرغ.
+        assert "حُذفت نهائياً: صورتان" not in said, f"أُعلن نجاح كامل في رسالة فشل: {said}"
+        assert "والباقي في السلة: صورة واحدة" in said, said
     finally:
         app.thumbs.stop()
         library.close()

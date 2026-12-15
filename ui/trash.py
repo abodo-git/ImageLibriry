@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import flet as ft
@@ -70,6 +71,42 @@ class TrashScreen(ScreenBase):
         self._toast(f"حُذفت نهائياً: «{entry.name}»")
         return True
 
+    def _photos_left_in_trash(self) -> int | None:
+        """كم صورة في السلة الآن، أو ``None`` إن تعذّر عدّها.
+
+        ``None`` لا يعني صفراً: يعني أن العدّ لم يقع، فلا يُبنى عليه رقم.
+        """
+        with contextlib.suppress(Exception):
+            return len(self.library.trashed_entries())
+        return None
+
+    def _empty_trash_result(self, report) -> str:
+        """سطر واحد لتفريغ السلة: حُذف كم، وتعذّر كم، وما بقي في السلة الآن.
+
+        كان للمسارين شكلان: الإيقاف يقول «والباقي في السلة» بلا عدد، والفشل
+        يقول «تعذّر 2: «اسم» — سبب» ولا يقول إن الاثنتين ما زالتا في السلة، ولا
+        أن الإفراغ الثاني يكملهما. ومن قرأ «حُذف 3 وتعذّر 2» لا يعرف أين ذهبت
+        الاثنتان، فيحسبها ذهبت مع الثلاث.
+        """
+        parts: list[str] = []
+        if report.cancelled:
+            head = f"أُوقف تفريغ السلة بعد {photo_count(report.deleted, accusative=True)}"
+            if report.planned and report.deleted < report.planned:
+                head += f" من {photo_count(report.planned, accusative=True)}"
+            parts.append(head)
+        else:
+            parts.append(f"{photo_verb('حُذف')} نهائياً: {photo_count(report.deleted)}")
+        if report.failed:
+            first = f": «{failed_name(report)}»" if report.failure_name else ""
+            reason = f" — {report.failure}" if report.failure else ""
+            parts.append(f"{photo_verb('تعذّر')} {photo_count(report.failed)}{first}{reason}")
+        left = self._photos_left_in_trash()
+        if left:
+            # العدد مقروء من السلة الآن لا من عدّاد في الذاكرة: الرقم يصف
+            # المكان الذي يُسمّيه. وإن تعذّر قراءته لا يُقال رقم أصلاً.
+            parts.append(f"والباقي في السلة: {photo_count(left)}، وأعد الإفراغ ليكمل")
+        return "، ".join(parts)
+
     def _trash_dialog(self) -> None:
         entries = self.library.trashed_entries()
         # ما في السلة يُقاس على القرص: صفٌّ بقي وملفه ذهب من خارج البرنامج
@@ -124,20 +161,12 @@ class TrashScreen(ScreenBase):
             def finish(report) -> None:
                 self.close_progress_dialog()
                 self.show_library()
-                if report.cancelled:
-                    self._toast(
-                        f"أُوقف تفريغ السلة بعد {photo_count(report.deleted, accusative=True)}"
-                        f" من {photo_count(report.planned, accusative=True)}، والباقي في السلة"
-                    )
-                elif report.failed:
-                    self._error(
-                        f"{photo_verb('حُذف')} نهائياً {photo_count(report.deleted)}،"
-                        f" و{photo_verb('تعذّر')} {photo_count(report.failed)}:"
-                        f" {failed_name(report)}"
-                        f" — {report.failure}"
-                    )
+                said = self._empty_trash_result(report)
+                # الفشل يبقى بلون الخطأ، والنجاح عابراً — والسطر واحد في الحالين.
+                if report.failed:
+                    self._error(said)
                 else:
-                    self._toast(f"{photo_verb('حُذف')} نهائياً: {photo_count(report.deleted)}")
+                    self._toast(said)
 
             def work() -> None:
                 report = self.library.empty_trash(
