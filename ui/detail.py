@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -1109,17 +1110,24 @@ class DetailScreen(ZoomPane, ScreenBase):
         مكانها. وهذا أسوأ من رسالة فشل، لأنه يبدو نجاحاً. ونقل إلى التصنيف
         الذي هي فيه ليس نقلاً، فلا يُقال «نُقلت».
         """
-        current = self.library.folder_of(entry.rel_path) or ""
-        if (target or "") == current:
-            self._toast("الصورة في هذا التصنيف أصلاً")
-            return False
         # اسم الملف قد يتغيّر إن كان في التصنيف ملف بالاسم نفسه (يُزاد عدّاد)،
         # والاسم المعروض لا يتغيّر: فيُقارن اسم الملف لا المسار - المسار
         # يتغيّر في كل نقل لأن التصنيف جزء منه، فالمقارنة به تقول «تغيّر الاسم»
         # عن كل نقل.
-        # الصورة نفسها موجودة في الهدف: نقلها يُنشئ نسخة ثانية على القرص،
-        # فلا يُقال «نُقلت» ولا تُنسخ. الاسمُ اسمان: الصورة والملف الموجود.
-        twin = self.library.identical_photo_in(entry, target)
+        # القراءتان قبل الكتابة محروستان معها: فشل قراءة الفهرس (فهرس مقفل،
+        # أو ملف لا يُقرأ) يخرج من المعالج والحوار أُغلق قبل النداء، فلا يبقى
+        # أثر — قيس (07:14) على ``folder_of`` و``identical_photo_in``.
+        try:
+            current = self.library.folder_of(entry.rel_path) or ""
+            if (target or "") == current:
+                self._toast("الصورة في هذا التصنيف أصلاً")
+                return False
+            # الصورة نفسها موجودة في الهدف: نقلها يُنشئ نسخة ثانية على القرص،
+            # فلا يُقال «نُقلت» ولا تُنسخ. الاسمُ اسمان: الصورة والملف الموجود.
+            twin = self.library.identical_photo_in(entry, target)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("النقل إلى تصنيف", exc, photo_label(entry)))
+            return False
         if twin is not None:
             self._toast(
                 f"«{entry.name}» نفسها موجودة في «{target or 'الجذر'}»:"
