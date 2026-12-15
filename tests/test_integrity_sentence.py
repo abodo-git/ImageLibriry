@@ -35,6 +35,8 @@ FIELD_EVIDENCE: dict[str, str | None] = {
     "unreadable": None,
     "lost_folders": None,
     "known_missing": "اسم.jpg",
+    # ملف عاد إلى مكانه والفهرس ما زال يجهل عودته: يُقال باسمه.
+    "returned": "اسم.jpg",
 }
 
 

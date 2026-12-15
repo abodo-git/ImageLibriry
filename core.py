@@ -1987,8 +1987,13 @@ class IntegrityReport:
     rows: int = 0
     # صفوف سليمة لا ملف لها على القرص: الصورة اختفت من تحت الفهرس.
     missing: list[str] = field(default_factory=list)
-    # صفوف سبق أن عرف الفهرس أن ملفها غائب (status='missing').
+    # صفوف سبق أن عرف الفهرس أن ملفها غائب (status='missing')، وملفها
+    # ما زال غائباً: يُقاس على القرص الآن، لا يُقرأ من العمود وحده.
     known_missing: list[str] = field(default_factory=list)
+    # صفوف معلّمة بأن ملفها غائب وملفها في مكانه: عاد من نسخة احتياطية أو
+    # بيد صاحبه. ليست «غائبة من فحص سابق» — ذلك خبر عن الماضي يُقرأ كخبر عن
+    # الحاضر — وليست سليمة، فالفهرس يقول غائبة والقرص يقول حاضرة.
+    returned: list[str] = field(default_factory=list)
     # ملفات صور في Data لا صفّ لها: ستُضاف صوراً جديدة بلا تعديلاتها.
     untracked: list[str] = field(default_factory=list)
     # صفوف في السلة لا ملف لها فيها: لا يمكن استرجاعها.
@@ -2042,6 +2047,7 @@ class IntegrityReport:
         """هل اتفق الاثنان؟ المجلدات التي تعذّرت قراءتها لا تُعدّ اتفاقاً."""
         return not (
             self.missing
+            or self.returned
             or self.untracked
             or self.missing_in_trash
             or self.lost_folders
@@ -3940,7 +3946,11 @@ class Library:
                     # مسارها داخل السلة.
                     report.missing_in_trash.append(self.data_rel_path(rel_path))
             elif status == "missing":
-                report.known_missing.append(rel_path)
+                if rel_path in on_disk:
+                    # عاد الملف: لا يُقال إنه غائب، ويُقال إن الفهرس يجهل عودته.
+                    report.returned.append(rel_path)
+                else:
+                    report.known_missing.append(rel_path)
             elif status == "ok":
                 report.rows += 1
                 if rel_path not in on_disk:

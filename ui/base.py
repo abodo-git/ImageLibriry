@@ -124,6 +124,21 @@ def integrity_rows(report) -> list[IntegrityRow]:
             )
         )
 
+    returned = list(getattr(report, "returned", None) or [])
+    if returned:
+        rows.append(
+            IntegrityRow(
+                found=(
+                    f"{photo_count(len(returned))} في الفهرس معلّمة بأن ملفها"
+                    f" غائب وملفها في مكانه، أوّلها «{returned[0]}»"
+                ),
+                meaning="عاد الملف إلى مكانه والفهرس ما زال يجهل عودته:"
+                " إعادة قراءة المجلد تُعيده ببياناته وقصّه ودورانه",
+                fix=RESCAN_FIX,
+                action="_rescan_from_disk",
+            )
+        )
+
     if report.untracked:
         rows.append(
             IntegrityRow(
@@ -234,6 +249,11 @@ def integrity_sentence(report) -> str:
         parts.append(
             f"{photo_count(len(report.known_missing))} معروفة بأن ملفها غائب"
             f" من فحص سابق، أوّلها «{report.known_missing[0]}»"
+        )
+    if getattr(report, "returned", None):
+        parts.append(
+            f"{photo_count(len(report.returned))} في الفهرس معلّمة بأن ملفها"
+            f" غائب وملفها في مكانه، أوّلها «{report.returned[0]}»"
         )
     if report.missing:
         parts.append(
