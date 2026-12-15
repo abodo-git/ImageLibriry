@@ -691,8 +691,17 @@ class SettingsScreen(ScreenBase):
         )
 
     def _apply_colour_grid(self, grid: int) -> None:
-        """يمسح البصمات مرة واحدة، ثم يشغّل الحساب في الخلف."""
-        cleared = self.library.set_colour_grid(grid)
+        """يمسح البصمات مرة واحدة، ثم يشغّل الحساب في الخلف.
+
+        الكتابة محروسة: فشلها كان يخرج من المعالج والحوار مفتوح، فلا كلمة
+        ولا مسح — قيس (12:45) في مسح الشجرة: ثلاثة معالجات تنادي المكتبة بلا
+        حارس يغطّي الفهرس.
+        """
+        try:
+            cleared = self.library.set_colour_grid(grid)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("مسح بصمات اللون", exc))
+            return
         self.close_dialog()
         self.open_library_dialog()
         starter = getattr(self, "_start_colour_backfill", None)
@@ -701,13 +710,24 @@ class SettingsScreen(ScreenBase):
         self._toast(f"أُبطلت بصمة اللون لـ{photo_count(cleared)}، ويُعاد حسابها الآن")
 
     def _on_colour_threshold(self, event) -> None:
-        value = float(event.control.value)
-        self.library.set_colour_threshold(value)
+        try:
+            value = float(event.control.value)
+            self.library.set_colour_threshold(value)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # الحدّ يُحفظ في الفهرس: فشل حفظه يعني أنه يعود إلى سابقه عند
+            # التشغيل التالي، فلا يُقال «صار» قبل أن يُكتب.
+            self._error(failure_text("حفظ حدّ اللون", exc))
+            return
         self._toast(f"الحد الافتراضي صار {value:g}")
 
     def _clear_previews(self, _event) -> None:
         """يحذف المعاينات المؤقتة: تُبنى عند الطلب، فحذفها لا يفقد صورة."""
-        report = self.library.clear_previews()
+        try:
+            report = self.library.clear_previews()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # الحذف يمسح ملفات ويكتب الفهرس: فشله يُقال، والحوار يبقى قائماً.
+            self._error(failure_text("حذف المعاينات", exc))
+            return
         self.close_dialog()
         self.open_library_dialog()
         said = f"حُذفت {preview_count(report.deleted)} وتحرّر {size_label(report.freed)}"

@@ -180,3 +180,50 @@ def test_a_try_that_touches_the_library_covers_the_index() -> None:
         for line, name in uncovered_library_tries(ast.parse(path.read_text(encoding="utf-8"))):
             offenders.append(f"{path.name}:{line} {name}")
     assert not offenders, "try يلمس المكتبة بلا تغطية للفهرس: " + "، ".join(offenders)
+
+
+# ---------------------------------------------------------------------------
+# الشكل الرابع: معالج زرّ ينادي المكتبة بلا حارس أصلاً
+# ---------------------------------------------------------------------------
+
+HANDLER_PREFIXES = ("_on_", "_apply_", "_clear_")
+HANDLER_NAMES = ("save", "confirm")
+
+# إعفاءات بأسبابها، مفتاحها «الملف:الدالة».
+HANDLER_EXEMPT: dict[str, str] = {
+    "dedupe.py:confirm": (
+        "النقل كله داخل ``run_batch``، وهو يلتقط فشل كل مجموعة ويسمّيها "
+        "(ويحرسه حارس تصنيف الدفعات). فلا نداء مكتبة خارج الحارس هنا."
+    ),
+}
+
+
+def handler_functions(tree: ast.AST) -> list[ast.FunctionDef]:
+    found: list[ast.FunctionDef] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and (
+            node.name.startswith(HANDLER_PREFIXES) or node.name in HANDLER_NAMES
+        ):
+            found.append(node)
+    return found
+
+
+def test_every_action_handler_that_touches_the_library_covers_the_index() -> None:
+    """قيس (12:45): ثلاثة معالجات أزرار في شاشة الإعدادات تنادي المكتبة بلا
+    حارس: مسح البصمات، وحفظ حدّ اللون، وحذف المعاينات. كلها تُغيّر شيئاً،
+    وفشلها كان يخرج من المعالج بلا كلمة."""
+    offenders: list[str] = []
+    for path in sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in handler_functions(tree):
+            if not calls_the_library(fn):
+                continue
+            covered = any(
+                {"Exception", "BaseException", "sqlite3.Error"} & caught_names(handler)
+                for handler in ast.walk(fn)
+                if isinstance(handler, ast.ExceptHandler)
+            )
+            if covered or f"{path.name}:{fn.name}" in HANDLER_EXEMPT:
+                continue
+            offenders.append(f"{path.name}:{fn.lineno} {fn.name}")
+    assert not offenders, "معالج زرّ يمسك المكتبة بلا حارس: " + "، ".join(offenders)
