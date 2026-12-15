@@ -714,6 +714,18 @@
     ``open_export_folder_dialog``، ``open_add_by_path_dialog``،
     ``open_library_dialog``، ``open_import_dialog``.
 
+43. **قراءة ملف نصّي بلا ترميز تفشل على ويندوز وحده.** قيس في بوابة ويندوز
+    (07:08، العهد e1391d3): ``UnicodeDecodeError: 'charmap' codec can't decode
+    byte 0x81`` — حارس الأبواب نفسه (قرار 42) كان يقرأ ملفاً عربياً بلا
+    ``encoding``. كان أخضر على لينكس وأحمر على ويندوز، لأن الترميز الافتراضي
+    هناك cp1252 لا UTF-8. والعيب كان في الاختبار الذي كتبته في الوحدة نفسها،
+    لا في البرنامج.
+    الآن كل ``read_text``/``write_text`` في `tests/` و`ui/` وفي `core.py`
+    و`main.py` يسمّي ترميزه، ويحرسه
+    ``test_every_file_read_names_its_encoding`` في ملف حارس الأبواب: يقرأ
+    الشجرة بـ``ast`` ويسقط على أي نداء بلا ``encoding=`` باسم الملف والسطر.
+    وضابطه: ملف مزروع فيه ``Path("x").read_text()`` يُسقطه بالاسم والسطر.
+
 ## حدّ الحارس: نداء Flet غير المتزامن
 
 `tests/test_no_async_flet_call_is_dropped.py` يمنع نداء دالة Flet غير متزامنة

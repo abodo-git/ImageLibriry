@@ -87,7 +87,11 @@ def test_the_guard_reads_the_whole_tree() -> None:
     """النطاق نفسه مقيس: حارس يقرأ نصف الشجرة يحرس نصفها."""
     files = sorted(UI.glob("*.py"))
     assert len(files) >= 10, len(files)
-    names = [name for path in files for name, _ in doors_in(ast.parse(path.read_text()))]
+    names = [
+        name
+        for path in files
+        for name, _ in doors_in(ast.parse(path.read_text(encoding="utf-8")))
+    ]
     # الأبواب المعروفة، وأربعة منها على الأقل محروسة اليوم.
     assert "show_library" in names and "show_detail" in names and "_trash_dialog" in names
 
@@ -127,3 +131,36 @@ def test_every_exemption_has_a_reason_and_a_door() -> None:
     for name, reason in EXEMPT.items():
         assert reason.strip(), f"إعفاء بلا سبب: {name}"
         assert name in names, f"إعفاء لباب غير موجود: {name}"
+
+
+def test_every_file_read_names_its_encoding() -> None:
+    """قراءة ملف نصّي بلا ترميز تفشل على ويندوز وحده: cp1252 لا يقرأ العربية.
+
+    قيس في بوابة ويندوز (07:08، العهد e1391d3): ``UnicodeDecodeError: 'charmap'
+    codec can't decode byte 0x81`` — سطر في هذا الملف كان يقرأ ملفاً عربياً بلا
+    ``encoding``. الاختبار كان أخضر على لينكس وأحمر على ويندوز، لأن الترميز
+    الافتراضي هناك ليس UTF-8.
+    """
+    root = UI.parent
+    offenders: list[str] = []
+    for folder in ("tests", "ui"):
+        for path in sorted((root / folder).glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if name not in ("read_text", "write_text"):
+                    continue
+                if not any(word.arg == "encoding" for word in node.keywords):
+                    offenders.append(f"{path.name}:{node.lineno} {name}")
+    for path in (root / "core.py", root / "main.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if name in ("read_text", "write_text") and not any(
+                    word.arg == "encoding" for word in node.keywords
+                ):
+                    offenders.append(f"{path.name}:{node.lineno} {name}")
+    assert not offenders, "قراءة بلا ترميز: " + "، ".join(offenders)
