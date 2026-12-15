@@ -272,7 +272,20 @@ class LibraryScreen(ScreenBase):
     _alert_pending: bool
 
     def show_library(self, restore: bool = True) -> None:
-        """يبني شاشة المكتبة، ويعود إلى موضع القائمة إن غادرها المستخدم.
+        """يبني شاشة المكتبة، ويقول سبب تعذّر ذلك بدل شاشة صامتة.
+
+        البناء يقرأ الفهرس في عشرات المواضع، وأي فشل قراءة كان يخرج من
+        المعالج ويترك الشاشة القديمة كما هي بلا كلمة — قيس (07:40) على
+        ``summary_counts``: الاستثناء خرج، ولم تُقل كلمة، والشجرة القديمة باقية
+        (``same_content=True``). فالمستخدم يرى شاشة لا تتغيّر ولا تقول لماذا.
+        """
+        try:
+            self._show_library(restore)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("رسم شاشة المكتبة", exc))
+
+    def _show_library(self, restore: bool = True) -> None:
+        """جسم البناء: ``show_library`` هو الباب المحروس عليه.
 
         ``restore=False`` لتغيير ما يُعرض (مجلد آخر، بحث آخر): ذاك موضع جديد،
         لا عودة إلى موضع قديم.
