@@ -45,7 +45,7 @@ def test_a_format_the_program_cannot_read_is_named(tmp_path: Path) -> None:
 
 
 def test_the_summary_names_the_format(tmp_path: Path) -> None:
-    """الملخّص يقول الصيغة وعددها، لا "لم تُضف صور" وحدها."""
+    """الملخّص يقول الصيغة بامتدادها وعددها، لا "لم تُضف صور" وحدها."""
     from ui.bulk import BulkImportScreen
 
     source = tmp_path / "camera"
@@ -55,8 +55,32 @@ def test_the_summary_names_the_format(tmp_path: Path) -> None:
     library = new_library(tmp_path)
     try:
         summary = BulkImportScreen._import_summary(library.import_folder(source))
-        assert "CR2" in summary, summary
+        # الرقم مع اسم الصيغة في جملة واحدة: «تُخطّيت صورتان» بلا امتداد
+        # لا تقول له ما يحوّله، وامتدادٌ بلا عدد لا يقول كم.
+        assert "تُخطّيت صورتان بصيغة .cr2 لا يقرأها البرنامج" in summary, summary
         assert "لم تُضف صور" in summary, summary
+    finally:
+        library.close()
+
+
+def test_each_format_is_named_with_its_own_count(tmp_path: Path) -> None:
+    """صيغتان في مجلد واحد: لكل واحدة جملتها وعددها، ولا عدد بلا امتداد."""
+    from ui.bulk import BulkImportScreen
+
+    source = tmp_path / "mixed"
+    source.mkdir()
+    make_image(source / "ok.jpg")
+    for index in range(3):
+        (source / f"IMG_{index}.cr3").write_bytes(b"raw-bytes")
+    (source / "one.nef").write_bytes(b"raw-bytes")
+    library = new_library(tmp_path)
+    try:
+        report = library.import_folder(source)
+        assert report.unsupported == {".cr3": 3, ".nef": 1}, report.unsupported
+        said = BulkImportScreen._import_summary(report)
+        assert "تُخطّيت 3 صور بصيغة .cr3 لا يقرأها البرنامج" in said, said
+        assert "تُخطّيت صورة واحدة بصيغة .nef لا يقرأها البرنامج" in said, said
+        assert "أُضيفت صورة واحدة" in said, said
     finally:
         library.close()
 

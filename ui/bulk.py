@@ -316,13 +316,13 @@ class BulkImportScreen(ScreenBase):
             first = f"، أوّلها «{failed_name(report)}»" if report.failure_name else ""
             parts.append(f"تعذّر استيراد {photo_count(report.failed)}{reason}{first}")
         if report.unsupported:
-            # الصيغة تُسمّى: "لم تُضف صور" وحدها تترك صاحب مجلد HEIC يظن أن
-            # مجلده فارغ أو أن البرنامج لم يره.
-            named = "، ".join(
-                f"{suffix.upper()} {photo_count(count)}"
-                for suffix, count in sorted(report.unsupported.items())
-            )
-            parts.append(f"صيغ لا يقرأها البرنامج بعد: {named}")
+            # الصيغة تُسمّى بامتدادها لا برقمها: «تُخطّيت 3» لا تدلّ على ما
+            # يحوّله، و«صيغ لا يقرأها البرنامج» بلا اسم تتركه يجرّب الملفات
+            # واحداً واحداً ليعرف أيّها. ولكل صيغة جملتها، فقد تكونان اثنتين.
+            for suffix, count in sorted(report.unsupported.items()):
+                parts.append(
+                    f"تُخطّيت {photo_count(count)} بصيغة {suffix} لا يقرأها البرنامج"
+                )
         if report.disk_full:
             parts.append(
                 "فرّغ مساحة على القرص ثم أعد الاستيراد لإكمال الباقي،"
