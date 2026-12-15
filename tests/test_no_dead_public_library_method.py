@@ -7,9 +7,11 @@ Main (15:51) سقطت سلسلة الحالة المخفية كلها من ال�
 ``in_category``، وخاصية ``Entry.hidden`` — لأن لا فعل للمستخدم يُنتج تلك
 الحالة. وبعدها حُذف العدّادان المكرّران (قرار 62): ``count_thumb_failures``
 (العدد نفسه من ``thumb_failure_map``)، و``count_missing_thumbs`` (العدد نفسه من
-مفتاح ``pending`` في ``summary_counts``، وهو ما تقرأه الشاشة). والباقي خمسة:
-``load``، ``missing_entries``، ``entries_in``، ``without_duplicates``،
-``forget``. وهي من صنف الثابت غير المقروء (قرار 47) والدالة
+مفتاح ``pending`` في ``summary_counts``، وهو ما تقرأه الشاشة). وبعدها
+(قرار 63): ``entries_in`` (الطريق نفسه ``search("", category=…)``، قيس على خمسة
+تصنيفات)، و``missing_entries`` (الصفوف نفسها في ``entries`` بحالة ``missing``)،
+و``without_duplicates`` (قاعدة الشاشة نفسها ``dedupe_excluded``). والباقي
+اثنان: ``load`` و``forget``. وهي من صنف الثابت غير المقروء (قرار 47) والدالة
 الخاصة غير المنادىة (قرار 48)، لكن على السطح العام: القارئ يظن أن للصور
 المخفية باباً في البرنامج، وليس لها باب، ولا يمرّ عليها حارس لأن الحارس القديم
 يعدّ الأسماء الخاصة وحدها.
@@ -32,9 +34,6 @@ ROOT = Path(__file__).resolve().parent.parent
 # الأسماء المعفاة: الاسم ← السبب. بلا سبب مكتوب يسقط الحارس.
 EXEMPT: dict[str, str] = {
     "load": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار في إزالتها عند Main.",
-    "missing_entries": "لا يناديها البرنامج؛ القرار في إزالتها أو وصلها بباب عند Main.",
-    "entries_in": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
-    "without_duplicates": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
     "forget": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
 }
 
@@ -77,12 +76,12 @@ def dead_public_methods(files: list[Path]) -> list[str]:
 
 
 def test_the_guard_reads_the_public_surface() -> None:
-    """النطاق نفسه مقيس: 108 طريقة عامة بعد حذف الستّ (قرارا 60 و62).
+    """النطاق نفسه مقيس: 105 طريقة عامة بعد حذف التسع (قرارات 60 و62 و63).
 
     والعدد يُعاد قياسه في كل تشغيل، فلا يمرّ انكماش صامت للسطح.
     """
     methods = public_methods(ast.parse((ROOT / "core.py").read_text(encoding="utf-8")))
-    assert len(methods) >= 108, len(methods)
+    assert len(methods) >= 105, len(methods)
 
 
 def test_every_public_method_is_called_or_excused() -> None:

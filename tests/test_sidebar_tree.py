@@ -122,7 +122,7 @@ def test_a_parent_still_filters_its_whole_subtree(tmp_path: Path) -> None:
     try:
         instance._select_category("طبيعة")
         assert instance.active_category == "طبيعة"
-        assert len(library.entries_in("طبيعة")) == 3
+        assert len(library.search("", category="طبيعة")) == 3
     finally:
         finish(instance, library)
 
@@ -212,13 +212,13 @@ def test_bulk_move_reports_one_line_with_the_count(tmp_path: Path, monkeypatch) 
     instance = open_app(library)
     try:
         library.create_category("مشاهد")
-        picks = [entry for entry in library.entries_in("طبيعة")][:2]
+        picks = [entry for entry in library.search("", category="طبيعة")][:2]
         for entry in picks:
             instance.selected[entry.rel_path] = entry
         line = instance._move_selection_to("مشاهد")
         assert "نُقلت" in line and "صورتان" in line, line
         assert not instance.selected, "التحديد بقي بعد النقل"
-        moved = library.entries_in("مشاهد")
+        moved = library.search("", category="مشاهد")
         assert len(moved) == 2, "لم تُنقل الصور فعلاً"
     finally:
         finish(instance, library)

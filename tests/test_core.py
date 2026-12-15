@@ -193,9 +193,9 @@ def test_categories_and_scoped_search(tmp_path: Path) -> None:
     assert "طبيعة/جبال" in categories
     assert "فارغ" in categories  # المجلدات الفارغة تظهر أيضاً
 
-    assert len(library.entries_in(None)) == 3
-    assert len(library.entries_in("طبيعة")) == 2  # يشمل المجلدات الفرعية
-    assert len(library.entries_in("طبيعة/جبال")) == 1
+    assert len(library.search("", category=None)) == 3
+    assert len(library.search("", category="طبيعة")) == 2  # يشمل المجلدات الفرعية
+    assert len(library.search("", category="طبيعة/جبال")) == 1
     assert len(library.search("2026-11", category="طبيعة")) == 2
     assert len(library.search("2026-11", category="07-Dec-2026")) == 0
 
@@ -277,8 +277,11 @@ def test_link_hide_and_unlink_duplicates(tmp_path: Path) -> None:
     assert len(group) == 2
     assert library.duplicate_group_of(first.rel_path) == group
 
-    # مع إخفاء المكرر تظهر صورة واحدة من المجموعة فقط
-    visible = library.without_duplicates(library.all_entries())
+    # مع إخفاء المكرر تظهر صورة واحدة من المجموعة فقط، والأحدث هي الظاهرة.
+    # وكان هذا القياس عبر ``without_duplicates``؛ حُذفت الدالة (قرار 63) وصار
+    # القياس على القاعدة التي تستعملها الشاشة فعلًا: ``dedupe_excluded``.
+    hidden = set(library.dedupe_excluded())
+    visible = [e for e in library.all_entries() if e.rel_path not in hidden]
     assert len(visible) == 2
     shown_from_group = [e for e in visible if e.rel_path in group]
     assert len(shown_from_group) == 1
@@ -545,13 +548,14 @@ def test_scan_marks_missing_then_restores(tmp_path: Path) -> None:
     library.scan()
 
     assert library.all_entries() == []
-    assert [item.name for item in library.missing_entries()] == ["قطة"]
+    missing = [item for item in library.entries.values() if item.status == "missing"]
+    assert [item.name for item in missing] == ["قطة"]
     assert library.count("missing") == 1
 
     make_image(image, color=(3, 3, 3))
     library.scan()
 
-    assert library.missing_entries() == []
+    assert [item for item in library.entries.values() if item.status == "missing"] == []
     assert [item.name for item in library.all_entries()] == ["قطة"]
 
 
@@ -789,7 +793,7 @@ def test_root_images_show_as_their_own_category(tmp_path: Path) -> None:
 
     assert "" in library.categories()
     assert library.category_counts()[""] == 1
-    assert [entry.rel_path for entry in library.entries_in("")] == [
+    assert [entry.rel_path for entry in library.search("", category="")] == [
         "2026-12-07_022624.jpg"
     ]
 

@@ -4754,13 +4754,6 @@ class Library:
         )
         return [self.entry_from_row(row) for row in rows]
 
-    def missing_entries(self) -> list[Entry]:
-        """سجلات اختفت ملفاتها من Data وبياناتها الوصفية محفوظة."""
-        rows = self.conn.execute(
-            "SELECT * FROM items WHERE status = 'missing' ORDER BY date DESC, rel_path ASC"
-        )
-        return [self.entry_from_row(row) for row in rows]
-
     def entry_for_path(self, path: Path) -> Entry | None:
         """السجل المطابق لملف على القرص، إن كان داخل Data ومسجلاً."""
         try:
@@ -4801,15 +4794,6 @@ class Library:
                 key = "/".join(parts[:depth])
                 counts[key] = counts.get(key, 0) + row["total"]
         return counts
-
-    def entries_in(self, category: str | None) -> list[Entry]:
-        """صور تصنيف معيّن (أو الكل عند None)."""
-        where, params = self._where(category)
-        rows = self.conn.execute(
-            f"SELECT * FROM items WHERE {where} ORDER BY date DESC, rel_path ASC",
-            params,
-        )
-        return [self.entry_from_row(row) for row in rows]
 
     def search(self, query: str, category: str | None = None) -> list[Entry]:
         """بحث نصي في الاسم والتاريخ والمسار ضمن تصنيف محدد أو الكل."""
@@ -5873,22 +5857,6 @@ class Library:
                 break
         self._save_groups()
         return moved
-
-    def without_duplicates(self, entries: list[Entry]) -> list[Entry]:
-        """يبقي صورة واحدة فقط من كل مجموعة تكرار."""
-        seen: set[frozenset[str]] = set()
-        result: list[Entry] = []
-        for entry in entries:
-            group = self.duplicate_group_of(entry.rel_path)
-            if group is None:
-                result.append(entry)
-                continue
-            key = frozenset(group)
-            if key in seen:
-                continue
-            seen.add(key)
-            result.append(entry)
-        return result
 
     def dedupe_excluded(self) -> list[str]:
         """المسارات التي يخفيها فلتر «إخفاء المكرر»: كل عضو ليس الأحدث في مجموعته.
