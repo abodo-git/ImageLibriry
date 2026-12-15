@@ -471,6 +471,26 @@ class LibraryScreen(ScreenBase):
 
         if summary is None:
             summary = self.library.summary_counts()
+        # فهرس لا يُكتب عليه: المكتبة تُعرض ولا تُغيَّر. التحذير ثابت ما دامت
+        # الحالة قائمة (لا حدث عابر)، ومعه المخرج: فهرس جديد فوق الصور نفسها.
+        if getattr(self.library, "read_only", False):
+            add(
+                0,
+                self._alert(
+                    "فهرس المكتبة لا يمكن الكتابة عليه: المكتبة مفتوحة للعرض "
+                    "لا للتغيير، فلا يُحفظ قصّ ولا تاريخ ولا تصنيف ولا حذف. "
+                    "الصور نفسها لم تُمسّ، ويمكن بناء فهرس جديد فوقها.",
+                    bgcolor="#FEF2F2",
+                    color="#991B1B",
+                    icon=ft.Icons.LOCK_OUTLINE,
+                    action=ft.TextButton(
+                        "ابنِ فهرساً جديداً",
+                        icon=ft.Icons.AUTORENEW,
+                        on_click=lambda _event: self._rebuild_index_here(),
+                        style=ft.ButtonStyle(color="#991B1B"),
+                    ),
+                ),
+            )
         # يُقاس الآن لا عند الإقلاع: مجلد أُعيد بعد أن غاب (قرص وُصل، أو مجلد
         # أُنشئ) يبقى التحذير عنه حتى يُفحص، وهو ادّعاء عن القرص لا يُقاس.
         if not self._data_folder_present():
@@ -3553,6 +3573,41 @@ class LibraryScreen(ScreenBase):
         متجمدة بلا كلمة. وهو الزر الذي يُضغط أكثر من غيره.
         """
         self._scan_in_thread(self._finish_refresh)
+
+    def _rebuild_index_here(self) -> None:
+        """يبني فهرساً جديداً فوق الصور نفسها، حين يكون الفهرس غير قابل للكتابة.
+
+        الطريق الأول للخروج من وضع القراءة فقط. يعمل في خيط لأن الفحص الذي
+        يليه يمسح القرص، ولا يُقال «تمّ» قبل أن يقع.
+        """
+        status = ft.Text("جارٍ بناء فهرس جديد وقراءة الصور…", size=12, color=MUTED)
+        self.open_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("فهرس جديد"),
+                content=status,
+                actions=[],
+            )
+        )
+
+        def work() -> None:
+            try:
+                built = self.library.rebuild_index_here()
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يُبتلع
+                message = failure_text("بناء فهرس جديد", exc)
+                self.on_ui_thread(lambda: self._rebuild_index_done(None, message))
+                return
+            self.on_ui_thread(lambda: self._rebuild_index_done(built, ""))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rebuild_index_done(self, built: int | None, error: str) -> None:
+        self.close_dialog()
+        if built is None:
+            self._toast(error or "تعذّر بناء فهرس جديد.")
+            return
+        self._toast(f"بُني فهرس جديد من {photo_count(built, accusative=True)}")
+        self.show_library()
 
     def _scan_in_thread(self, finish) -> None:
         """فحص واحد في خيط، بحوار تقدّم، وإنهاؤه على خيط الواجهة.

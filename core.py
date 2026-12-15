@@ -2216,6 +2216,17 @@ def failure_record(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+def _is_readonly_index(error: sqlite3.DatabaseError) -> bool:
+    """هل رُفضت الكتابة لأن ملف الفهرس للقراءة فقط؟
+
+    وهذا ليس تلفاً: الملف سليم ويُقرأ. نقلُه جانباً يمحو فهرساً سليماً، ورفعُ
+    الخطأ يمنع التطبيق من الفتح — وهو الحال الوحيد الذي لا يقول فيه البرنامج
+    شيئاً (نسخة ويندوز بلا نافذة أوامر).
+    """
+    message = str(error).lower()
+    return "readonly" in message or "read-only" in message
+
+
 def _is_corrupt_index(error: sqlite3.DatabaseError) -> bool:
     """هل يعني الخطأ أن ملف الفهرس تالف، لا أنه مقفول أو مرفوض لسبب عارض؟
 
@@ -2435,6 +2446,9 @@ class Library:
         # تقرير الفهرس التالف: حالة تُقرأ عند كل رسم، لا رسالة في طابور
         # يمحوها أول بناء لشريط التحذيرات.
         self.corrupt_index_notice: str | None = None
+        # فهرس لا يمكن الكتابة عليه: المكتبة تُقرأ وتُعرض، ولا تُغيَّر. العلم
+        # يقرأه الباب قبل أن يحاول، فلا يفشل فعلٌ واحد واحداً برسالة إنجليزية.
+        self.read_only = False
         # نتيجة عدّ خلاف تاريخ الاسم وبيانات الصورة، تُحسب مرة عند الطلب
         self._date_disagreements: tuple[int, int] | None = None
         # تقدّم حساب بصمات الألوان: (تم، الكل) أثناء العمل، وNone بعده.
@@ -2468,9 +2482,13 @@ class Library:
 
         self._open()
         self.duplicate_groups = self._load_groups()
-        self.stamp_legacy_groups()
-        self._report_interrupted_purge()
-        self._finish_interrupted_trash()
+        # في وضع القراءة فقط لا يُكتب شيء عند الإقلاع: لا ختم مجموعات قديمة،
+        # ولا استئناف حذف منقطع، ولا إنهاء نقل إلى السلة. ما لم يقع يُقال في
+        # إشعار الفتح، فلا يظنّ صاحبه أن عملاً جرى.
+        if not self.read_only:
+            self.stamp_legacy_groups()
+            self._report_interrupted_purge()
+            self._finish_interrupted_trash()
         if self.network_share:
             self.notices.append(
                 "المكتبة على مشاركة شبكية. فهرس SQLite على مشاركة شبكة قد "
@@ -2506,6 +2524,7 @@ class Library:
         - صيغة صورة لا يقرأها البرنامج (HEIC مثلاً) تُعدّ وتُسمّى في النتيجة،
           فمجلد كله بهذه الصيغة كان يقول "لم تُضف صور" بلا سبب.
         """
+        self._refuse_when_read_only()
         source = Path(source).resolve()
         root = self.root.resolve()
         data_root = self.data_dir.resolve()
@@ -2544,6 +2563,7 @@ class Library:
         الصورة الواحدة - نسخة في Data وسجل في الفهرس - ويتخطّى الموجود
         بالبصمة، ويقول في النهاية ما جرى.
         """
+        self._refuse_when_read_only()
         base = (category or "").strip("/")
         report = ImportReport(target=base)
         pairs: list[tuple[Path, Path]] = []
@@ -2767,6 +2787,9 @@ class Library:
         try:
             self._prepare(self._connect())
         except sqlite3.DatabaseError as error:
+            if _is_readonly_index(error):
+                self._open_read_only()
+                return
             if not _is_corrupt_index(error):
                 self._drop_connections()
                 raise
@@ -2775,6 +2798,77 @@ class Library:
             self._prepare(self._connect())
         if fresh:
             self._migrate_legacy()
+
+    def _refuse_when_read_only(self) -> None:
+        """يمنع الكتابة حين يكون الفهرس غير قابل للكتابة، بجملة واحدة عربية.
+
+        الأفعال تُمنع قبل أن تحاول، لا واحداً واحداً برسالة إنجليزية من
+        SQLite. والقراءة تبقى: المكتبة تُعرض وتُبحث وتُصدَّر.
+        """
+        if not self.read_only:
+            return
+        raise UserFacingError(
+            "المكتبة مفتوحة للعرض فقط: فهرسها غير قابل للكتابة، فلا يُحفظ "
+            "تغيير. ابنِ فهرساً جديداً فوق الصور نفسها من الإعدادات، أو انسخ "
+            "المكتبة إلى مجلد يُكتب فيه."
+        )
+
+    def _open_read_only(self) -> None:
+        """يفتح المكتبة للعرض حين يكون فهرسها غير قابل للكتابة.
+
+        الفهرس سليم ويُقرأ، ورفض الفتح هو الحال الوحيد الذي لا يقول فيه
+        البرنامج شيئاً. فتُفتح المكتبة للعرض، ويُقال في جملة واحدة ما الخطأ
+        وما معناه، ويُقرأ العلم ``read_only`` فيمنع الأفعال قبل أن تحاول.
+        """
+        self._drop_connections()
+        conn = sqlite3.connect(
+            f"file:{self.db_file.as_posix()}?mode=ro", uri=True, timeout=self.timeout
+        )
+        with self._conns_lock:
+            self._conns.append(conn)
+        conn.row_factory = sqlite3.Row
+        self._conn = conn
+        self._local.conn = conn
+        self.read_only = True
+        # ما يُقرأ من الفهرس يُقرأ: هل يستطيع SQLite بناء فهرس البحث، وهل بُني.
+        try:
+            self._search_available = True
+            self._search_ready = self._meta(_SEARCH_META) == _SEARCH_READY
+        except sqlite3.Error:
+            self._search_available = False
+            self._search_ready = False
+        self.notices.append(
+            "فهرس المكتبة لا يمكن الكتابة عليه، فالمكتبة مفتوحة للعرض لا "
+            "للتغيير: لا تُضاف صورة ولا تُحذف ولا يُحفظ قصّ أو تاريخ أو تصنيف "
+            "حتى يُبنى فهرس جديد أو تُنسخ المكتبة إلى مجلد يُكتب فيه."
+        )
+
+    def rebuild_index_here(self) -> int:
+        """يبني فهرساً جديداً فوق الصور نفسها، حين يكون المجلد قابلاً للكتابة.
+
+        الطريق الأول للخروج من حالة القراءة فقط: الفهرس القديم يُنقل جانباً
+        باسم يحمل وقته (لا يُحذف)، ويُبنى فهرس جديد من ملفات الصور. يُرفع
+        ``UserFacingError`` برسالة عربية إن كان المجلد نفسه غير قابل للكتابة —
+        وحينها الطريق الثاني هو نسخ المكتبة إلى مجلد يُكتب فيه.
+        """
+        if not self.read_only:
+            return 0
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self.root / f"library-readonly-{stamp}.db"
+        self._drop_connections()
+        try:
+            self.db_file.replace(target)
+        except OSError as error:
+            raise UserFacingError(
+                f"تعذّر بناء فهرس جديد: المجلد نفسه لا يُكتب فيه ({describe_io_error(error)}). "
+                "انسخ مجلد المكتبة إلى قرص أو مجلد يُكتب فيه، ثم اختره من الإعدادات."
+            ) from None
+        self.read_only = False
+        self._open()
+        # الفهرس الجديد فارغ، والصور على القرص: يُفحص الآن، وإلا عرضت المكتبة
+        # صفراً بعد أن وُعد صاحبها بفهرس جديد فوق صوره.
+        self.rescan_from_disk()
+        return len(self.all_entries())
 
     def _prepare(self, conn: sqlite3.Connection) -> None:
         """يهيّئ الاتصال: الجداول، والأعمدة الجديدة، وفهرس البحث."""
@@ -3267,6 +3361,7 @@ class Library:
         والقراءة من المصغرة إن وُجدت (``colour_source_path``)، فالصور التي
         جهّزت مصغرتها لا تُفكّ من الأصل.
         """
+        self._refuse_when_read_only()
         query = "SELECT rel_path FROM items WHERE colour IS NULL ORDER BY date DESC"
         if limit:
             query += f" LIMIT {int(limit)}"
@@ -3445,6 +3540,7 @@ class Library:
         لا تعني شيئاً. يعيد عدد البصمات التي أُبطلت، وهو الرقم الذي يُقال
         للمستخدم قبل أن ينتظر إعادة الحساب.
         """
+        self._refuse_when_read_only()
         if grid not in COLOUR_GRIDS:
             raise UserFacingValueError(f"شبكة غير مدعومة: {grid}")
         if grid == self.colour_grid():
@@ -4038,6 +4134,7 @@ class Library:
         والقديمة تُنحّى ولا تُحذف: إجراء يُصلح لا يجوز أن يترك المكتبة أسوأ
         مما وجدها، فمصغرة فشل بناؤها تعود إلى مكانها كما كانت.
         """
+        self._refuse_when_read_only()
         thumb = entry.thumb_path or self.thumbnail_path_for(entry.rel_path)
         backup = thumb.with_name(thumb.name + ".rebuild")
         if not thumb.exists() and backup.exists():
@@ -4119,6 +4216,7 @@ class Library:
         لا يحذف شيئاً: الملفات التي اختفت تُعلَّم ``missing`` فقط، وإذا كان
         مجلد Data غير متاح لا يُلمس الفهرس إطلاقاً. ولا يغيّر تاريخاً محفوظاً.
         """
+        self._refuse_when_read_only()
         return self._scan(force=False, should_stop=should_stop, progress=progress).added
 
     def rescan_from_disk(
@@ -4134,6 +4232,7 @@ class Library:
         هذا الإجراء يسأل المحتوى نفسه، فيقرأ أول 128 كيلوبايت من كل صورة،
         فمئة ألف صورة تعني قراءة جيجابايتات: لذلك يقبل الإيقاف بين صورة وأخرى.
         """
+        self._refuse_when_read_only()
         return self._scan(force=True, should_stop=should_stop, progress=progress)
 
     def _scan(
@@ -4864,6 +4963,7 @@ class Library:
         تُسجَّل «مقروءاً من الاسم» - واسمها كتبه البرنامج من ذلك التاريخ نفسه،
         فصار الادّعاء دائرياً.
         """
+        self._refuse_when_read_only()
         source = Path(source).resolve()
         data_root = self.data_dir.resolve()
 
@@ -4954,6 +5054,7 @@ class Library:
 
         وكل صورة على حِدتها: واحدة تفشل تُسمّى ويُقال سببها ويكمل الباقي.
         """
+        self._refuse_when_read_only()
         report = DateReport(planned=len(entries))
 
         def one(entry: Entry) -> None:
@@ -5025,6 +5126,7 @@ class Library:
         وإن تعذّرت قراءة وقت الملف فلا يُكتب شيء: نسبة تاريخ قديم إلى مصدر
         «mtime» ادّعاء عن مصدر لم يأتِ منه، والخطأ يُقال بدل أن يُخزَّن.
         """
+        self._refuse_when_read_only()
         parts = parse_timestamp_parts(Path(entry.rel_path).stem)
         if parts is not None:
             parsed, time_known = parts
@@ -5061,6 +5163,7 @@ class Library:
 
     def create_category(self, name: str) -> str:
         """ينشئ مجلد تصنيف جديداً داخل Data ويعيد مساره النسبي."""
+        self._refuse_when_read_only()
         rel_path = self._clean_category(name)
         (self.data_dir / Path(rel_path)).mkdir(parents=True, exist_ok=True)
         if rel_path not in self._dirs:
@@ -5077,6 +5180,7 @@ class Library:
 
         يعيد عدد الصور التي تغيّر مسارها.
         """
+        self._refuse_when_read_only()
         old = old.strip().strip("/")
         if not old:
             raise UserFacingValueError("الجذر ليس تصنيفاً يُعاد تسميته")
@@ -5254,6 +5358,7 @@ class Library:
         تصنيف فيه تصنيفات فرعية يُعامل كتصنيف واحد: كل صوره تُعدّ وتُنقل، لأن
         إبقاء الفرعيّات بلا أب يترك تصنيفات لا يعرفها الشريط الجانبي.
         """
+        self._refuse_when_read_only()
         category = category.strip().strip("/")
         if not category:
             raise UserFacingValueError("الجذر ليس تصنيفاً يُحذف")
@@ -5431,6 +5536,7 @@ class Library:
         نسخة مكرّرة بصمت، فيُرفض ويُقال الاسم الموجود. وإن كان فيه صورة أخرى
         فالملف يُنقل باسم جديد ويبقى الموجود كما هو.
         """
+        self._refuse_when_read_only()
         category = category.strip("/")
         twin = self.identical_photo_in(entry, category)
         if twin is not None:
@@ -5665,6 +5771,7 @@ class Library:
         return entry.path.exists() and not target.exists()
 
     def rename(self, entry: Entry, name: str) -> None:
+        self._refuse_when_read_only()
         clean_name = name.strip()
         if not clean_name:
             return
@@ -5689,6 +5796,7 @@ class Library:
         الملف - يمرّر مصدره صريحاً، وإلا نُسب إلى يده ما لم يكتبه، وبقي
         تاريخه في «تاريخ مخمَّن» إلى الأبد.
         """
+        self._refuse_when_read_only()
         entry.date = date
         entry.time_known = time_known
         entry.date_source = source
@@ -5720,6 +5828,7 @@ class Library:
 
     def link_duplicates(self, rel_paths: list[str]) -> list[str]:
         """يربط عدة صور في مجموعة تكرار واحدة (دون حذف أي منها)."""
+        self._refuse_when_read_only()
         wanted: list[str] = []
         for path in rel_paths:
             if path in wanted:
@@ -5747,6 +5856,7 @@ class Library:
 
     def stamp_paths(self, rel_paths: list[str]) -> int:
         """يختم حالة مسارات في جدول المجموعات (حجم وطابع) بلا قراءة محتوى."""
+        self._refuse_when_read_only()
         stamped = 0
         for rel_path in rel_paths:
             entry = self.entries.get(rel_path)
@@ -5766,6 +5876,7 @@ class Library:
 
     def unlink_duplicate(self, rel_path: str) -> None:
         """يفصل الصورة عن مجموعة التكرار الخاصة بها."""
+        self._refuse_when_read_only()
         for index, group in enumerate(self.duplicate_groups):
             if rel_path in group:
                 group.remove(rel_path)
@@ -5872,6 +5983,7 @@ class Library:
         الطابع، أو استرجاع من نسخة احتياطية)، فيُقال عن صورتين مختلفتين إنهما
         واحدة وتخرج إحداهما من المكتبة.
         """
+        self._refuse_when_read_only()
         live = [path for path in group if self.row(path) is not None]
         if len(live) < 2:
             raise UserFacingValueError("المجموعة أقل من صورتين")
@@ -5908,6 +6020,7 @@ class Library:
         الجدول نسخة مشتقّة قد تكون قديمة (حفظه لا يرفع، انظر ``_save_groups``)
         و``duplicate_groups`` في الذاكرة هو الأصل.
         """
+        self._refuse_when_read_only()
         # ما زال كما أُعلنت فقط: مجموعة تغيّر عضو فيها أو فقدت ملفاً ليست
         # «مكررة»، وإخفاء صورة منها كان يخفيها بدعوى قديمة. والقياس رخيص
         # (وجود وحجم وطابع) ولا يقرأ بايتاً، وثمنه إحصاء عند كل إعادة رسم
@@ -5956,6 +6069,7 @@ class Library:
         الإيقاف لا يفقد شيئاً: كل صورة نُقلت هي ملف كامل في السلة، والباقي لم
         يُمسّ. التقرير يعيد ما نُقل فعلاً، فالتراجع يستعيده وحده.
         """
+        self._refuse_when_read_only()
         report = TrashReport(planned=len(entries))
         # الغائب يُفصل هنا أيضاً، لا في الشاشات وحدها: من ينادي ``trash_entries``
         # مباشرة (حذف تصنيف) كان يُحصي الغائب فاشلاً بلا اسم.
@@ -5986,6 +6100,7 @@ class Library:
         جديدة تصل إلى ذلك المسار لا تُضاف، ويُقال للمستخدم إن المسار محجوز
         لصورة في السلة. قيس ذلك قبل التغيير.
         """
+        self._refuse_when_read_only()
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         relative = Path(self.data_rel_path(entry.rel_path))
         target = self.trash_dir / stamp / relative
@@ -6097,6 +6212,7 @@ class Library:
         فمن ينادي هذه الدالة يقول الاسم الجديد إن تغيّر: يقارن ``rel_path``
         قبل النداء وبعده، ويسمّي الملف في رسالته.
         """
+        self._refuse_when_read_only()
         rel_path = entry.rel_path
         row = self.row(rel_path)
         if row is None or not row["trash_path"]:
@@ -6156,6 +6272,7 @@ class Library:
 
     def purge(self, entry: Entry) -> None:
         """يحذف ملف الصورة نهائياً (عبر سلة النظام إن أمكن)، ثم يحذف سجلها."""
+        self._refuse_when_read_only()
         row = self.row(entry.rel_path)
         target = None
         if row is not None and row["trash_path"]:
@@ -6237,6 +6354,7 @@ class Library:
         يكن في مكتبته قط (قيس 00:26). ومكان الملف حقيقة أخرى في عمود آخر،
         ومنه يُستأنف حذف انقطع.
         """
+        self._refuse_when_read_only()
         row = self.row(entry.rel_path)
         trash_path = row["trash_path"] if row is not None else None
         library_path = self.data_rel_path(entry.rel_path) if trash_path else entry.rel_path
@@ -6270,6 +6388,7 @@ class Library:
 
     def mark_destructive_seen(self) -> None:
         """يُعلن ما في السجل مقروءاً: العملية اكتملت وقيلت للمستخدم."""
+        self._refuse_when_read_only()
         self.conn.execute("UPDATE destructive_log SET seen = 1 WHERE seen = 0")
         self.conn.commit()
 
@@ -6402,6 +6521,7 @@ class Library:
         مئات الصور تعني نافذة متجمدة أثناء حذف لا يمكن التراجع عنه. الإيقاف
         آمن هنا لأن كل صورة تُحذف وحدها: ما بقي في السلة يبقى سليماً.
         """
+        self._refuse_when_read_only()
         entries = self.trashed_entries()
         report = TrashEmptyReport(planned=len(entries))
         run = run_batch(
@@ -6458,6 +6578,7 @@ class Library:
         صحيحة لمعاينة قد تحمل شفافية، وخاطئة لصورة كاميرا، فتكبّرها ثلاث مرات
         بلا فائدة مرئية. الحد 1600 لم يكن المشكلة قط.
         """
+        self._refuse_when_read_only()
         self.preview_dir.mkdir(parents=True, exist_ok=True)
         ready = self.cached_preview_path(entry)
         if ready is not None:
@@ -6534,6 +6655,7 @@ class Library:
         عمّا حُذف فعلاً لا عمّا كان مرشّحاً للحذف: معاينة مفتوحة في نافذة عرض
         لا تُحذف، وعدّها محذوفة يجعل الرسالة تكذب.
         """
+        self._refuse_when_read_only()
         report = PreviewReport()
         files = (
             [path for path in self.preview_dir.glob("*") if path.is_file()]
@@ -6586,6 +6708,7 @@ class Library:
         المصغرة المربعة القائمة لا تكفي: قصّها إلى مربع هو ما نريد تجنّبه،
         فالصورة الكاملة تُقرأ من الأصل مرة واحدة ثم تُحفظ بنسبتها.
         """
+        self._refuse_when_read_only()
         existing = self.fit_thumbnail(entry)
         if existing is not None:
             return existing
@@ -6820,6 +6943,7 @@ class Library:
         هنا يُقرأ من ``self.row(...)``، والملف الذي لا يشير إليه الصفّ لا
         يُتبنّى بل يُبنى من جديد.
         """
+        self._refuse_when_read_only()
         thumb = entry.thumb_path
         # الصفّ هو المرجع لا حقل الكائن. صورة عاد ملفها إلى Data كان ملف
         # مصغرتها قد بقي على القرص، بينما الصفّ يقول إنها بلا مصغرة (إعادة
@@ -6983,6 +7107,7 @@ class Library:
         القص المحفوظ يخص زاوية أخرى، فيُلغى. الأصل لا يُكتب أبداً: التسوية تُطبَّق
         على المصغرة والبطاقة فقط، فالصورة التي في Data تبقى كما جاءت من الكاميرا.
         """
+        self._refuse_when_read_only()
         entry.angle = float(angle)
         self._stored(entry).angle = entry.angle
         for stale in (entry.thumb_path, entry.card_thumb):
@@ -7205,6 +7330,7 @@ class Library:
         القص المحفوظ يخص الاتجاه القديم، فيُلغى ويبدأ من جديد بمنتصف الصورة،
         حتى لا يُقص من صورة مدوّرة وفق إحداثيات صورة أخرى.
         """
+        self._refuse_when_read_only()
         entry.rotate = (entry.rotate + steps) % 4
         self._stored(entry).rotate = entry.rotate
         if entry.thumb_path is not None:
@@ -7240,6 +7366,7 @@ class Library:
         كما كانت، وصورة دُوّرت تبقى مدوّرة، فلا يضيع عمل ولا يُنصَف تعديل.
         والتقرير يعيد ما دُوّر فعلاً، لا ما كان مخططاً.
         """
+        self._refuse_when_read_only()
         report = RotateReport(planned=len(entries))
 
         def one(entry: Entry) -> None:
@@ -7297,6 +7424,7 @@ class Library:
 
     def record_thumb_failure(self, rel_path: str, error: str) -> None:
         """يتذكر صورة تعذّر صنع مصغرة لها حتى لا تتكرر المحاولة في كل دفعة."""
+        self._refuse_when_read_only()
         with self.conn:
             self.conn.execute(
                 "INSERT OR REPLACE INTO thumb_failures(rel_path, error, at)"
@@ -7452,6 +7580,7 @@ class Library:
         صورة تُسقَط من الحساب بلا أثر تصبح صورة لا تظهر في «قريبة لوناً»
         ولا يقول شيء لماذا. والسبب يُحفظ كما وقع ليكون للمستخدم خطوة تالية.
         """
+        self._refuse_when_read_only()
         with self.conn:
             self.conn.execute(
                 "INSERT OR REPLACE INTO colour_failures(rel_path, error, at)"
@@ -7465,6 +7594,7 @@ class Library:
 
     def clear_colour_failure(self, rel_path: str) -> None:
         """يمحو سبب فشل قديم بعد نجاح البصمة: سبب باقٍ على صورة سليمة كذب."""
+        self._refuse_when_read_only()
         self.conn.execute(
             "DELETE FROM colour_failures WHERE rel_path = ?", (rel_path,)
         )
@@ -7493,6 +7623,7 @@ class Library:
         )
 
     def clear_thumb_failures(self) -> int:
+        self._refuse_when_read_only()
         row = self.conn.execute("SELECT COUNT(*) AS total FROM thumb_failures").fetchone()
         with self.conn:
             self.conn.execute("DELETE FROM thumb_failures")
@@ -7539,6 +7670,7 @@ class Library:
         self, limit: int = 200, *, include_vanished: bool = False
     ) -> int:
         """يصنع مصغرات لدفعة من الصور التي لا مصغرة لها، ويعيد عدد ما صُنع."""
+        self._refuse_when_read_only()
         rows = [
             {"rel_path": rel_path}
             for rel_path in self.next_missing_thumbs(
@@ -7580,6 +7712,7 @@ class Library:
         angle: float | None = None,
     ) -> Path:
         """يقص الصورة وفق نسب (0..1) ويحفظ المصغرة، ويعيد مسارها."""
+        self._refuse_when_read_only()
         left, top, right, bottom = box
         left, right = sorted((max(0.0, min(1.0, left)), max(0.0, min(1.0, right))))
         top, bottom = sorted((max(0.0, min(1.0, top)), max(0.0, min(1.0, bottom))))
