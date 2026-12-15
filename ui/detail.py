@@ -1368,6 +1368,17 @@ class DetailScreen(ZoomPane, ScreenBase):
                                 color=DANGER,
                                 visible=not file_is_there(other),
                             ),
+                            # والعضو الذي في السلة: ملفه موجود (في Trash) فالشرط
+                            # السابق لا يراه، والشريحة تبدو كصورة حيّة. قيس
+                            # (16:09): صورتان مرتبطتان، إحداهما في السلة،
+                            # فالشاشة تقول «مرتبطة (2)» وفيها شريحتان، ولا كلمة
+                            # تقول إن إحداهما في السلة.
+                            ft.Text(
+                                "في السلة",
+                                size=9,
+                                color=MUTED,
+                                visible=other.status == "trashed",
+                            ),
                         ],
                         spacing=0,
                         tight=True,
