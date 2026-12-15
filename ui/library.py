@@ -1452,6 +1452,14 @@ class LibraryScreen(ScreenBase):
             # صفوفاً وجدت في مكانها: في إعادة تسمية عادية كل الصفوف كذلك، فكان
             # السطر يقول «استُكملت إعادة تسمية كانت قد انقطعت» في كل مرة.
             report = getattr(self.library, "last_rename", None)
+            gone = list(getattr(report, "gone", None) or []) if report is not None else []
+            if gone:
+                # صفّها انتقل مع التصنيف وملفها ليس على القرص: يُقال، وإلا حسب
+                # القارئ أن كل صورة انتقلت بملفها.
+                said += (
+                    f"، ومنها {photo_count(len(gone))} ملفها غائب من القرص:"
+                    f" «{Path(gone[0]).name}» — انتقل صفّها وبياناتها محفوظة"
+                )
             if report is not None and getattr(report, "resumed", False):
                 said += " (استُكملت إعادة تسمية كانت قد انقطعت)"
             self._toast(said)

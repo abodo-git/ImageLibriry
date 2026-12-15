@@ -1945,6 +1945,10 @@ class RenameReport:
     # محاولة سابقة نقلت المجلد فعلاً (المجلد القديم غير موجود عند البدء):
     # هذا هو الدليل، لا ``already``.
     resumed: bool = False
+    # صور ذهب ملفها: صفّها ينتقل مع التصنيف (الفهرس بيانات لا قرص)، وملفها لا
+    # يُنقل لأنه ليس هناك. وكانت تُسقط التسمية كلها برسالة «أعد المحاولة
+    # لتكمل الباقي» — وهي دعوة إلى محاولة ستفشل أبداً.
+    gone: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -5099,7 +5103,7 @@ class Library:
 
         rows = list(
             self.conn.execute(
-                "SELECT rel_path, thumb, card, fit FROM items"
+                "SELECT rel_path, thumb, card, fit, status FROM items"
                 " WHERE folder = ? OR folder LIKE ?",
                 (old, old + "/%"),
             )
@@ -5122,6 +5126,7 @@ class Library:
                 raise UserFacingValueError(
                     f"الصورة «{Path(old_rel).name}» موجودة في المسارين، فلا يُخمَّن أيّهما"
                 )
+            was_gone = False
             if file_new.exists():
                 report.already += 1
             elif file_old.exists():
@@ -5129,9 +5134,12 @@ class Library:
                 file_old.rename(file_new)
                 report.moved += 1
             else:
-                raise UserFacingValueError(
-                    f"اختفى ملف الصورة «{Path(old_rel).name}» فلم تُنقل"
-                )
+                # لا ملف في القديم ولا في الجديد: الملف ذهب. الصفّ ينتقل مع
+                # التصنيف لأن الفهرس بيانات، والملف لا يُنقل لأنه ليس هناك.
+                # وإسقاط التسمية كلها هنا كان يجعل تصنيفاً فيه صورة غائبة
+                # تصنيفاً لا يُعاد تسميته أبداً.
+                report.gone.append(old_rel)
+                was_gone = True
 
             thumb_rel = row["thumb"]  # type: ignore[index]
             new_thumb = self.thumbnail_path_for(new_rel)
@@ -5141,15 +5149,23 @@ class Library:
             )
             with self.conn:
                 now = datetime.now().isoformat(sep=" ", timespec="seconds")
+                # والحالة تُقال كما قيست: صفٌّ ملفه غاب الآن ليس «سليماً»،
+                # وإلا ادّعت المكتبة صورة لم تجدها. وما ليس «ok» يُترك كما هو
+                # (صفٌّ في السلة ملفه في السلة، لا في Data).
+                row_status = str(row["status"])  # type: ignore[index]
+                new_status = (
+                    "missing" if (was_gone and row_status == "ok") else row_status
+                )
                 self.conn.execute(
                     "UPDATE items SET rel_path = ?, folder = ?, thumb = ?,"
-                    " card = ?, fit = ?, updated_at = ? WHERE rel_path = ?",
+                    " card = ?, fit = ?, status = ?, updated_at = ? WHERE rel_path = ?",
                     (
                         new_rel,
                         folder_of(new_rel),
                         thumb_after,
                         new_card,
                         new_fit,
+                        new_status,
                         now,
                         old_rel,
                     ),
