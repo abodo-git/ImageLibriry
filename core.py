@@ -6157,6 +6157,21 @@ class Library:
         dict.pop(self.entries, entry.rel_path, None)
         with self.conn:
             self.conn.execute("DELETE FROM items WHERE rel_path = ?", (entry.rel_path,))
+            # سجلّا الفشل مفتاحهما المسار لا الصورة: النقل إلى السلة حملهما إلى
+            # مسار السلة، فبقاؤهما بعد الحذف النهائي يتركان صفّاً على عنوان لا
+            # ملف فيه ولا صفّ ولا طريق إلى إزالته من البرنامج. وأثره ظاهر:
+            # ``thumb_failure_map`` يُقرأ في شريط التحذير، فيقول «تعذّر تجهيز
+            # المصغرات: صورة واحدة» في مكتبة حُذفت صورتها، وتفصيله يشير إلى
+            # ``Data/Trash/…`` وهو مسار لا وجود له (قيس 21:44). ويُنظَّف
+            # المساران: مفتاح الصفّ (مسار السلة) ومسارها في Data لو كان الحذف
+            # قبل النقل.
+            for key in {entry.rel_path, data_rel}:
+                self.conn.execute(
+                    "DELETE FROM thumb_failures WHERE rel_path = ?", (key,)
+                )
+                self.conn.execute(
+                    "DELETE FROM colour_failures WHERE rel_path = ?", (key,)
+                )
         self._save_groups()
 
     # -- سجل الحذف النهائي ------------------------------------------------
