@@ -718,6 +718,52 @@ def category_count(count: int, *, accusative: bool = False) -> str:
     )
 
 
+def human_bytes(size: int) -> str:
+    """الحجم كما يُقرأ: 512 بايت، 980 كيلوبايت، 41 ميغابايت، 2.3 غيغابايت.
+
+    رقم بلا وحدته لا يقول شيئاً، و``2.3`` بلا كسر عشري في الغيغابايت يخفي أن
+    النسخة قد لا تتّسع في القرص.
+    """
+    if size < 1024:
+        return f"{size} بايت"
+    value = float(size)
+    for unit in ("كيلوبايت", "ميغابايت"):
+        value /= 1024
+        if value < 1024:
+            return f"{value:.0f} {unit}"
+    return f"{value / 1024:.1f} غيغابايت"
+
+
+def copy_report_text(report: dict) -> str:
+    """جملة النسخة: ما نُسخ فعلاً، وحجمه، وأين، وما لم يُنسخ.
+
+    تُبنى من تقرير ``Library.copy_to`` لا من تقدير: عدد الصور والباقي
+    والبايتات كلها مما كُتب على القرص، وتعذّر النسخ يُقال بعدده وأوله باسمه.
+    """
+    copied = report["photos"] + report["other_files"]
+    head = (
+        f"نُسخت {photo_count(report['photos'])} و{file_count(report['other_files'])}"
+        f" ({human_bytes(report['bytes'])}) إلى «{report['destination']}»."
+    )
+    if report["stopped"]:
+        head = (
+            f"أُوقف النسخ بعد {copied} من {report['total_files']} ملفاً: " + head
+        )
+    said = [head]
+    if report["skipped"]:
+        said.append("ولم تُنسخ المصغرات: مشتقة من الصور وتُبنى عند أول عرض.")
+    if not report["db_copied"]:
+        said.append("وتعذّر نسخ الفهرس، فتُبنى نسخة جديدة من الصور عند أول فتح.")
+    if report["failures"]:
+        first, reason = report["failures"][0]
+        said.append(
+            f"وتعذّر نسخ {file_count(len(report['failures']))}، أولهما «{first}»:"
+            f" {reason}."
+        )
+    said.append("والصور الأصلية لم تُمسّ.")
+    return " ".join(said)
+
+
 def photo_count(count: int, *, accusative: bool = False) -> str:
     """عدد الصور بالعربية: رقم بجانب مفرد ليس عربياً.
 
@@ -730,6 +776,19 @@ def photo_count(count: int, *, accusative: bool = False) -> str:
     return arabic_count(
         count, one="صورة واحدة", two="صورتان", few="صور", many="صورة", zero="لا صور"
     )
+
+
+# جملة حالة «للقراءة فقط» في مكان واحد: الطبقة تقولها حين تُفتح المكتبة،
+# والشاشة تعرضها في شريط ثابت مع مخرجيها. وكانت مكتوبة مرتين - نسخة هنا
+# ونسخة في الشاشة - فظهرت الجملة نفسها مرتين على الشاشة (قيس 01:31: الشريط
+# الأحمر ثم بطاقة حدث تحته بالجملة نفسها). فالنصّ واحد، والشاشة تعرف هذه
+# الجملة بعينها فلا تعيدها كحدث.
+READ_ONLY_NOTICE = (
+    "فهرس المكتبة لا يمكن الكتابة عليه، فالمكتبة مفتوحة للعرض لا للتغيير: لا "
+    "تُضاف صورة ولا تُحذف ولا يُحفظ قصّ أو تاريخ أو تصنيف حتى يُبنى فهرس "
+    "جديد. وإن كان المجلد نفسه لا يُكتب فيه، فانسخ المكتبة بزرّ «انسخ المكتبة "
+    "إلى مجلد» إلى مجلد يُكتب فيه ثم اختره من الإعدادات."
+)
 
 
 def file_count(count: int, *, accusative: bool = False) -> str:
@@ -2838,12 +2897,7 @@ class Library:
         except sqlite3.Error:
             self._search_available = False
             self._search_ready = False
-        self.notices.append(
-            "فهرس المكتبة لا يمكن الكتابة عليه، فالمكتبة مفتوحة للعرض لا "
-            "للتغيير: لا تُضاف صورة ولا تُحذف ولا يُحفظ قصّ أو تاريخ أو تصنيف "
-            "حتى يُبنى فهرس جديد. وإن كان المجلد نفسه لا يُكتب فيه، فانسخ مجلد "
-            "المكتبة بنفسك إلى مجلد يُكتب فيه ثم اختره من الإعدادات."
-        )
+        self.notices.append(READ_ONLY_NOTICE)
 
     def rebuild_index_here(self) -> int:
         """يبني فهرساً جديداً فوق الصور نفسها، حين يكون المجلد قابلاً للكتابة.
@@ -2872,6 +2926,123 @@ class Library:
         # صفراً بعد أن وُعد صاحبها بفهرس جديد فوق صوره.
         self.rescan_from_disk()
         return len(self.all_entries())
+
+    def copy_to(
+        self,
+        destination: Path,
+        progress=None,
+        should_stop=None,
+    ) -> dict:
+        """ينسخ المكتبة إلى مجلد آخر فتُفتح منه للكتابة.
+
+        الطريق الثاني للخروج من حالة «للقراءة فقط» (الأول ``rebuild_index_here``)،
+        وهو نسخة احتياطية في الحالات العادية. يُنسخ ما لا يُعاد صنعه: الصور
+        (Data)، والنسخ المعدّلة (Edited)، والسلة (Trash)، والفهرس نفسه. والفهرس
+        يُنسخ بـ``backup`` لا بنسخ الملف وهو مفتوح: نسخ ملف قاعدة مفتوحة ينتج
+        نسخة قد تكون نصف كتابة.
+
+        ولا تُنسخ المصغرات: مشتقة من الصور وتُبنى عند أول عرض، ونسخها يضاعف
+        حجم النسخة بلا معلومة واحدة جديدة. وهذا مذكور في الجملة التي يقرأها
+        صاحب المكتبة، لا مخفيّاً.
+
+        ويعيد تقريراً بأرقامه الحقيقية: عدد الصور وغيرها، والباي٦ات، والمجلد،
+        وما تعذّر (باسمه وسببه)، وهل أُوقف في منتصفه. والجملة تُبنى من هذا
+        التقرير (``copy_report_text``) فلا تقول أكثر مما وقع.
+        """
+        destination = Path(destination).resolve()
+        source = self.root.resolve()
+        if (
+            destination == source
+            or source in destination.parents
+            or destination in source.parents
+        ):
+            raise UserFacingError(
+                "لا يمكن نسخ المكتبة إلى نفسها ولا إلى مجلد داخل مجلدها ولا "
+                "إلى مجلد يحتويها: اختر مجلداً آخر."
+            )
+        if (destination / self.db_file.name).exists() or (
+            destination / self.data_dir.name
+        ).exists():
+            raise UserFacingError(
+                f"المجلد «{destination}» فيه مكتبة بالفعل: اختر مجلداً جديداً "
+                "أو فارغاً، فلا يُكتب فوق شيء."
+            )
+        try:
+            destination.mkdir(parents=True, exist_ok=True)
+            probe = destination / ".copy-probe"
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError as error:
+            raise UserFacingError(
+                f"تعذّر النسخ: {describe_io_error(error, 'المجلد المختار')}."
+            ) from None
+
+        plan: list[tuple[Path, Path]] = []
+        for name in (self.data_dir.name, self.edited_dir.name, self.trash_dir.name):
+            base = self.root / name
+            if not base.is_dir():
+                continue
+            for path in sorted(base.rglob("*")):
+                if path.is_file():
+                    plan.append((path, Path(name) / path.relative_to(base)))
+        if self.legacy_file.is_file():
+            plan.append((self.legacy_file, Path(self.legacy_file.name)))
+
+        total = len(plan)
+        copied: list[Path] = []
+        failures: list[tuple[str, str]] = []
+        written = 0
+        stopped = False
+        for index, (path, rel) in enumerate(plan, start=1):
+            if should_stop is not None and should_stop():
+                stopped = True
+                break
+            target = destination / rel
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+                written += target.stat().st_size
+                copied.append(rel)
+            except OSError as error:
+                failures.append((rel.as_posix(), describe_io_error(error, str(path))))
+            if progress is not None:
+                progress(index, total, rel.as_posix())
+
+        db_copied = False
+        conn = self._conn
+        if not stopped and conn is not None:
+            try:
+                target_conn = sqlite3.connect(destination / self.db_file.name)
+                try:
+                    conn.backup(target_conn)
+                finally:
+                    target_conn.close()
+                db_copied = True
+            except sqlite3.Error:
+                # الصور نسخة صالحة بلا فهرس: تُفتح ويُبنى فهرسها من الصور.
+                db_copied = False
+
+        photos = sum(
+            1
+            for rel in copied
+            if rel.parts[0] == self.data_dir.name
+            and rel.suffix.lower() in IMAGE_EXTENSIONS
+        )
+        return {
+            "destination": str(destination),
+            "photos": photos,
+            "other_files": len(copied) - photos,
+            "bytes": written,
+            "total_files": total,
+            "stopped": stopped,
+            "failures": failures,
+            "db_copied": db_copied,
+            "skipped": [
+                name
+                for name in (self.thumbs_dir.name,)
+                if (self.root / name).is_dir()
+            ],
+        }
 
     def _prepare(self, conn: sqlite3.Connection) -> None:
         """يهيّئ الاتصال: الجداول، والأعمدة الجديدة، وفهرس البحث."""

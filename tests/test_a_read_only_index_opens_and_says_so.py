@@ -234,3 +234,30 @@ def test_every_writer_refuses_before_it_writes() -> None:
     assert not offenders, "دوال تكتب ولا تمنع نفسها في وضع القراءة فقط: " + "، ".join(
         sorted(offenders)
     )
+
+
+def test_the_state_is_said_once_on_screen(tmp_path: Path) -> None:
+    """الجملة تُقال مرة واحدة: الشريط الثابت، لا بطاقة حدث تحته بالجملة نفسها.
+
+    قيس (01:31، نافذة 920) في صورة: الشريط الأحمر يقول الحالة ومعه الزرّان،
+    وتحته مباشرة بطاقة حدث تقول الجملة نفسها بلا زرّ. الحالة واحدة، فتُقال مرة.
+    """
+    root = readonly_library(tmp_path)
+    library = Library(root=root, scan_now=False)
+    page = FakePage()
+    instance = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        instance.thumbs.stop()
+        instance._rebuild_alerts()
+        said = [
+            node.value
+            for alert in instance._alerts_area.controls
+            for node in controls_of(alert)
+            if isinstance(node, ft.Text)
+            and node.value
+            and "لا يمكن الكتابة عليه" in node.value
+        ]
+        assert len(said) == 1, said
+    finally:
+        library.close()
+        unlock(root)

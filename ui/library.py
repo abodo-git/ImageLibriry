@@ -19,10 +19,12 @@ import recorder
 from core import (
     DATE_SOURCE_MTIME,
     DATE_SOURCE_NAME,
+    READ_ONLY_NOTICE,
     CategoryNode,
     ColourTool,
     Entry,
     category_count,
+    copy_report_text,
     describe_io_error,
     event_count,
     format_date_ltr,
@@ -483,11 +485,25 @@ class LibraryScreen(ScreenBase):
                     bgcolor="#FEF2F2",
                     color="#991B1B",
                     icon=ft.Icons.LOCK_OUTLINE,
-                    action=ft.TextButton(
-                        "ابنِ فهرساً جديداً",
-                        icon=ft.Icons.AUTORENEW,
-                        on_click=lambda _event: self._rebuild_index_here(),
-                        style=ft.ButtonStyle(color="#991B1B"),
+                    action=ft.Row(
+                        [
+                            ft.TextButton(
+                                "ابنِ فهرساً جديداً",
+                                icon=ft.Icons.AUTORENEW,
+                                on_click=lambda _event: self._rebuild_index_here(),
+                                style=ft.ButtonStyle(color="#991B1B"),
+                            ),
+                            # الطريق الثاني كان جملة تقول «انسخ مجلد المكتبة
+                            # بنفسك»: نُفِّذ زرّاً، وتقريره أرقام من القرص.
+                            ft.TextButton(
+                                "انسخ المكتبة إلى مجلد",
+                                icon=ft.Icons.COPY_ALL_OUTLINED,
+                                on_click=self._copy_library_to_folder,
+                                style=ft.ButtonStyle(color="#991B1B"),
+                            ),
+                        ],
+                        spacing=4,
+                        tight=True,
                     ),
                 ),
             )
@@ -706,6 +722,11 @@ class LibraryScreen(ScreenBase):
         """
         while self.library.notices:
             notice = self.library.notices.pop(0)
+            # جملة «للقراءة فقط» لها موضعها الثابت في شريط التحذير، ومعها
+            # مخرجاها. وكانت تُعرض مرتين: الشريط، ثم بطاقة حدث تحته بالجملة
+            # نفسها (قيس 01:31 في نافذة 920). فتُسقط هنا، لا تُقال مرتين.
+            if self.library.read_only and notice == READ_ONLY_NOTICE:
+                continue
             if all(event.text != notice for event in self._event_notices):
                 self._event_notices.append(EventNotice(notice))
         corrupt = self.library.corrupt_index_notice
@@ -3626,6 +3647,66 @@ class LibraryScreen(ScreenBase):
             return
         self._toast(f"بُني فهرس جديد من {photo_count(built, accusative=True)}")
         self.show_library()
+
+    async def _copy_library_to_folder(self, _event) -> None:
+        """ينسخ المكتبة إلى مجلد يختاره صاحبها، فيُفتح من هناك للكتابة.
+
+        المنتقي يعطي المجلد؛ وبلا منتقي (بيئة بلا نافذة اختيار) تُقال الحال
+        وتبقى الجملة التي تقول كيف يُنسخ باليد، فلا زرّ يبدو معطّلاً بلا سبب.
+        """
+        try:
+            folder = await self.file_picker.get_directory_path(
+                dialog_title="اختر مجلداً لنسخ المكتبة إليه"
+            )
+        except Exception:  # pragma: no cover - يعتمد على البيئة
+            self._error(
+                "لم تُفتح نافذة اختيار المجلدات: هذه البيئة لا توفّرها. انسخ "
+                "مجلد المكتبة بنفسك إلى مجلد يُكتب فيه ثم اختره من الإعدادات."
+            )
+            return
+        if not folder:
+            return
+        self._start_copy_to(Path(folder))
+
+    def _start_copy_to(self, destination: Path) -> None:
+        """النسخ في خيط بحوار تقدّم: آلاف الصور لا تُنسخ على خيط الرسم."""
+        bar, count, name, stop = self.progress_dialog("نسخ المكتبة", 0)
+        count.value = "جارٍ سرد ملفات المكتبة…"
+        name.value = ""
+        progress = self.progress_reporter(bar, count, name, stop)
+
+        def work() -> None:
+            try:
+                report = self.library.copy_to(
+                    destination, progress=progress, should_stop=stop.is_set
+                )
+            except Exception as exc:  # noqa: BLE001 - يُقال السبب ولا يبقى الحوار
+                message = failure_text("نسخ المكتبة", exc)
+                self.on_ui_thread(lambda: self._abort_progress(message))
+                return
+            self.on_ui_thread(lambda: self._copy_done(report))
+
+        runner = getattr(self.page, "run_thread", None)
+        if runner is None:  # صفحة اختبار بلا خيوط
+            work()
+        else:
+            runner(work)
+
+    def _copy_done(self, report: dict) -> None:
+        """تقرير النسخة في حوار يبقى: أرقام تُقرأ، لا شريط يمرّ."""
+        self.close_progress_dialog()
+        self.open_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("نُسخت المكتبة"),
+                content=ft.Text(copy_report_text(report), size=12),
+                actions=[
+                    ft.TextButton(
+                        "حسناً", on_click=lambda _event: self.close_dialog()
+                    )
+                ],
+            )
+        )
 
     def _scan_in_thread(self, finish) -> None:
         """فحص واحد في خيط، بحوار تقدّم، وإنهاؤه على خيط الواجهة.
