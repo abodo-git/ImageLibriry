@@ -246,9 +246,17 @@ def test_a_preview_that_arrives_at_one_x_recentres(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
     library = library_with(1, tmp_path)
     instance, entry = open_detail(library)
+    # لا خيط مصغّرات يلمس الملفات أثناء القياس: قيس (07:24، بوابة ويندوز) أن
+    # قراءة مقاس المعاينة قد تفشل مرة فترجع (0، 0)، فيُقصّ الإزاحة إلى الصفر
+    # ويُقرأ ذلك عيباً في الحساب لا في توقيت القراءة.
+    instance.thumbs.stop()
     try:
         fit = library.ensure_fit_thumbnail(entry)
         assert fit is not None
+        assert instance._detail_natural[0] > 0, (
+            f"قُرئ مقاس المعاينة {instance._detail_natural}: قراءة فاشلة تُخفي "
+            "السبب في إزاحة مقصوصة"
+        )
         # الوصول: نفس الصورة، معاينة أكبر، ولا تكبير ولا سحب.
         assert instance._zoom == 1.0
         instance._detail_viewport(entry, str(fit))
@@ -262,9 +270,16 @@ def test_a_preview_that_arrives_keeps_a_zoomed_place(tmp_path: Path, monkeypatch
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
     library = library_with(1, tmp_path)
     instance, entry = open_detail(library)
+    # لا خيط مصغّرات يلمس الملفات أثناء القياس — سبب السباق نفسه المشروح في
+    # الاختبار الذي قبله، وهذا هو الذي سقط في ويندوز (1 failed / 1270).
+    instance.thumbs.stop()
     try:
         fit = library.ensure_fit_thumbnail(entry)
         assert fit is not None
+        assert instance._detail_natural[0] > 0, (
+            f"قُرئ مقاس المعاينة {instance._detail_natural}: قراءة فاشلة تُخفي "
+            "السبب في إزاحة مقصوصة"
+        )
         instance._detail_zoom_in()
         instance._detail_zoom_in()
         kept_zoom = instance._zoom
