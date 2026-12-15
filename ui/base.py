@@ -466,6 +466,8 @@ class ScreenBase:
     _picker_note: str | None
     _search_timer: Any
     _start_background_scan: Any
+    _scan_in_thread: Any
+    _finish_library_path_rescan: Any
     _total: Any
     active_category: Any
     count_text: Any

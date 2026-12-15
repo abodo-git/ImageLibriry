@@ -43,7 +43,6 @@ from ui.base import (
     failure_text,
     integrity_headline,
     integrity_rows,
-    scan_result_sentence,
 )
 from ui.labels import photo_verb, size_label
 from ui.library import reason_text
@@ -929,20 +928,9 @@ class SettingsScreen(ScreenBase):
         """يفتح مكتبة في مجلد آخر ويحفظ الاختيار، أو يعيد فحص نفس المجلد."""
         root = Path(root)
         if root == self.library.root:
-            added = self.library.scan()
-            if self.library.data_available:
-                self._startup_error = None
-                self._failed_root = None
-            self.show_library()
-            if not self.library.data_available:
-                # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
-                self.open_library_dialog()
-            else:
-                # نفس جملة الشاشة، لا صيغة ثالثة: التقرير محفوظ في
-                # ``last_scan`` بعد كل فحص.
-                self._toast(
-                    scan_result_sentence(added, getattr(self.library, "last_scan", None))
-                )
+            # إعادة الفحص في خيط، كزرّ التحديث: قيس أنها كانت على خيط الرسم
+            # بلا حوار تقدّم، وأن خطأ الفهرس كان يخرج من المعالج بلا كلمة.
+            self._scan_in_thread(self._finish_library_path_rescan)
             return
 
         try:

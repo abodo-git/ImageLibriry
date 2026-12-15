@@ -3492,6 +3492,16 @@ class LibraryScreen(ScreenBase):
         كان الفحص يمشي على خيط الرسم: زر التحديث مع مئة ألف صورة يعني نافذة
         متجمدة بلا كلمة. وهو الزر الذي يُضغط أكثر من غيره.
         """
+        self._scan_in_thread(self._finish_refresh)
+
+    def _scan_in_thread(self, finish) -> None:
+        """فحص واحد في خيط، بحوار تقدّم، وإنهاؤه على خيط الواجهة.
+
+        مكان واحد للفحص لأن له مكانين على الشاشة: زرّ «تحديث» وإعادة فحص
+        المجلد المفتوح من حوار المكتبة. الثاني كان يبقى على خيط الرسم بلا حوار
+        (قيس 06:49: ``dialogs_open_during_scan=[0]``)، وخطأ الفهرس يخرج منه إلى
+        المعالج بلا كلمة.
+        """
         bar, count, name, stop = self.progress_dialog("تحديث المكتبة", 0)
         count.value = "جارٍ سرد ملفات Data …"
         name.value = ""
@@ -3507,13 +3517,29 @@ class LibraryScreen(ScreenBase):
                 return
             report = self.library.last_scan
             # الإغلاق والرسالة على خيط الواجهة: من خيط العمل لا تصل إلى الشاشة
-            self.on_ui_thread(lambda: self._finish_refresh(added, report))
+            self.on_ui_thread(lambda: finish(added, report))
 
         runner = getattr(self.page, "run_thread", None)
         if runner is None:  # صفحة اختبار بلا خيوط
             work()
         else:
             runner(work)
+
+    def _finish_library_path_rescan(self, added: int, report) -> None:
+        """إعادة فحص المجلد المفتوح: يقول ما جرى، أو يعيد الحوار إن غاب Data.
+
+        السطر هو سطر التحديث نفسه (``_finish_refresh``): إعادة الفحص من
+        الإعدادات وتحديث المكتبة فعل واحد، فلا يكون لهما صيغتان.
+        """
+        self.close_progress_dialog()
+        if self.library.data_available:
+            self._startup_error = None
+            self._failed_root = None
+            self._finish_refresh(added, report)
+            return
+        # ما زال غير متاح: نعيد الحوار ليبقى الطريق مفتوحاً.
+        self.show_library()
+        self.open_library_dialog()
 
     def _finish_refresh(self, added: int, report) -> None:
         """يقول ما جرى في التحديث: أين توقّف، أو ما اختفى، أو ما أُضيف."""
