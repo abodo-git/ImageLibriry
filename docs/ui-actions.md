@@ -16,7 +16,7 @@
 | «إضافة صورة» | الملف في Data ببايتاته، والأصل باقٍ، واسم الصفّ = اسم الملف | `tests/test_bulk_add.py` |
 | «إضافة الصور» (اختيار متعدد) | ثلاثة مختارة = ثلاثة ملفات على القرص + «أُضيفت 3 صور» | `tests/test_file_buttons.py` |
 | «استيراد مجلد» | رسالة تقول المُضاف والمُتخطّى بعد الاستيراد (والملفات في النواة) | `tests/test_ui_flows.py`، `tests/test_batch_contract_sites.py` |
-| «حفظ القصّ» | الصندوق المحفوظ بعد التطبيع، وبايتات الأصل كما هي | `tests/test_crop_frame.py`، `tests/test_ui_flows.py` |
+| «حفظ المصغرة» | الصندوق المحفوظ بعد التطبيع، وبايتات الأصل كما هي | `tests/test_crop_frame.py`، `tests/test_ui_flows.py` |
 | «تدوير» | قيمة الدوران، وبايتات الأصل كما هي | `tests/test_back_to_your_place.py` |
 | «إرجاع الزاوية» (استقامة) | الزاوية تُكتب، والمعاينة تُعاد، والأصل لا يُمَس | `tests/test_ui_flows.py` |
 | «نسخة معدّلة» / «اختر مجلدًا» | ملف مكتوب بـEXIF محفوظ واتجاه مُطبَّق | `tests/test_core.py`، `tests/test_export_by_path.py` |
@@ -28,7 +28,7 @@
 | «حذف المحدد» | الفاشل يُسمّى بسببه | `tests/test_failure_names.py` |
 | «حذف التصنيف» | المجلد غير موجود + «3 صور … السلة» | `tests/test_sidebar_tree.py` |
 | «إعادة تسمية التصنيف» | الصفوف انتقلت، وسطر الاستكمال يُقال | `tests/test_rename_category_resumable.py` |
-| «ربط التكرارات» | المجموعة تبقى بعد إعادة الفتح | `tests/test_groups_save_survives.py` |
+| «ربط» (نافذة «ربط صور كتكرار») | المجموعة تبقى بعد إعادة الفتح | `tests/test_groups_save_survives.py` |
 | «حذف نهائي» (من السلة) | يُسأل عنه قبل وقوعه، والسؤال يسمّي الصورة، والتأكيد يحذفها وحدها وجارتها باقية ببايتاتها، والإلغاء لا يحذف شيئًا، ولا «حُذفت نهائياً» إن فشل | `tests/test_purge_confirm.py`، `tests/test_trash_dialogs.py` |
 | «إفراغ السلة» | الملفات غير موجودة، والفاشل يُسمّى بـ«تعذّر» | `tests/test_file_buttons.py` |
 | «استعادة» (من السلة) | الملف الذي ضُغط زرّه عاد (لا جاره)، والملف الذي أخذ الاسم لم يُكتب فوقه، والفشل يقول سببه | `tests/test_restore_from_trash_button.py`، `tests/test_restore_says_the_new_name.py` |
@@ -41,9 +41,9 @@
 | «تصحيح التاريخ» للمحدد | العددان في الرسالة، ونطاق التأكيد | `tests/test_bulk_date_correction.py` |
 | «تطبيق» شبكة الألوان | تُمسح البصمات مرة واحدة وتُحسب من جديد | `tests/test_settings_colour.py`، `tests/test_colour_grid_setting.py` |
 | شريط حدّ اللون | المرشّح يتغيّر بالحدّ الجديد | `tests/test_threshold_reaches_the_filter.py` |
-| «إخفاء المصغّرة» / نوع الملاءمة | الوضع يُحفظ ويُقرأ | `tests/test_thumb_fit.py` |
+| «مقصوص» / «صفوف» / «كامل» (نوع الملاءمة) | الوضع يُحفظ ويُقرأ | `tests/test_thumb_fit.py` |
 | «تحديث المكتبة» | يقول أين توقّف، ويُكمل | `tests/test_refresh_scan.py` |
-| «إعادة فحص المصغرات» | العدد في الرسالة، والفشل يُسمّى | `tests/test_retry_missing_thumbs.py`، `tests/test_thumb_failures.py` |
+| «أعد صناعة المصغرات» | العدد في الرسالة، والفشل يُسمّى | `tests/test_retry_missing_thumbs.py`، `tests/test_thumb_failures.py` |
 | «إعادة بناء المصغرات» (الإعدادات) | المصغّرات الغائبة تُبنى على القرص، والفاشلة تُسمّى بسببها | `tests/test_settings_file_buttons.py` |
 | «إعادة القراءة من القرص» (الإعدادات) | ملف أُضيف خارج البرنامج يدخل الفهرس، وملف اختفى يصير مفقوداً، والفشل يحمل سببه | `tests/test_settings_file_buttons.py` |
 | «تنظيف» المعاينات | `preview_stats() == (0, 0)` | `tests/test_ui_flows.py` |

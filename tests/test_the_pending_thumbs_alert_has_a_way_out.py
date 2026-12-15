@@ -74,7 +74,7 @@ def test_the_stopped_thumb_alert_rebuilds_from_where_it_is(tmp_path: Path) -> No
         assert "التجهيز متوقف" in said, said
         assert len(buttons) == 1, [getattr(b, "content", None) for b in buttons]
         button = buttons[0]
-        assert getattr(button, "content", "") == "أعد بناءها", getattr(
+        assert getattr(button, "content", "") == "أعد صناعة المصغرات", getattr(
             button, "content", None
         )
 

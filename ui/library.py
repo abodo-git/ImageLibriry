@@ -553,8 +553,10 @@ class LibraryScreen(ScreenBase):
                 # بلا مخرج يعمل. والزر هنا يفعل ما يقوله، من الشاشة التي رأى
                 # فيها النقص.
                 said = f"بلا مصغرة: {photo_count(pending_thumbs)}، والتجهيز متوقف."
+                # اسم واحد لفعل واحد: الزرّ في الشريط وفي المنطقة الفارغة
+                # يقول الشيء نفسه، والصفحة تسمّيه به (قرار 65).
                 action = ft.TextButton(
-                    "أعد بناءها",
+                    "أعد صناعة المصغرات",
                     icon=ft.Icons.REFRESH,
                     on_click=self._retry_missing_thumbs,
                     style=ft.ButtonStyle(color="#334155"),
