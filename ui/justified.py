@@ -104,6 +104,7 @@ class AspectCache:
         self.reads = 0
 
     def aspect(self, key: str, path: Path) -> float:
+        """نسبة الصورة؛ وملف لا تُقرأ مهلته يُعامل كمربع، فلا يُخرج صفاً بلا نهاية."""
         try:
             stamp = path.stat().st_mtime
         except OSError:

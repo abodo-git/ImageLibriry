@@ -1817,6 +1817,7 @@ class _EntryMap(dict):
         return entry
 
     def get(self, key: str, default=None):
+        """مثل ``dict.get``: الغياب يعيد الافتراضي ولا يرفع، فيُبتلع ``KeyError`` عمداً."""
         try:
             return self[key]
         except KeyError:
