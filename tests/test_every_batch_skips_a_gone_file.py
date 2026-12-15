@@ -84,6 +84,19 @@ def run_delete_category(app, page, library, victim) -> str:
     return app._delete_category_now("رحلة")
 
 
+def run_correct_dates(app, page, library, victim) -> str:
+    report = library.correct_dates(list(library.all_entries()), source="exif")
+    return app._date_report_line(report, "بياناتها")
+
+
+def run_rename_category(app, page, library, victim) -> str:
+    app._rename_category_dialog("رحلة")
+    dialog = next(d for d in page.dialogs if isinstance(d, ft.AlertDialog))
+    dialog.content.controls[0].value = "وجهة"
+    dialog.actions[1].on_click(None)
+    return said(page)
+
+
 BATCHES = {
     "تدوير": run_rotate,
     "تصدير": run_export,
@@ -91,6 +104,8 @@ BATCHES = {
     "قص": run_crop,
     "نقل إلى تصنيف": run_move,
     "حذف تصنيف": run_delete_category,
+    "تصحيح التاريخ": run_correct_dates,
+    "إعادة تسمية التصنيف": run_rename_category,
 }
 
 
