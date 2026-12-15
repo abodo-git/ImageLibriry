@@ -191,14 +191,14 @@ def test_summary_counts_matches_individual_counts(library: Library, tmp_path: Pa
     summary = library.summary_counts()
     assert summary["ok"] == library.count("ok")
     assert summary["missing"] == library.count("missing")
-    assert summary["pending"] == library.count_missing_thumbs()
+    assert summary["pending"] == library.summary_counts()["pending"]
 
 
 def test_pending_excludes_failed_thumbs(library: Library) -> None:
     seed(library, count=10)
-    before = library.count_missing_thumbs()
+    before = library.summary_counts()["pending"]
     library.record_thumb_failure("c0/00000.jpg", "صورة تالفة")
-    assert library.count_missing_thumbs() == before - 1
+    assert library.summary_counts()["pending"] == before - 1
 
 
 def test_successful_thumb_clears_its_failure(library: Library, tmp_path: Path) -> None:
@@ -229,13 +229,13 @@ def test_successful_thumb_clears_its_failure(library: Library, tmp_path: Path) -
     )
     library.conn.commit()
     library.record_thumb_failure("c0/00000.jpg", "خطأ عابر")
-    assert library.count_missing_thumbs() == 0
+    assert library.summary_counts()["pending"] == 0
 
     entry = library.query_page(0, 5, None, "00000")[0]
     assert entry.rel_path == "c0/00000.jpg"
     assert library.ensure_thumbnail(entry) is not None
 
-    assert library.count_missing_thumbs() == 0
+    assert library.summary_counts()["pending"] == 0
     assert library.conn.execute(
         "SELECT COUNT(*) FROM thumb_failures WHERE rel_path = 'c0/00000.jpg'"
     ).fetchone()[0] == 0

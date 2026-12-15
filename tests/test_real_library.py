@@ -78,7 +78,7 @@ def test_an_image_that_cannot_be_decoded_does_not_stop_the_worker(
     assert len(made) == 2  # الصورتان السليمتان فقط
     assert worker.failed == 2  # القنبلة والملف التالف، والخيط ما زال حياً
     # ولا يبقى عدّاد "جاري تجهيز المصغرات" عالقاً على صورة لا تُصنع أبداً
-    assert library.count_missing_thumbs() == 0
+    assert library.summary_counts()["pending"] == 0
     library.close()
 
 

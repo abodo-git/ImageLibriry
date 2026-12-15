@@ -5,9 +5,11 @@
 Main (15:51) سقطت سلسلة الحالة المخفية كلها من البرنامج: ``remove`` (المنتِج
 الوحيد لـ``status='hidden'``)، و``hidden_entries``، و``restore``، و
 ``in_category``، وخاصية ``Entry.hidden`` — لأن لا فعل للمستخدم يُنتج تلك
-الحالة. والباقي سبعة: ``load``، ``missing_entries``، ``entries_in``،
-``without_duplicates``، ``forget``، ``count_thumb_failures``،
-``count_missing_thumbs``. وهي من صنف الثابت غير المقروء (قرار 47) والدالة
+الحالة. وبعدها حُذف العدّادان المكرّران (قرار 62): ``count_thumb_failures``
+(العدد نفسه من ``thumb_failure_map``)، و``count_missing_thumbs`` (العدد نفسه من
+مفتاح ``pending`` في ``summary_counts``، وهو ما تقرأه الشاشة). والباقي خمسة:
+``load``، ``missing_entries``، ``entries_in``، ``without_duplicates``،
+``forget``. وهي من صنف الثابت غير المقروء (قرار 47) والدالة
 الخاصة غير المنادىة (قرار 48)، لكن على السطح العام: القارئ يظن أن للصور
 المخفية باباً في البرنامج، وليس لها باب، ولا يمرّ عليها حارس لأن الحارس القديم
 يعدّ الأسماء الخاصة وحدها.
@@ -34,12 +36,6 @@ EXEMPT: dict[str, str] = {
     "entries_in": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
     "without_duplicates": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
     "forget": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
-    "count_thumb_failures": (
-        "لا يناديها البرنامج؛ العدد يُقرأ من thumb_failure_map. القرار عند Main."
-    ),
-    "count_missing_thumbs": (
-        "لا يناديها البرنامج؛ العدد يُقرأ من paths_without_thumbnail. القرار عند Main."
-    ),
 }
 
 
@@ -81,9 +77,12 @@ def dead_public_methods(files: list[Path]) -> list[str]:
 
 
 def test_the_guard_reads_the_public_surface() -> None:
-    """النطاق نفسه مقيس: 114 طريقة عامة وقت القياس."""
+    """النطاق نفسه مقيس: 108 طريقة عامة بعد حذف الستّ (قرارا 60 و62).
+
+    والعدد يُعاد قياسه في كل تشغيل، فلا يمرّ انكماش صامت للسطح.
+    """
     methods = public_methods(ast.parse((ROOT / "core.py").read_text(encoding="utf-8")))
-    assert len(methods) >= 110, len(methods)
+    assert len(methods) >= 108, len(methods)
 
 
 def test_every_public_method_is_called_or_excused() -> None:

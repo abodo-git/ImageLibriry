@@ -71,7 +71,7 @@ def test_the_backlog_finishes_and_restart_does_not_begin_again(tmp_path: Path) -
     first = ThumbWorker(library)
     try:
         first.start()
-        assert wait_until(lambda: library.count_missing_thumbs() == 0)
+        assert wait_until(lambda: library.summary_counts()["pending"] == 0)
     finally:
         first.stop()
 
@@ -116,4 +116,4 @@ def test_stop_ends_the_worker_thread(tmp_path: Path) -> None:
     worker.start()
     worker.stop()
     assert worker._thread is None
-    assert wait_until(lambda: library.count_missing_thumbs() == 0)
+    assert wait_until(lambda: library.summary_counts()["pending"] == 0)

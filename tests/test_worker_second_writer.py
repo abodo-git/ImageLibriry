@@ -193,7 +193,7 @@ def test_a_photo_discarded_mid_build_is_not_logged_as_a_failure(
         monkeypatch.setattr(core, "adjusted_picture", real)
 
         assert worker.failed == 0, "العامل عدّ صورة تخلى عنها المستخدم فشلاً"
-        assert library.count_thumb_failures() == 0, (
+        assert len(library.thumb_failure_map()) == 0, (
             f"سُجّل فشل لصورة تخلى عنها المستخدم: {library.thumb_failure_map()}"
         )
     finally:

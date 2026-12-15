@@ -102,7 +102,7 @@ def test_a_permanently_unreadable_photo_ends_the_loop(tmp_path: Path) -> None:
     (library.data_dir / entry.rel_path).write_bytes(b"not an image at all")
     try:
         instance._retry_missing_thumbs(None)
-        assert library.count_thumb_failures() == 1, library.thumb_failure_map()
+        assert len(library.thumb_failure_map()) == 1, library.thumb_failure_map()
     finally:
         instance.thumbs.stop()
         library.close()
@@ -127,13 +127,13 @@ def test_the_button_retries_a_photo_that_failed_before(tmp_path: Path) -> None:
     try:
         path.write_bytes(b"not an image at all")
         instance._retry_missing_thumbs(None)
-        assert library.count_thumb_failures() == 1, library.thumb_failure_map()
+        assert len(library.thumb_failure_map()) == 1, library.thumb_failure_map()
 
         # أُصلحت على القرص منذ أمس
         make_image(path, (120, 40, 200))
         instance._retry_missing_thumbs(None)
 
-        assert library.count_thumb_failures() == 0, "الزر تخطّى صورة فشلت قبل"
+        assert len(library.thumb_failure_map()) == 0, "الزر تخطّى صورة فشلت قبل"
         assert library.thumbnail_path_for(entry.rel_path).exists()
     finally:
         instance.thumbs.stop()

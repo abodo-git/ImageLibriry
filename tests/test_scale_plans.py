@@ -87,7 +87,7 @@ def test_alerts_and_sidebar_counts_read_indexes(library: Library) -> None:
         library.summary_counts,
         library.category_counts,
         library.categories,
-        library.count_missing_thumbs,
+        lambda: library.summary_counts()["pending"],
         lambda: library.count("ok"),
         lambda: library.count("missing"),
         lambda: library.count("trashed"),

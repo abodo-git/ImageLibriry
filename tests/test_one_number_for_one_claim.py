@@ -79,7 +79,7 @@ def test_a_thumb_deleted_from_disk_is_counted_the_same_in_both_places(
         for thumb in library.thumbs_dir.rglob("*"):
             if thumb.is_file():
                 thumb.unlink()
-        index_count = library.count_missing_thumbs()
+        index_count = library.summary_counts()["pending"]
         disk_count = len(library.paths_without_thumbnail(verify_disk=True))
         assert disk_count > index_count, (
             f"المصدران متفقان ({disk_count} و{index_count})، فالاختبار لا يقيس ما يزعم"

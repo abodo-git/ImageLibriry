@@ -7439,10 +7439,6 @@ class Library:
             self.conn.execute("SELECT COUNT(*) FROM colour_failures").fetchone()[0]
         )
 
-    def count_thumb_failures(self) -> int:
-        """عدد الصور التي تعذّرت مصغرتها، وهو ما يعرضه التحذير."""
-        return int(self.conn.execute("SELECT COUNT(*) FROM thumb_failures").fetchone()[0])
-
     def clear_thumb_failures(self) -> int:
         row = self.conn.execute("SELECT COUNT(*) AS total FROM thumb_failures").fetchone()
         with self.conn:
@@ -7485,17 +7481,6 @@ class Library:
             "missing": int(row["missing"] or 0),
             "pending": int(row["pending"] or 0),
         }
-
-    def count_missing_thumbs(self) -> int:
-        """الصور التي ما زالت تنتظر مصغرة، لا التي فشل صنعها نهائياً.
-
-        بلا استثناء ``thumb_failures`` تبقى صورة تالفة واحدة في العدّ للأبد،
-        فيظل شريط "جاري تجهيز المصغرات" معروضاً على مكتبة منتهية.
-        """
-        row = self.conn.execute(
-            f"SELECT {self._PENDING_SQL} AS total"
-        ).fetchone()
-        return int(row["total"]) if row else 0
 
     def fill_missing_thumbs(
         self, limit: int = 200, *, include_vanished: bool = False

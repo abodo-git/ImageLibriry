@@ -847,12 +847,12 @@ def test_fill_missing_thumbs_works_through_the_backlog(tmp_path: Path) -> None:
             color=(index * 20, 30, 40),
         )
     library = Library(root=tmp_path)
-    assert library.count_missing_thumbs() == 5
+    assert library.summary_counts()["pending"] == 5
 
     assert library.fill_missing_thumbs(3) == 3
-    assert library.count_missing_thumbs() == 2
+    assert library.summary_counts()["pending"] == 2
     assert library.fill_missing_thumbs(10) == 2
-    assert library.count_missing_thumbs() == 0
+    assert library.summary_counts()["pending"] == 0
     assert all(entry.card_path is not None for entry in library.all_entries())
 
 

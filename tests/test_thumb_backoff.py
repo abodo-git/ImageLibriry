@@ -59,7 +59,7 @@ def test_a_locked_index_is_retried_with_a_delay_not_in_a_spin(tmp_path: Path) ->
         # وبمهلة: محاولات قليلة في ثانية، لا عشرات الآلاف.
         assert calls["count"] < 15, f"دوران: {calls['count']} محاولة في 1.2 ثانية"
         # ولم يُسجَّل فشلاً دائماً: الفهرس مشغول، لا الصورة تالفة.
-        assert library.count_thumb_failures() == 0
+        assert len(library.thumb_failure_map()) == 0
     finally:
         worker.stop()
         library.close()
@@ -93,7 +93,7 @@ def test_the_retry_table_is_the_process_and_the_delay_is_short(
         fresh = ThumbWorker(library)
         try:
             assert fresh._retry == {}
-            assert library.count_thumb_failures() == 0, "قفل مؤقت سُجّل فشلاً دائماً"
+            assert len(library.thumb_failure_map()) == 0, "قفل مؤقت سُجّل فشلاً دائماً"
         finally:
             fresh.stop()
     finally:
@@ -126,7 +126,7 @@ def test_the_retry_lands_once_the_index_is_free_again(tmp_path: Path) -> None:
                 break
             time.sleep(0.05)
         assert library.thumbnail_path_for(entry.rel_path).exists(), "لم تُصنع بعد زوال القفل"
-        assert library.count_thumb_failures() == 0
+        assert len(library.thumb_failure_map()) == 0
     finally:
         worker.stop()
         library.close()

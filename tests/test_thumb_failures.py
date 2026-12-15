@@ -112,13 +112,13 @@ def test_retry_tries_again_and_succeeds_once_the_file_is_readable(tmp_path: Path
     worker = ThumbWorker(library)
     try:
         worker.start()
-        assert wait_until(lambda: library.count_thumb_failures() == 1)
+        assert wait_until(lambda: len(library.thumb_failure_map()) == 1)
         worker.stop()
 
         # صار الملف سليماً، فإعادة المحاولة تنجح ويُمحى سجل الفشل
         make_image(broken, color=(200, 100, 50))
         assert worker.retry_failed() == 1
-        assert wait_until(lambda: library.count_thumb_failures() == 0)
+        assert wait_until(lambda: len(library.thumb_failure_map()) == 0)
         assert wait_until(lambda: not library.next_missing_thumbs(5))
     finally:
         worker.stop()
@@ -200,7 +200,7 @@ def test_retry_button_clears_the_record_and_says_how_many(app) -> None:
     instance, page, library = app
     instance.show_library()
     instance._retry_failed_thumbs()
-    assert library.count_thumb_failures() == 0
+    assert len(library.thumb_failure_map()) == 0
     snack = page.dialogs[-1]
     assert isinstance(snack, ft.SnackBar)
     assert "أُعيد فحص صورة واحدة" in snack.content.value
