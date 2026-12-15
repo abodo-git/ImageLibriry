@@ -97,22 +97,21 @@ def test_the_count_is_of_what_was_not_deleted(tmp_path: Path, monkeypatch) -> No
         library.close()
 
 
-def test_removing_and_forgetting_do_not_raise_on_a_locked_preview(
+def test_forgetting_does_not_raise_on_a_locked_preview(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """المسارَان يقيسهما الاختبار وحده، ونصّهما وعد ألّا يُسقطا الإزالة."""
+    """النسيان يقيسه الاختبار وحده، ونصّه وعد ألّا يُسقط الإزالة.
+
+    وكان هنا نصف ثانٍ يقيس ``remove`` (الإخفاء)؛ حُذف المسار في القرار 60
+    لأنه لا فعل للمستخدم يُنتجه، فحُذف نصفه معه.
+    """
     library = make_library(tmp_path, count=2)
     try:
-        first = library.all_entries()[0]
-        victim = preview_of(library, first.rel_path)
-        block_unlink(monkeypatch, victim)
-        library.remove(first, delete_file=False)
         second = library.all_entries()[-1]
-        victim2 = preview_of(library, second.rel_path)
-        block_unlink(monkeypatch, victim2)
+        victim = preview_of(library, second.rel_path)
+        block_unlink(monkeypatch, victim)
         library.forget(second)
         monkeypatch.undo()
-        assert library.row(first.rel_path)["status"] == "hidden"
         assert library.row(second.rel_path) is None
     finally:
         library.close()

@@ -151,35 +151,33 @@ def test_make_thumbnail_and_search(tmp_path: Path) -> None:
     assert library.search("قطة") == [entry]
 
 
-def test_remove_keeps_or_deletes_file(tmp_path: Path) -> None:
+def test_trash_takes_the_file_out_of_data_and_brings_it_back(tmp_path: Path) -> None:
+    """المسار الذي يصل إليه المستخدم: ``trash`` ثم ``restore_from_trash``.
+
+    وكان هنا فحص لـ``remove`` بحالتيه — إزالة تترك قبراً (``status='hidden'``)
+    وحذف يمرّ بالسلة. قيس (15:51): لا ملف في البرنامج ينادي ``remove``، ولا
+    حالة ``hidden`` تُنتَج من أي فعل للمستخدم، فحُذف المسار وحُذف فحصه. وما
+    بقي هنا هو المسار الحقيقي، مقيساً بالبايتات لا بالاسم: الملف يخرج من Data
+    ويعود إليها، والصفّ يقول ``trashed`` في الغضون.
+    """
     image = make_image(tmp_path / "Data" / "07-Dec-2026" / "2026-12-07_022624.jpg")
     library = Library(root=tmp_path)
     entry = library.all_entries()[0]
     library.make_thumbnail(entry, (0, 0, 1, 1))
     thumb = entry.thumb_path
 
-    library.remove(entry, delete_file=False)
-    assert entry.path.exists()
-    assert not thumb.exists()
-    # الإزالة بدون حذف الملف تترك قبراً: لا يعود السجل مع الفحص التالي
-    assert library.all_entries() == []
-    assert [hidden.rel_path for hidden in library.hidden_entries()] == [entry.rel_path]
-    library.scan()
-    assert library.all_entries() == []
-
-    # ويمكن استرجاعه ما دام الملف موجوداً
-    library.restore(entry)
-    assert [found.rel_path for found in library.all_entries()] == [entry.rel_path]
-
-    # الحذف يمرّ بالسلة: الملف يخرج من Data ويبقى قابلاً للاسترجاع
-    entry = library.all_entries()[0]
-    library.remove(entry, delete_file=True)
+    library.trash(entry)
     assert not image.exists()
+    # المصغرة تبقى: قائمة السلة تعرضها، والحذف النهائي هو الذي يزيلها (``purge``)
+    assert thumb.exists()
     assert entry.status == "trashed"
+    assert library.all_entries() == []
     assert [item.rel_path for item in library.trashed_entries()] == [entry.rel_path]
+
     restored = library.restore_from_trash(entry)
     assert restored.path.exists()
-    assert [item.rel_path for item in library.all_entries()] == [entry.rel_path]
+    assert restored.path == image
+    assert [item.rel_path for item in library.all_entries()] == [restored.rel_path]
 
 
 def test_categories_and_scoped_search(tmp_path: Path) -> None:
@@ -307,9 +305,6 @@ def test_link_hide_and_unlink_duplicates(tmp_path: Path) -> None:
         second.rel_path,
     ]
 
-    # حذف عضو يترك الآخر بلا مجموعة
-    library.remove(second)
-    assert library.duplicate_group_of(first.rel_path) is None
 
 
 def test_reload_persists_metadata(tmp_path: Path) -> None:
@@ -1234,3 +1229,27 @@ def test_a_rescan_reads_the_content_the_stat_cannot_see(tmp_path: Path) -> None:
         assert not thumb.exists()
     finally:
         library.close()
+
+
+def test_a_photo_hidden_by_an_older_build_comes_back_on_scan(tmp_path: Path) -> None:
+    """صفٌّ ``hidden`` من بناء أقدم يعود إلى المكتبة، لا يبقى بلا باب.
+
+    الإخفاء كان باباً في أول بناء (نموذج الإزالة بخيار «احتفظ بالملف»)، وحُذف
+    الباب في القرار 60 مع ``restore``. فصفٌّ مخفي عند مستخدم قديم ملفه ما زال
+    في Data كان سيبقى خارج ``all_entries`` إلى الأبد. قيس هنا: الفحص يعيده
+    ``ok``، ويظهر في المكتبة، وملفه لم يُمَس.
+    """
+    image = make_image(tmp_path / "Data" / "d" / "p.jpg")
+    library = Library(root=tmp_path)
+    entry = library.all_entries()[0]
+    library.conn.execute(
+        "UPDATE items SET status = 'hidden' WHERE rel_path = ?", (entry.rel_path,)
+    )
+    library.conn.commit()
+    assert library.all_entries() == []
+
+    library.scan()
+
+    assert [found.rel_path for found in library.all_entries()] == [entry.rel_path]
+    assert library.row(entry.rel_path)["status"] == "ok"
+    assert image.exists()

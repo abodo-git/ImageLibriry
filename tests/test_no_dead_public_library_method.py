@@ -1,9 +1,11 @@
 """قاعدة: طريقة عامة في ``Library`` لا يناديها البرنامج طريقة ميتة — تُعدّ.
 
 قيس (15:44): من 114 طريقة عامة في ``Library``، تسع لا يناديها أي ملف في
-البرنامج (لا `ui/` ولا `core.py` ولا `main.py` ولا `selftest.py`)، ويُمارسها
-اختبار وحده — إلا ``in_category`` فلا اختبار لها أيضاً: ``load``،
-``missing_entries``، ``hidden_entries``، ``in_category``، ``entries_in``،
+البرنامج (لا `ui/` ولا `core.py` ولا `main.py` ولا `selftest.py`). وبعد قرار
+Main (15:51) سقطت سلسلة الحالة المخفية كلها من البرنامج: ``remove`` (المنتِج
+الوحيد لـ``status='hidden'``)، و``hidden_entries``، و``restore``، و
+``in_category``، وخاصية ``Entry.hidden`` — لأن لا فعل للمستخدم يُنتج تلك
+الحالة. والباقي سبعة: ``load``، ``missing_entries``، ``entries_in``،
 ``without_duplicates``، ``forget``، ``count_thumb_failures``،
 ``count_missing_thumbs``. وهي من صنف الثابت غير المقروء (قرار 47) والدالة
 الخاصة غير المنادىة (قرار 48)، لكن على السطح العام: القارئ يظن أن للصور
@@ -29,8 +31,6 @@ ROOT = Path(__file__).resolve().parent.parent
 EXEMPT: dict[str, str] = {
     "load": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار في إزالتها عند Main.",
     "missing_entries": "لا يناديها البرنامج؛ القرار في إزالتها أو وصلها بباب عند Main.",
-    "hidden_entries": "لا يناديها البرنامج؛ القرار في إزالتها أو وصلها بباب عند Main.",
-    "in_category": "لا يناديها البرنامج ولا اختبار؛ القرار في إزالتها عند Main.",
     "entries_in": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
     "without_duplicates": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",
     "forget": "لا يناديها البرنامج؛ يمارسها اختبارها. القرار عند Main.",

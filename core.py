@@ -1784,11 +1784,6 @@ class Entry:
         return self.status == "missing"
 
     @property
-    def hidden(self) -> bool:
-        """أُزيلت من المكتبة مع بقاء ملفها في Data (قبر لا يُحييه الفحص)."""
-        return self.status == "hidden"
-
-    @property
     def card_path(self) -> Path | None:
         """مصغرة البطاقة كما هي في الفهرس، بلا أي نداء على القرص."""
         return self.card_thumb
@@ -4269,9 +4264,12 @@ class Library:
                 and digest != row["content_hash"]
             )
             if stat_changed or content_changed:
-                # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' فقط إذا كان
-                # مفقوداً؛ الصورة المخفية تبقى مخفية حتى يسترجعها المستخدم.
-                status = "ok" if row["status"] == "missing" else row["status"]
+                # الملف تغيّر: نحدّث بصمته. الحالة تعود 'ok' إذا كان مفقوداً،
+                # وكذلك إذا كان مخفياً: الإخفاء كان باباً في بناء أقدم (نموذج
+                # الإزالة بخيار «احتفظ بالملف»)، وحُذف الباب في القرار 60 مع
+                # مسار الاسترجاع. فصفٌّ مخفي عند مستخدم قديم ملفه ما زال في Data
+                # يعود إلى المكتبة بدل أن يبقى مخفياً إلى الأبد بلا باب يُخرجه.
+                status = "ok" if row["status"] in ("missing", "hidden") else row["status"]
                 self.conn.execute(
                     "UPDATE items SET size = ?, mtime = ?, content_hash = ?,"
                     " status = ?, updated_at = ? WHERE rel_path = ?",
@@ -4309,7 +4307,7 @@ class Library:
                             "DELETE FROM thumb_failures WHERE rel_path = ?",
                             (rel_path,),
                         )
-            elif row["status"] == "missing":
+            elif row["status"] in ("missing", "hidden"):
                 self.conn.execute(
                     "UPDATE items SET status = 'ok', updated_at = ? WHERE rel_path = ?",
                     (now, rel_path),
@@ -4763,21 +4761,6 @@ class Library:
         )
         return [self.entry_from_row(row) for row in rows]
 
-    def hidden_entries(self) -> list[Entry]:
-        """صور أُزيلت من المكتبة وبقي ملفها في Data."""
-        rows = self.conn.execute(
-            "SELECT * FROM items WHERE status = 'hidden' ORDER BY date DESC, rel_path ASC"
-        )
-        return [self.entry_from_row(row) for row in rows]
-
-    def restore(self, entry: Entry) -> None:
-        """يعيد صورة مخفية أو مفقودة إلى المكتبة إن كان ملفها موجوداً."""
-        status = "ok" if entry.path.exists() else "missing"
-        for target in (entry, self._stored(entry)):
-            target.status = status
-        self._touch(entry.rel_path, status=status)
-        self.conn.commit()
-
     def entry_for_path(self, path: Path) -> Entry | None:
         """السجل المطابق لملف على القرص، إن كان داخل Data ومسجلاً."""
         try:
@@ -4788,15 +4771,6 @@ class Library:
         return self.entries.get(rel_path)
 
     folder_of = staticmethod(folder_of)
-
-    def in_category(self, entry: Entry, category: str | None) -> bool:
-        """هل تنتمي الصورة للتصنيف؟ التصنيف يشمل مجلداته الفرعية."""
-        if category is None:
-            return True
-        folder = folder_of(entry.rel_path)
-        if category == "":
-            return folder == ""
-        return folder == category or folder.startswith(category + "/")
 
     def categories(self) -> list[str]:
         """كل مجلدات Data كتصنيفات، بما فيها الفارغة، والجذر إن احتوى صوراً.
@@ -5961,38 +5935,6 @@ class Library:
             )
             excluded.extend(rel_path for _, rel_path in dated[1:])
         return excluded
-
-    def remove(self, entry: Entry, delete_file: bool = False) -> None:
-        """يزيل الصورة من المكتبة.
-
-        ``delete_file=False`` يضع قبراً (status='hidden') ويترك الملف كما هو،
-        فلا يعيده الفحص التالي إلى المكتبة. ``delete_file=True`` يحذف الملف
-        الأصلي أيضاً.
-
-        تحذير لمن يوصل زراً بهذا المسار: ليس له مستدعٍ في التطبيق اليوم،
-        تقيسه الاختبارات وحدها. ومعايناته تُحذف بحلقة لا ترفع (``_delete_previews``)،
-        فمعاينة مقفولة لا تُسقط الإزالة. المسار المحروس اليوم هو ``trash``.
-        """
-        for group in list(self.duplicate_groups):
-            if entry.rel_path in group:
-                group.remove(entry.rel_path)
-                if len(group) < 2:
-                    self.duplicate_groups.remove(group)
-        # المصغرة والبطاقة والمصغرة الكاملة تُحذف معاً: حذف المصغرة وحدها كان
-        # يترك في Thumbnails ملفَي البطاقة والعرض الكامل، والصفّ يشير إليهما
-        # بعد أن صار بلا مصغرة - ملفان لكل صورة مخفيّة لا طريق للمستخدم إلى
-        # حذفهما (قيس قبل التغيير). وهو العطل نفسه الذي أُصلح في الحذف النهائي.
-        self._drop_thumbs(entry.rel_path, entry)
-        self._delete_previews(entry)
-        if delete_file:
-            # الحذف من التطبيق يمرّ بالسلة أولاً: يمكن التراجع عنه دائماً.
-            self.trash(entry)
-        else:
-            entry.status = "hidden"
-            self._stored(entry).status = "hidden"
-            self._touch(entry.rel_path, status="hidden", thumb=None)
-            self.conn.commit()
-        self._save_groups()
 
     def forget(self, entry: Entry) -> None:
         """يتخلى عن سجل ملفه مفقود: يحذف بياناته الوصفية من الفهرس فقط.

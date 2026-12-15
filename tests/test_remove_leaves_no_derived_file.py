@@ -1,10 +1,11 @@
-"""الإزالة والنسيان لا يتركان ملفاً مشتقاً بلا صفّ.
+"""النسيان لا يترك ملفاً مشتقاً بلا صفّ.
 
-المصغرة والبطاقة والمصغرة الكاملة ثلاثة ملفات تُبنى للمصغرة الواحدة. وكانت
-الإزالة تحذف المصغرة وحدها وتترك البطاقة والعرض الكامل في Thumbnails، والصفّ
-يشير إليهما بعد أن صار بلا مصغرة. والنسيان يحذف الصفّ ويترك الملفين بلا صفّ
-أصلاً - فلا طريق للمستخدم إلى حذفهما. وهو العطل نفسه الذي أُصلح في الحذف
-النهائي.
+المصغرة والبطاقة والمصغرة الكاملة ثلاثة ملفات تُبنى للمصغرة الواحدة. والنسيان
+يحذف الصفّ، فإن تركها بقيت بلا صفّ أصلاً — فلا طريق للمستخدم إلى حذفها. وهو
+العطل نفسه الذي أُصلح في الحذف النهائي.
+
+وكان في الملف فحص ثانٍ للإخفاء (``remove``): حُذف المسار في القرار 60 لأنه لا
+فعل للمستخدم يُنتجه، فحُذف فحصه معه.
 """
 
 from __future__ import annotations
@@ -43,25 +44,6 @@ def _derived_files(lib: Library, rel_path: str) -> list[str]:
 
 def _entry(lib: Library, name: str):
     return next(e for e in lib.entries.values() if e.path.name == name)
-
-
-def test_hiding_a_photo_leaves_no_derived_file(library: Library) -> None:
-    lib = library
-    entry = _entry(lib, "p.jpg")
-    rel_path = entry.rel_path
-    assert len(_derived_files(lib, rel_path)) >= 2, "لا ملفات مشتقة تُقاس"
-    other = _derived_files(lib, _entry(lib, "q.jpg").rel_path)
-
-    lib.remove(entry)
-
-    assert _derived_files(lib, rel_path) == []
-    row = lib.row(rel_path)
-    assert row["status"] == "hidden"
-    assert row["thumb"] is None and row["card"] is None and row["fit"] is None
-    # والملف نفسه باقٍ: الإخفاء ليس حذفاً.
-    assert entry.path.exists()
-    # وصورة أخرى لم تُمسّ.
-    assert _derived_files(lib, _entry(lib, "q.jpg").rel_path) == other
 
 
 def test_forgetting_a_photo_leaves_no_derived_file(library: Library) -> None:
