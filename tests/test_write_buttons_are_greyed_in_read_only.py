@@ -1,0 +1,157 @@
+"""أزرار الكتابة تُعطّل في «للعرض فقط»: تُعطّل، لا تُضغط ثم تُرفض.
+
+المنع في النواة كان قائماً (كل كاتب يرفض بجملة عربية)، وMain طلب إكماله:
+«عطّل الأفعال التي تكتب بدل أن تدعها تفشل واحدة واحدة». زرّ يُضغط ثم يُرفض
+يبدو عطلاً؛ وزرّ معطّل بتلميحه يبدو حالاً.
+
+والحارس هنا **يضغط** لا يقرأ الشيفرة: الضغط هو ما يفصل التنقّل من الكتابة
+(قياس 01:42: الرسم البياني داخل الصنف قال إن `_on_card_click` «يبلغ»
+`delete_category`، وهو مجرد فتح صورة). ويطلب شيئين معاً: الزرّ **معطّل**،
+ولا يقول البرنامج بعده «لا يُحفظ تغيير» - لأن زرّاً يرفض بصمت يمرّ من اختبار
+يسأل «هل وقع شيء؟» فقط.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+
+import flet as ft
+import pytest
+from PIL import Image
+from test_rotate_batch import FakePage
+
+import main as app_module
+from core import Library
+from ui.base import READ_ONLY_WHY, walk_controls
+
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+
+
+def make_library(root: Path, *, read_only: bool) -> Library:
+    folder = root / "Data" / "a"
+    folder.mkdir(parents=True)
+    for index in (1, 2, 3):
+        Image.new("RGB", (120, 90), (index * 50, 20, 30)).save(folder / f"p{index}.jpg")
+    library = Library(root=root, scan_now=True)
+    while library.fill_missing_thumbs(50):
+        pass
+    library.close()
+    if read_only:
+        for path in root.glob("library.db*"):
+            os.chmod(path, 0o444)
+    return Library(root=root, scan_now=False)
+
+
+def build(root: Path, *, read_only: bool):
+    library = make_library(root, read_only=read_only)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.thumbs.stop()
+    app._colour_stop.set()
+    app.show_library()
+    return app, page, library
+
+
+def buttons_by_label(root_control) -> dict[str, ft.Control]:
+    """كل زرّ بنصّه، أيّاً كان صنفه: FilledButton وOutlinedButton وTextButton."""
+    found: dict[str, ft.Control] = {}
+    for control in walk_controls(root_control):
+        for attr in ("content", "text"):
+            label = getattr(control, attr, None)
+            if isinstance(label, str) and hasattr(control, "on_click"):
+                found.setdefault(label, control)
+                break
+    return found
+
+
+def unlock(root: Path) -> None:
+    for path in root.glob("library.db*"):
+        with contextlib.suppress(OSError):  # ويندوز لا يمنع الكتابة بهذه الطريقة
+            os.chmod(path, 0o644)
+
+
+WRITE_LABELS = ("إضافة صورة", "إضافة مجلد")
+
+
+def test_the_library_screen_greys_out_its_writers(tmp_path: Path) -> None:
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        assert library.read_only is True
+        found = buttons_by_label(app.root)
+        missing = [label for label in WRITE_LABELS if label not in found]
+        assert not missing, f"أزرار لم تُوجد في الشجرة: {missing} من {sorted(found)}"
+        for label in WRITE_LABELS:
+            assert found[label].disabled is True, f"«{label}» ما زال يُضغط"
+            assert found[label].tooltip == READ_ONLY_WHY, label
+    finally:
+        library.close()
+        unlock(root)
+
+
+def select_all(app, library) -> None:
+    app.selected = {entry.rel_path: entry for entry in library.all_entries()}
+    app.select_mode = True
+
+
+def test_the_action_bar_greys_out_its_writers(tmp_path: Path) -> None:
+    """شريط أفعال التحديد: تدوير ونقل وحذف وتصحيح التاريخ."""
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        select_all(app, library)
+        app.show_library()
+        found = buttons_by_label(app.root)
+        bar = ("تدوير", "قص", "نقل إلى تصنيف", "صحّح التاريخ", "حذف")
+        missing = [label for label in bar if label not in found]
+        assert not missing, f"غير موجود: {missing} من {sorted(found)}"
+        for label in bar:
+            assert found[label].disabled is True, f"«{label}» ما زال يُضغط"
+        # والتصدير يقرأ ويكتب خارج المكتبة: يبقى مفعّلاً.
+        assert found["تصدير"].disabled is False, "«تصدير» عُطّل وهو لا يكتب في المكتبة"
+    finally:
+        library.close()
+        unlock(root)
+
+
+def test_the_same_buttons_stay_live_on_a_writable_library(tmp_path: Path) -> None:
+    """التعطيل حال لا صفة: المكتبة القابلة للكتابة أزرارها تعمل كما كانت."""
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=False)
+    try:
+        select_all(app, library)
+        app.show_library()
+        found = buttons_by_label(app.root)
+        for label in (*WRITE_LABELS, "تدوير", "حذف", "نقل إلى تصنيف"):
+            assert label in found, sorted(found)
+            assert found[label].disabled is False, f"«{label}» عُطّل بلا سبب"
+    finally:
+        library.close()
+
+
+def test_a_greyed_button_is_a_writer_and_not_a_navigator(tmp_path: Path) -> None:
+    """الضغط يثبت أنه كاتب: لو نُفّذ لقال «للعرض فقط»، فهو يستحق التعطيل.
+
+    وهذا هو الفصل الذي لم تقدر عليه الشيفرة الساكنة: الفعل هنا يقع، والنتيجة
+    تُقرأ من الرسالة.
+    """
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        app.selected = {entry.rel_path: entry for entry in library.all_entries()}
+        app.select_mode = True
+        app._batch_rotate(None)
+        said = " ".join(
+            getattr(control, "value", "") or ""
+            for dialog in page.dialogs
+            for control in walk_controls(dialog)
+        )
+        assert "للعرض فقط" in said, said
+    finally:
+        library.close()
+        unlock(root)

@@ -437,6 +437,90 @@ def failure_text(
 PROGRESS_INTERVAL_MS = 100
 
 
+# الأزرار التي تكتب: تُعطّل في وضع «للعرض فقط» بدل أن تُترك تفشل واحدة واحدة.
+# القائمة تُسمّى بمعالجاتها لا بنصوصها: النصّ يُترجم ويُعاد صياغته، واسم
+# المعالج هو الهوية. ومن أضاف زرّاً كاتباً ولم يضف معالجه هنا، لا يُعطَّل -
+# والحارس `tests/test_write_buttons_are_greyed_in_read_only.py` يضغط الأزرار
+# ويعدّها، فالمعيار هو ما يقع لا ما هو مكتوب.
+READ_ONLY_WHY = (
+    "المكتبة مفتوحة للعرض فقط، فلا يُحفظ تغيير. ابنِ فهرساً جديداً أو انسخ "
+    "المكتبة إلى مجلد يُكتب فيه من شريط التحذير."
+)
+
+WRITE_HANDLERS = frozenset(
+    {
+        "_on_add",
+        "_on_import",
+        "_add_paths",
+        "open_import_dialog",
+        "_batch_rotate",
+        "_batch_crop",
+        "_batch_delete",
+        "_batch_move_to_category",
+        "_batch_date_dialog",
+        "_save_crop",
+        "_save_crop_frame",
+        "_rotate",
+        "_straighten",
+        "_save_date",
+        "_read_date_from_name",
+        "_on_create_category",
+        "_on_rename_category",
+        "_on_delete_category",
+        "_restore_from_trash_dialog",
+        "_purge_from_trash_dialog",
+        "_confirm_purge",
+        "_empty_trash",
+        "_start_rebuild",
+        "_rescan_from_disk",
+        "_clear_previews",
+        "_apply_colour_grid",
+        "_link_duplicates",
+        "_unlink_duplicate",
+        "_retry_missing_thumbs",
+        "_retry_failed_thumbs",
+        "_apply_bulk_date",
+    }
+)
+
+
+def handler_names(control) -> set[str]:
+    """أسماء المعالجات التي يناديها زرّ: دالة مسماة، أو لامدا تعرفها بأسمائها."""
+    callback = getattr(control, "on_click", None)
+    if callback is None:
+        return set()
+    name = getattr(callback, "__name__", "")
+    names = {name} if name and name != "<lambda>" else set()
+    code = getattr(callback, "__code__", None)
+    if code is not None:
+        names |= set(code.co_names)
+    return names
+
+
+def walk_controls(root) -> list:
+    """كل عناصر التحكّم تحت جذر، بما فيها الأزرار داخل الحوارات والصفوف."""
+    seen: set[int] = set()
+    found: list = []
+    stack = [root] if not isinstance(root, (list, tuple)) else list(root)
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, (list, tuple)):
+            stack.extend(node)
+            continue
+        if isinstance(node, ft.Control):
+            found.append(node)
+        for attr in ("content", "controls", "actions", "leading", "trailing"):
+            child = getattr(node, attr, None)
+            if isinstance(child, (list, tuple)):
+                stack.extend(child)
+            elif child is not None:
+                stack.append(child)
+    return found
+
+
 class ScreenBase:
     """يعلن ما تتشاركه الشاشات، ويعرّف المساعدات المشتركة."""
 
@@ -491,6 +575,21 @@ class ScreenBase:
     search_field: Any
     selection_label: Any
     thumbs: ThumbWorker
+
+    def grey_out_writers(self, controls) -> None:
+        """يعطّل أزرار الكتابة حين تكون المكتبة للعرض فقط، ويقول السبب في تلميحها.
+
+        المنع في النواة قائم قبل ذلك (كل كاتب يرفض بجملة عربية)، وهذا يمنع
+        الضغط نفسه: زرّ يُضغط ثم يُرفض يبدو عطلاً، وزرّ معطّل بتلميحه يبدو
+        حالاً. ويُترك الزرّ ظاهراً لا مخفيّاً: من يبحث عن «حذف» يجده ويعرف
+        لماذا لا يعمل، بدل أن يظنّ الشاشة ناقصة.
+        """
+        if not getattr(self.library, "read_only", False):
+            return
+        for control in walk_controls(controls):
+            if handler_names(control) & WRITE_HANDLERS:
+                control.disabled = True
+                control.tooltip = READ_ONLY_WHY
 
     def open_single_crop(self, entry: Entry, return_to_detail: bool) -> None:
         """قصّ صورة واحدة، ويقول سبب تعذّره بدل زرّ بلا أثر."""
@@ -591,6 +690,8 @@ class ScreenBase:
         فيُغلقها الإنهاء ويبقى الحوار معلّقاً مفتوحاً. قيس ذلك مرتين: على
         حوار التقدّم (بقي مفتوحاً بعد نهاية العمل) وعلى سطر «جارٍ الإيقاف».
         """
+        # وكل حوار كذلك: أزراره تُعطّل قبل أن تُعرض، لا بعد أن تُضغط.
+        self.grey_out_writers(dialog)
         self.page.show_dialog(dialog)
         # ``open`` يُضبط هنا صريحاً: Flet تضبطه في ``show_dialog``، وصفحة
         # اختبار قد لا تفعل، فيقرأ ``close_dialog`` حواراً مفتوحاً كمغلق.
@@ -873,6 +974,9 @@ class ScreenBase:
         إضافة إلى المحتوى أن تدفع أزرار الإنهاء خارج النافذة. هذا ما حدث في
         شاشة القص: شريط التسوية أضاف ارتفاعاً فاختفى زر الحفظ أسفل الشاشة.
         """
+        # الأزرار الكاتبة تُعطّل هنا مرة واحدة لكل شاشة تمرّ من هذا الإطار:
+        # التعطيل عند الضغط يبدو عطلاً، والتعطيل عند الرسم يبدو حالاً.
+        self.grey_out_writers(list(controls) + ([footer] if footer is not None else []))
         if footer is None:
             body: ft.Control = ft.Column(
                 list(controls),

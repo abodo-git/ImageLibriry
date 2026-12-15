@@ -2160,6 +2160,9 @@ class LibraryScreen(ScreenBase):
             ]
         else:
             self.list_area.controls = [self._grid_control(), self._footer()]
+        # شريط التحديد وحالة الفراغ يُركّبان هنا بعد الإطار، فلا يمرّان على
+        # `_page_shell`: أزرارهما الكاتبة تُعطّل عند التركيب نفسه.
+        self.grey_out_writers(self.list_area.controls)
 
     # -- التحديد المتعدد ---------------------------------------------------
 
