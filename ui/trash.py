@@ -45,19 +45,31 @@ class TrashScreen(ScreenBase):
         # ``data_rel_path`` والكتابة ``restore_from_trash``.
         try:
             before = self.library.data_rel_path(entry.rel_path)
+            # مجلد التصنيف قد يكون ذهب من القرص (حذفه المستخدم من خارج
+            # البرنامج)، والاستعادة تُعيد إنشاءه. فمن حذف تصنيفاً يجد مجلده
+            # عاد بلا كلمة — قيس (11:54): ``category_dir_back=True``.
+            category = Path(before).parent
+            category_was_gone = (
+                str(category) not in ("", ".")
+                and not (self.library.data_dir / category).is_dir()
+            )
             restored = self.library.restore_from_trash(entry)
         except (OSError, ValueError, sqlite3.Error) as exc:
             self._error(failure_text("استعادة الصورة", exc, photo_label(entry)))
             return False
         self.show_library()
+        said = f"تمت استعادة «{restored.name}»"
         if restored.rel_path != before:
-            self._toast(
-                f"تمت استعادة «{restored.name}» باسم"
-                f" {isolate_ltr(Path(restored.rel_path).name)}"
+            said += (
+                f" باسم {isolate_ltr(Path(restored.rel_path).name)}"
                 " لأن الاسم كان مشغولاً"
             )
-        else:
-            self._toast(f"تمت استعادة «{restored.name}»")
+        if category_was_gone:
+            said += (
+                f"، وأُعيد مجلد التصنيف «{category}» لأنه كان قد ذهب من القرص"
+                " — احذفه من جديد إن كنت تريده محذوفاً"
+            )
+        self._toast(said)
         return True
 
     def _undo_trash(self, entry: Entry) -> None:
