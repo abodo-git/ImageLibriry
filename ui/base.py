@@ -351,6 +351,15 @@ def gone_batch_text(action: str, gone: list) -> str:
     )
 
 
+def stopped_before_any(action: str, nothing_happened: str) -> str:
+    """إيقاف وقع قبل أول عنصر: يُقال، لا يُسكت عنه.
+
+    حوار التقدّم يُغلق عند الإيقاف، وسطر «جارٍ الإيقاف» كان فيه. فمن ضغط
+    «إيقاف» قبل أن تبدأ الصورة الأولى لم يرَ شيئاً بعدها، كأن الضغط لم يقع.
+    """
+    return f"أُوقف {action} قبل أن يبدأ: {nothing_happened}، ولم يتغيّر شيء"
+
+
 def photo_label(entry) -> str:
     """اسم ملف الصورة كما هو على القرص، لا الاسم المعروض في الشبكة.
 

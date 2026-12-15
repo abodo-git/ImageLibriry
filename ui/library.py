@@ -47,6 +47,7 @@ from ui.base import (
     gone_batch_text,
     photo_label,
     scan_result_sentence,
+    stopped_before_any,
 )
 from ui.base import failed_name as _failed_name
 from ui.capture_flow import CaptureFlow
@@ -2357,6 +2358,10 @@ class LibraryScreen(ScreenBase):
                     # السجل من هنا وإلا كان فشل على الشاشة بلا سطر.
                     failure_log.record("تدوير الصور", None, report.failure_name, report.failure)
                     self._error(f"تعذّر تدوير {_failed_name(report)}: {report.failure}")
+                elif report.cancelled:
+                    # إيقاف قبل الصورة الأولى: الحوار أُغلق وفيه كانت الكلمة،
+                    # فلو سكتنا لكان الضغط على «إيقاف» كأنه لم يقع.
+                    self._toast(stopped_before_any("التدوير", "لم تُدوَّر صورة"))
                 return
             if report.cancelled:
                 message = (
@@ -2742,6 +2747,10 @@ class LibraryScreen(ScreenBase):
                         # كما في التدوير: جملة مبنيّة هنا، وسطرها يُكتب هنا.
                         failure_log.record("حذف الصور", None, report.failure_name, report.failure)
                         self._error(f"تعذّر حذف {_failed_name(report)}: {report.failure}")
+                    elif report.cancelled:
+                        self._toast(
+                            stopped_before_any("الحذف", "لم تُنقل صورة إلى السلة")
+                        )
                     return
                 if report.cancelled:
                     message = (
