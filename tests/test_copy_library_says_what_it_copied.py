@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -146,7 +148,40 @@ def test_stopping_says_how_far_it_got(tmp_path: Path) -> None:
     assert "وتعذّر نسخ الفهرس" in said, said
 
 
-def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
+def test_a_file_that_cannot_be_read_is_named(tmp_path: Path, monkeypatch) -> None:
+    """ملف تعذّرت قراءته: يُسمّى بسببه، والبقية تُنسخ، والجملة تقول العدد.
+
+    العطل يُحقن على ``shutil.copy2`` لا بصلاحية ملف: ويندوز لا يمنع القراءة
+    بـ``chmod 000``، فالاختبار الذي يعتمد عليها يمرّ هناك على مكتبة كاملة
+    ويسقط في CI (قيس: run 49674927496، «failures: []»). والحقن يقع على المسار
+    نفسه الذي يسلكه القرص: ``except OSError`` حول النسخة الواحدة.
+    """
+    library = build(tmp_path / "lib")
+    real_copy = shutil.copy2
+
+    def refuse_one(source, target, **kwargs):
+        if Path(source).name == "b.jpg":
+            raise PermissionError(13, "denied", str(source))
+        return real_copy(source, target, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", refuse_one)
+    try:
+        report = library.copy_to(tmp_path / "copy")
+    finally:
+        library.close()
+
+    assert [name for name, _reason in report["failures"]] == ["Data/سفر/b.jpg"], report
+    assert report["photos"] == 2, report
+    said = core.copy_report_text(report)
+    assert "وتعذّر نسخ ملف واحد" in said, said
+    assert "b.jpg" in said, said
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"), reason="ويندوز لا يمنع القراءة بـchmod 000"
+)
+def test_a_real_unreadable_file_on_disk_is_named(tmp_path: Path) -> None:
+    """والعطل الحقيقي على القرص يُقاس على لينكس: نفس المسار، بلا حقن."""
     library = build(tmp_path / "lib")
     blocked = tmp_path / "lib" / "Data" / "سفر" / "b.jpg"
     os.chmod(blocked, 0o000)
@@ -158,9 +193,6 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
 
     assert [name for name, _reason in report["failures"]] == ["Data/سفر/b.jpg"], report
     assert report["photos"] == 2, report
-    said = core.copy_report_text(report)
-    assert "وتعذّر نسخ ملف واحد" in said, said
-    assert "b.jpg" in said, said
 
 
 # -- الزرّ على الشاشة ----------------------------------------------------
