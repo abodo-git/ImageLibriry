@@ -12,9 +12,6 @@ from pathlib import Path
 
 from PIL import Image
 
-# نسبة العرض المتاحة التي يقبلها الصف الأخير قبل أن يُترك قصيراً بدل أن يتمدد.
-MAX_LAST_STRETCH = 1.0
-
 
 @dataclass(frozen=True)
 class JustifiedRow:
