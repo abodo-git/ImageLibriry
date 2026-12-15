@@ -95,9 +95,14 @@ def test_index_follows_add_update_and_delete(library: Library) -> None:
     )
     library.conn.commit()
     assert library.filtered_paths(None, "معدل") == ["c/فهرس-جديد.jpg"]
-    # الاسم القديم لم يعد موجوداً في الاسم، لكنه باقٍ في المسار: النتيجة نفسها
-    # في المسارين، فلا يقول الفهرس شيئاً لم يعد في الجدول.
-    assert library.filtered_paths(None, "جديد") == ["c/فهرس-جديد.jpg"]
+    # الاسم القديم لم يعد في الاسم، ولا يبدأ به مقطع من المسار: لا يطابق شيئاً
+    # في الفرعين معاً (القرار 87: المطابقة على الاسم أو بادئة مقطع). وكان
+    # يُطابق من الفهرس وحده، لأن الفهرس يسأل كل نصّ في المسار - وهو الفرق نفسه
+    # الذي أُغلق: هذا الاختبار كان يحرس الجوابين المختلفين لا تطابق الفهرس.
+    assert library.filtered_paths(None, "جديد") == []
+    library._search_ready = False
+    assert library.filtered_paths(None, "جديد") == [], "الفرع الاحتياطي يخالف"
+    library._search_ready = True
 
     library.conn.execute("DELETE FROM items WHERE rel_path = ?", ("c/فهرس-جديد.jpg",))
     library.conn.commit()

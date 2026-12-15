@@ -4642,41 +4642,28 @@ class Library:
                 clauses.append("(folder = ? OR substr(folder, 1, ?) = ?)")
                 params += [category, len(category) + 1, category + "/"]
         words = [word for word in query.lower().split() if word]
-        if words and self._search_ready and all(len(word) >= 3 for word in words):
-            # كل كلمة ثلاثة محارف أو أكثر: الفهرس يخدم البحث الجزئي نفسه. كل كلمة
-            # تُقتبس كعبارة في FTS حتى يبقى المعنى "هذا النص متصل كما هو"، لا
-            # "هذه الكلمات مجتمعة".
-            clauses.append(
-                "rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)"
-            )
-            # كل كلمة بكل كتاباتها: ("أحمد" OR "احمد") AND ...
-            params.append(
-                " AND ".join(
-                    "("
-                    + " OR ".join(
-                        '"' + variant.replace('"', '""') + '"'
-                        for variant in spelling_variants(word)
-                    )
-                    + ")"
-                    for word in words
-                )
-            )
-        else:
+        if words:
+            # شرط المطابقة واحد، ويستعمله الفرعان: الفهرس يقلّل الصفوف قبله ولا
+            # يغيّر الجواب. وكان مكتوباً مرتين - نسخة للفهرس ونسخة للاحتياطي -
+            # فاختلفتا: «c1» (محرفان) طابق بداية المقطع «c10» قبل بناء الفهرس
+            # (5000 صورة في مكتبة 20 ألفاً) وصفراً بعده، لأن فهرس المحارف لا
+            # يطابق أقل من ثلاثة. والسؤال الواحد لا يعطي جوابين.
+            #
+            # ثلاثة حقول، ولكل واحد شرطه: الاسم يُسأل دائماً (هو ما يُرى على
+            # البطاقة)، والتاريخ يُسأل بكلمة تشبه تاريخاً، والمسار يُسأل دائماً
+            # ببداية مقطع، ويُسأل كاملاً حين يبدو الاستعلام مساراً أو امتداداً.
+            # والسؤال الذي كُتب يُجاب عن نفسه: «1» لا تطابق «d1/p.jpg» لأن
+            # المقطع لا يبدأ بها، ولا تاريخها فيه.
             for word in words:
-                variants = spelling_variants(word)
-                parts = []
                 # التاريخ يُبحث بكلمة تشبه تاريخاً، لا بكل رقم: «صورة 1» كانت
                 # تطابق الصور كلها لأن تاريخها «2026-01-01» فيه 1 — فيضيع ما
                 # كتبه صاحب المكتبة وسط نتائج لا علاقة لها به. والكلمة التي
                 # تُسأل عن التاريخ هي رقمية بفواصل، أربعة محارف فأكثر («2026»،
                 # «2026-09»، «09-01»).
-                # ثلاثة حقول، ولكل واحد شرطه: الاسم يُسأل دائماً (هو ما يُرى على
-                # البطاقة)، والتاريخ يُسأل بكلمة تشبه تاريخاً، والمسار يُسأل حين
-                # يبدو الاستعلام مساراً أو امتداداً. والسؤال الذي كُتب يُجاب عن
-                # نفسه: «1» لا تطابق «IMG_0001» لأن أحداً لم يكتب مساراً.
                 ask_date = looks_like_a_date(word)
                 ask_path = looks_like_a_path(word)
-                for variant in variants:
+                parts = []
+                for variant in spelling_variants(word):
                     clause = "(instr(lower(name), ?) > 0"
                     params.append(variant)
                     if ask_date:
@@ -4694,6 +4681,27 @@ class Library:
                         params.append(variant)
                     parts.append(clause + ")")
                 clauses.append("(" + " OR ".join(parts) + ")")
+            # والفهرس لا يُسأل إلا بما هو أوسع من الشرط نفسه، فلا يضيف ولا يحذف:
+            # فهرس المحارف الثلاثة يجد كل نصّ فيه الكلمة - والشرط لا يقبل إلا
+            # نصّاً فيه الكلمة أو مقطعاً يبدأ بها أو تاريخاً يبدأ بها، وكلها نصّ
+            # فيه الكلمة. وأقل من ثلاثة محارف لا يطابقها الفهرس أصلاً، فيُترك
+            # للشرط وحده. وحارس المساواة يقيس هذا ولا يفترضه.
+            if self._search_ready and all(len(word) >= 3 for word in words):
+                clauses.append(
+                    "rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)"
+                )
+                # كل كلمة بكل كتاباتها: ("أحمد" OR "احمد") AND ...
+                params.append(
+                    " AND ".join(
+                        "("
+                        + " OR ".join(
+                            '"' + variant.replace('"', '""') + '"'
+                            for variant in spelling_variants(word)
+                        )
+                        + ")"
+                        for word in words
+                    )
+                )
         if exclude:
             clauses.append(
                 "rel_path NOT IN (" + ",".join("?" for _ in exclude) + ")"
