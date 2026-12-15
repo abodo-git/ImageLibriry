@@ -2324,18 +2324,21 @@ class LibraryScreen(ScreenBase):
         return present, gone
 
     @staticmethod
-    def _gone_note(gone: list) -> str:
+    def _gone_sentence(gone: list) -> str:
+        """جملة الغائب وحدها: تُلحَق بسطر قبله، أو تُقال وحدها إن لم يكن قبله سطر."""
         if not gone:
             return ""
         verb = photo_verb("تُخطّي")
         if len(gone) == 1:
-            return (
-                f"، و{verb} {photo_count(1)} «{photo_label(gone[0])}»: {GONE_FILE}"
-            )
+            return f"{verb} {photo_count(1)} «{photo_label(gone[0])}»: {GONE_FILE}"
         return (
-            f"، و{verb} {photo_count(len(gone))}: {GONE_FILE}"
+            f"{verb} {photo_count(len(gone))}: {GONE_FILE}"
             f"، أوّلها «{photo_label(gone[0])}»"
         )
+
+    def _gone_note(self, gone: list) -> str:
+        said = self._gone_sentence(gone)
+        return f"، و{said}" if said else ""
 
     def _batch_rotate(self, _event) -> None:
         entries = self._batch_entries()
@@ -2400,13 +2403,21 @@ class LibraryScreen(ScreenBase):
         entries = self._batch_entries()
         if not entries:
             return
+        # الغائب يُفصل قبل الفتح كما في التدوير والتصدير والحذف: شاشة قصّ على
+        # ملف ليس هناك تعرض صورة وتعمل على أخرى، والعدّاد يحسبها مقصوصة.
+        entries, gone = self._split_present(entries)
+        self._exit_select_mode()
+        if not entries:
+            self._error(gone_batch_text("قص", gone))
+            return
         # القص يحتاج يداً على كل صورة: نمر عليها واحدة بعد الأخرى
         self.crop_queue = entries[1:]
-        # العدد الكلي: من يقصّ عشرين صورة لا يعرف من الشاشة كم بقي له
+        # العدد الكلي: من يقصّ عشرين صورة لا يعرف من الشاشة كم بقي له.
+        # ويُعدّ ما سيُقصّ فعلاً، لا ما اختير: المقام يقيس الشيء الذي يسمّيه.
         self.crop_total = len(entries)
-        first = entries[0]
-        self._exit_select_mode()
-        self.show_crop(first, return_to_detail=False)
+        self.show_crop(entries[0], return_to_detail=False)
+        if gone:
+            self._toast(self._gone_sentence(gone))
 
     def _batch_progress_dialog(
         self, title: str, total: int

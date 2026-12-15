@@ -498,17 +498,36 @@ class ScreenBase:
         self.show_crop(entry, return_to_detail=return_to_detail)
 
     def _advance_crop_queue(self) -> None:
-        """ينتقل إلى الصورة التالية في قص مجموعة، أو يرجع إلى المكتبة."""
+        """ينتقل إلى الصورة التالية في قص مجموعة، أو يرجع إلى المكتبة.
+
+        الصورة التي ذهب صفّها أو ملفها تُتخطّى هنا ولا تُفتح: ``show_crop``
+        تفشل بعد أن تضبط ``current``، فتظل الشاشة تعرض الصورة السابقة والعمل
+        يقع على التالية، والعدّاد يحسبها مقصوصة. وتُقال مرة واحدة، ويُطرح
+        عددها من المقام فلا يقول الشريط «3 من 3» وقد قُصّت اثنتان.
+        """
+        gone: list = []
         while self.crop_queue:
             following = self.crop_queue.pop(0)
-            if following.rel_path in self.library.entries:
-                # keep_view: خطوة داخل مجموعة، فالتكبير يتبع الصورة التالية إن
-                # كانت بالحجم نفسه. فتح جديد من المكتبة لا يمرّ من هنا.
-                self.show_crop(
-                    following, return_to_detail=self.return_to_detail, keep_view=True
-                )
-                return
+            if following.rel_path not in self.library.entries:
+                self.crop_total = max(0, self.crop_total - 1)
+                continue
+            if not file_is_there(following):
+                gone.append(following)
+                self.crop_total = max(0, self.crop_total - 1)
+                continue
+            # keep_view: خطوة داخل مجموعة، فالتكبير يتبع الصورة التالية إن
+            # كانت بالحجم نفسه. فتح جديد من المكتبة لا يمرّ من هنا.
+            self.show_crop(
+                following, return_to_detail=self.return_to_detail, keep_view=True
+            )
+            if gone:
+                self._toast(self._gone_sentence(gone))
+            return
+        # المجموعة انتهت: لا مقام يبقى معلّقاً لشاشة قصّ قادمة.
+        self.crop_total = 0
         self.show_library()
+        if gone:
+            self._toast(self._gone_sentence(gone))
 
     def _configure_page(self) -> None:
         page = self.page
@@ -879,6 +898,8 @@ class ScreenBase:
     # -- توقيعات الشاشات الأخرى: ينفّذها كل صنف في وحدته --
 
     def _dedupe_scan(self) -> None:
+        raise NotImplementedError
+    def _gone_sentence(self, gone: list) -> str:
         raise NotImplementedError
     def show_library(self) -> None:
         raise NotImplementedError
