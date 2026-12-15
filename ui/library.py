@@ -1615,12 +1615,23 @@ class LibraryScreen(ScreenBase):
         if self.query.strip():
             return (
                 f"النتائج في «{scope}»: {result_count(self._total)}{suffix}"
-                f"{self._missing_search_note()}"
+                f"{self._search_index_note()}{self._missing_search_note()}"
             )
         return (
             f"المعروض في «{scope}»: {photo_count(self._total)}{suffix}"
             f"{self._gone_files_note()}"
         )
+
+    def _search_index_note(self) -> str:
+        """يقول إن البحث الآن بالأسماء والمسارات لأن فهرس البحث لم يجهز بعد.
+
+        قبل بناء الفهرس يبحث البرنامج في الأسماء والمسارات، وبعده في الفهرس:
+        نتيجة تختلف بحسب ثانية من الإقلاع، فإن لم تُقل يظنّ صاحبها أن بحثه
+        علِق أو أن صوره ضاعت (قيس 00:51: «src» صفر قبل الفهرس، و2000 بعده).
+        """
+        if not self.library.search_index_pending():
+            return ""
+        return " · البحث الآن في الأسماء والمسارات حتى يجهز فهرس البحث"
 
     def _hidden_duplicates_suffix(self) -> str:
         """كم أخفى «إخفاء المكرر» برقم، لا «هناك المزيد».
@@ -3070,6 +3081,13 @@ class LibraryScreen(ScreenBase):
         if self.query.strip():
             title = "لا توجد نتائج مطابقة"
             subtitle = "جرّب كلمة بحث أخرى أو امسح خانة البحث."
+            if self.library.search_index_pending():
+                # صفرٌ واثق قبل جهوز الفهرس: يُقال إن البحث الآن بالأسماء
+                # والمسارات، فربما يجدها بعد لحظات.
+                subtitle += (
+                    " والبحث الآن في الأسماء والمسارات وحدها حتى يجهز فهرس "
+                    "البحث، فقد يجدها بعد قليل."
+                )
             show_add = False
             clear_search = True
         elif matched and self.hide_duplicates:
