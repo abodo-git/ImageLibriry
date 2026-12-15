@@ -19,6 +19,7 @@ from core import (
     Entry,
     Library,
     describe_io_error,
+    file_is_there,
     isolate_ltr,
     photo_count,
     progress_count,
@@ -287,19 +288,8 @@ def integrity_sentence(report) -> str:
     return "\n".join(parts) + "\nالفحص لا يصلح شيئاً ولا يمسّ صورة."
 
 
-def file_is_there(entry) -> bool:
-    """هل ملف الصورة في مكانه الآن؟ سؤال يُسأل عن العنصر المعروض وحده.
-
-    السؤال عن القرص لا عن الفهرس: الصفّ يقول ``status='ok'`` حتى يفحص البرنامج
-    القرص من جديد، فصورة حُذفت من خارج البرنامج تبقى «سليمة» في الفهرس.
-    """
-    path = getattr(entry, "path", None)
-    if path is None:  # pragma: no cover - صفّ بلا مسار لا يُرسم
-        return True
-    try:
-        return Path(path).exists()
-    except OSError:  # pragma: no cover - قرص لا يُقرأ
-        return False
+# ``file_is_there`` انتقلت إلى ``core``: النواة تسأل السؤال نفسه حين تُصحّح
+# التواريخ، والقاعدة تُكتب مرة واحدة. ويُعاد تصديرها من هنا كما كانت.
 
 
 def scan_result_sentence(added: int, report) -> str:

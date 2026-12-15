@@ -2680,15 +2680,31 @@ class LibraryScreen(ScreenBase):
         )
 
     def _date_report_line(self, report, skipped_in: str = "اسمها") -> str:
-        """سطر واحد يقول ما تغيّر فعلاً، وما بقي، وما تعذّر - لا ما كان مرشَّحاً."""
-        line = (
-            f"صُحّح تاريخ {photo_count(report.changed, accusative=True)}"
-            f" من {photo_count(report.planned, accusative=True)}"
-        )
+        """سطر واحد يقول ما تغيّر فعلاً، وما بقي، وما تعذّر - لا ما كان مرشَّحاً.
+
+        وثلاثة أشياء تُقال هنا كما تُقاس:
+        - حين لا يتغيّر شيء لا يُقال «صُحّح تاريخ لا صور»: رأسٌ يقول فعلاً عن
+          صفر، وأول ما يقرأه القارئ.
+        - والملف الغائب يُسمّى بغيابه، لا «بلا تاريخ في بياناته»: الثانية
+          تبعثه يفتح صورة ليست على القرص.
+        - والفاشل يُسمّى باسم ملفه، لا بتفريغ ``Entry`` كاملاً.
+        """
+        if report.changed:
+            line = (
+                f"صُحّح تاريخ {photo_count(report.changed, accusative=True)}"
+                f" من {photo_count(report.planned, accusative=True)}"
+            )
+        else:
+            line = (
+                "لم يتغيّر تاريخ صورة"
+                f" من {photo_count(report.planned, accusative=True)}"
+            )
         if report.unchanged:
             line += f"، وبقيت {photo_count(report.unchanged)} على تاريخها"
         if report.skipped:
             line += f"، و{photo_count(report.skipped)} بلا تاريخ في {skipped_in}"
+        if getattr(report, "gone", None):
+            line += self._gone_note(report.gone)
         if report.failed:
             line += (
                 f"، و{photo_verb('تعذّر')} {photo_count(report.failed)}:"

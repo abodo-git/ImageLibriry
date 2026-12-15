@@ -1150,6 +1150,23 @@ class BatchRun:
     failures: list[ItemFailure[Any]] = field(default_factory=list)
 
 
+def file_is_there(entry) -> bool:
+    """هل ملف الصورة في مكانه الآن؟ سؤال يُسأل عن العنصر المعروض وحده.
+
+    السؤال عن القرص لا عن الفهرس: الصفّ يقول ``status='ok'`` حتى يفحص البرنامج
+    القرص من جديد، فصورة حُذفت من خارج البرنامج تبقى «سليمة» في الفهرس.
+    وتعريف واحد هنا، والواجهة تعيد تصديره: النواة تسأله حين تُصحّح التواريخ،
+    والواجهة تسأله حين تفصل الغائب قبل دفعة.
+    """
+    path = getattr(entry, "path", None)
+    if path is None:  # pragma: no cover - صفّ بلا مسار لا يُرسم
+        return True
+    try:
+        return Path(path).exists()
+    except OSError:  # pragma: no cover - قرص لا يُقرأ
+        return False
+
+
 def run_batch[ItemT](
     items: Iterable[ItemT],
     action: Callable[[ItemT], object],
@@ -2311,7 +2328,12 @@ class TrashEmptyReport:
 
 @dataclass
 class DateReport:
-    """نتيجة تصحيح تاريخ مجموعة: ما تغيّر فعلاً، وما لم يكن ليتغيّر، وما فشل."""
+    """نتيجة تصحيح تاريخ مجموعة: ما تغيّر فعلاً، وما لم يكن ليتغيّر، وما فشل.
+
+    ``gone`` منفصل عن ``skipped``: «بلا تاريخ في بياناتها» سببٌ يُبحث عنه في
+    الصورة، وملفٌ ذهب ليس كذلك — نسبةُ الغياب إلى غياب البيانات تجعل صاحبه
+    يفتح صورةً ليست على القرص.
+    """
 
     planned: int = 0
     changed: int = 0
@@ -2324,6 +2346,9 @@ class DateReport:
     failure: str = ""
     failure_name: str = ""
     done: list[Entry] = field(default_factory=list)
+    # صور ذهب ملفها قبل العمل: لا يُقرأ لها تاريخ من بياناتها ولا من وقت
+    # ملفها، فتُتخطّى وتُسمّى بغيابها لا بغياب البيانات.
+    gone: list[Entry] = field(default_factory=list)
 
 
 @dataclass
@@ -4918,6 +4943,9 @@ class Library:
                 wanted, known = parts
                 chosen = "name"
             elif source == "exif":
+                if not file_is_there(entry):
+                    report.gone.append(entry)
+                    return
                 # الصورة تقول متى التُقطت: ساعة معروفة، وتُنسب إليها
                 taken = exif_taken_at(entry.path)
                 if taken is None:
@@ -4925,11 +4953,14 @@ class Library:
                     return
                 wanted, known, chosen = taken, True, "exif"
             elif source == "mtime":
+                if not file_is_there(entry):
+                    report.gone.append(entry)
+                    return
                 # وقت النسخ ليس ساعة تصوير: التاريخ بلا ساعة
                 try:
                     wanted = datetime.fromtimestamp(entry.path.stat().st_mtime)
                 except OSError:
-                    report.skipped += 1
+                    report.gone.append(entry)
                     return
                 known, chosen = False, "mtime"
             else:
@@ -4953,7 +4984,9 @@ class Library:
         run = run_batch(entries, one)
         report.failed = len(run.failures)
         if run.failures:
-            report.failure_name = str(run.failures[0].item)
+            # الاسم لا ``str(entry)``: كان السطر يعرض تفريغ dataclass كاملاً
+            # (المسار والبصمة والطابع الزمني) في وجه صاحب المكتبة.
+            report.failure_name = getattr(run.failures[0].item, "name", "")
             report.failure = run.failures[0].reason
         return report
 
