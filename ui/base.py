@@ -493,6 +493,13 @@ class ScreenBase:
     thumbs: ThumbWorker
 
     def open_single_crop(self, entry: Entry, return_to_detail: bool) -> None:
+        """قصّ صورة واحدة، ويقول سبب تعذّره بدل زرّ بلا أثر."""
+        try:
+            self._open_single_crop(entry, return_to_detail)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح القص", exc))
+
+    def _open_single_crop(self, entry: Entry, return_to_detail: bool) -> None:
         """قصّ صورة واحدة: لا طابور، ولا عدد من مجموعة سابقة.
 
         حالة المجموعة تُمسح هنا لا في شاشة القص: `crop_total` يبقى كما تركه

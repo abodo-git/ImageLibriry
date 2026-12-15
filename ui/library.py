@@ -3642,6 +3642,13 @@ class LibraryScreen(ScreenBase):
         self.show_add_form(source, date, date_source)
 
     def open_add_by_path_dialog(self) -> None:
+        """يفتح حوار الإضافة بمسار، ويقول سبب تعذّره بدل زرّ بلا أثر."""
+        try:
+            self._open_add_by_path_dialog()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار الإضافة بمسار", exc))
+
+    def _open_add_by_path_dialog(self) -> None:
         """إضافة صور بمساراتها، بلا نافذة اختيار.
 
         نافذة الاختيار ليست موجودة في كل بيئة، والرسالة وحدها تترك المستخدم

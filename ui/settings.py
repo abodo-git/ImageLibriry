@@ -62,6 +62,17 @@ class SettingsScreen(ScreenBase):
     """حوار مجلد المكتبة: عرض المسار، إنشاء، اختيار، وحفظ الاختيار."""
 
     def open_library_dialog(self, *, first_run: bool = False) -> None:
+        """يعرض حوار مجلد المكتبة، ويقول سبب تعذّره بدل نافذة لا تظهر.
+
+        وهو الحوار الذي يبقى الطريق مفتوحاً حين لا تُفتح المكتبة: فشله صامتاً
+        يعني نافذة بلا مجلد وبلا طريق إلى اختياره.
+        """
+        try:
+            self._open_library_dialog(first_run=first_run)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار مجلد المكتبة", exc))
+
+    def _open_library_dialog(self, *, first_run: bool = False) -> None:
         """يعرض المسار الحالي والطريقين المتاحين: إنشاء المجلد أو اختياره."""
         data_dir = self.library.data_dir
         missing = not data_dir.is_dir()

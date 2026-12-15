@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import flet as ft
 from PIL import Image
 
@@ -50,6 +52,24 @@ class CropScreen(ZoomPane, ScreenBase):
     _edge: str = ""
 
     def show_crop(
+        self,
+        entry: Entry,
+        return_to_detail: bool,
+        flash: str | None = None,
+        keep_view: bool = False,
+    ) -> None:
+        """يفتح شاشة القص، ويقول سبب تعذّر ذلك بدل زرّ بلا أثر.
+
+        الشاشة تقرأ الفهرس (الصفّ، والمصغرة، والبصمة)، وأي فشل قراءة كان يخرج
+        من المعالج ولا يفتح شيئاً ولا يقول لماذا. حُرست بقية الأبواب
+        (٣٧، ٣٨، ٤٠، ٤١)، وهذا مثلها.
+        """
+        try:
+            self._show_crop(entry, return_to_detail, flash, keep_view)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح شاشة القص", exc))
+
+    def _show_crop(
         self,
         entry: Entry,
         return_to_detail: bool,

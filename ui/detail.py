@@ -693,6 +693,13 @@ class DetailScreen(ZoomPane, ScreenBase):
             self.show_detail(entry)
 
     def open_export_folder_dialog(self, entry: Entry) -> None:
+        """يفتح حوار مجلد التصدير، ويقول سبب تعذّره بدل حوار لا يظهر."""
+        try:
+            self._open_export_folder_dialog(entry)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار التصدير", exc))
+
+    def _open_export_folder_dialog(self, entry: Entry) -> None:
         """التصدير إلى مجلد بمسار مكتوب، حين لا تفتح نافذة اختيار.
 
         ولا سقوط إلى المجلد الافتراضي عند مسار خاطئ: ملفٌ يهبط حيث لم يطلبه

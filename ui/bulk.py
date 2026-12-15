@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -24,6 +25,13 @@ class BulkImportScreen(ScreenBase):
     """حوار استيراد مجلد، وشريط تقدّم، وإلغاء."""
 
     def open_import_dialog(self, _event=None) -> None:
+        """يفتح حوار استيراد مجلد، ويقول سبب تعذّره بدل زرّ بلا أثر."""
+        try:
+            self._open_import_dialog(_event)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._error(failure_text("فتح حوار الاستيراد", exc))
+
+    def _open_import_dialog(self, _event=None) -> None:
         # سطر داخل الحوار يظهر حين لا يفتح المنتقي. رسالة في نافذة أخرى تحت
         # هذا الحوار المفتوح لا يراها أحد، فيبدو الزر كأنه لا يفعل شيئاً.
         self._import_pick_note = ft.Text("", size=12, color=DANGER)
