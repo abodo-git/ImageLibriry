@@ -66,6 +66,24 @@ class DetailScreen(ZoomPane, ScreenBase):
     _detail_drag_offset: tuple[float, float] = (0.0, 0.0)
 
     def show_detail(self, entry: Entry) -> None:
+        """يرسم شاشة التفاصيل، ويقول سبب تعذّر ذلك بدل نقرة بلا أثر.
+
+        البناء يقرأ الفهرس في مواضع كثيرة (التصنيف، ومجموعة التكرار، والألوان
+        القريبة)، وأي فشل قراءة كان يخرج من المعالج ويترك شاشة المكتبة كما هي
+        بلا كلمة — قيس (08:05) على ``folder_of``: الاستثناء خرج، ولم تُقل كلمة،
+        والشجرة القديمة باقية (``same_content=True``). أي أن نقرة على صورة لا
+        تفتح شيئاً ولا تقول لماذا.
+        """
+        previous = self.current
+        try:
+            self._show_detail(entry)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # الحالة لا تدّعي شاشة ليست هناك: ``current`` يعود كما كان.
+            self.current = previous
+            self._error(failure_text("رسم شاشة التفاصيل", exc))
+
+    def _show_detail(self, entry: Entry) -> None:
+        """جسم البناء: ``show_detail`` هو الباب المحروس عليه."""
         self.current = entry
         # الفعل الذي لا يمكن أن ينجح يُمنع قبل الضغط: زرّ «قص المصغرة» على
         # صورة ملفها غائب لا معنى له، ورسالة بعد الضغط أسوأ من زرّ معطّل يقول
