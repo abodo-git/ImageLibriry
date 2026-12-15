@@ -430,12 +430,6 @@ class DetailScreen(ZoomPane, ScreenBase):
         except Exception:
             return (0, 0)
 
-    def _detail_fit_size(self, preview_src: str) -> tuple[int, int]:
-        """حجم الصورة عند 1x: أكبر ما يدخل في المساحة المتاحة."""
-        return fit_inside(
-            self._detail_natural_size(preview_src), self._detail_area()
-        )
-
     def _detail_viewport(self, entry: Entry, preview_src: str) -> ft.Control:
         """نافذة الصورة: مساحة المعاينة كلها، والصورة بحجمها داخلها.
 

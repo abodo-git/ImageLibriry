@@ -1054,9 +1054,6 @@ class ScreenBase:
     ) -> None:
         raise NotImplementedError
 
-    def _clamp(self, value: float, upper: int) -> float:
-        raise NotImplementedError
-
     def _crop_pan_start(self, event: ft.DragStartEvent) -> None:
         raise NotImplementedError
 

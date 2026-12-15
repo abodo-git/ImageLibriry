@@ -41,19 +41,26 @@ def constants_in(tree: ast.AST) -> list[str]:
     return names
 
 
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def unused_constants(texts: dict[Path, str]) -> list[str]:
+    """الثوابت التي لا مرجع لها: مرور واحد يعدّ الأسماء في نصّ الشجرة كله."""
+    counts: dict[str, int] = {}
+    for text in texts.values():
+        for word in WORD.findall(text):
+            counts[word] = counts.get(word, 0) + 1
     defined: dict[str, Path] = {}
     for path, text in texts.items():
         if path.name.startswith("test_"):
             continue
         for name in constants_in(ast.parse(text)):
             defined.setdefault(name, path)
-    found: list[str] = []
-    for name, where in defined.items():
-        uses = sum(len(re.findall(rf"\b{name}\b", text)) for text in texts.values())
-        if uses <= 1:  # تعريفه وحده
-            found.append(f"{where.name} {name}")
-    return found
+    return [
+        f"{where.name} {name}"
+        for name, where in defined.items()
+        if counts.get(name, 0) <= 1  # تعريفه وحده
+    ]
 
 
 def all_texts() -> dict[Path, str]:

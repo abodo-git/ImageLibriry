@@ -2454,9 +2454,6 @@ class LibraryScreen(ScreenBase):
     ) -> tuple[ft.ProgressBar, ft.Text, ft.Text, threading.Event]:
         return self.progress_dialog(title, total)
 
-    def _stop_batch(self, stop: threading.Event, count: ft.Text) -> None:
-        self.stop_progress(stop, count)
-
     def _batch_progress(
         self,
         bar: ft.ProgressBar,
