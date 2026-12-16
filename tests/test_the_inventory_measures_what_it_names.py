@@ -64,3 +64,31 @@ def test_a_colour_dialog_button_has_a_name(pristine: Path) -> None:
         library.close()
     assert "إضافة لون" in labels, labels
     assert "التقاط لون" in labels, labels
+
+
+def test_a_button_that_needs_another_state_is_measured_in_that_state(
+    pristine: Path,
+) -> None:
+    """«تصغير» عند تكبير 1.0 لا يفعل شيئاً؛ الجرد يكبّر أولاً ثم يقيسه."""
+    outcome, why = inv.press_once(pristine, "detail", "تصغير")
+    assert outcome != "silent", (outcome, why)
+
+
+def test_the_crop_box_buttons_are_measured_with_a_smaller_box(
+    pristine: Path,
+) -> None:
+    outcome, why = inv.press_once(pristine, "crop", "تحديد الكل")
+    assert outcome == "screen", (outcome, why)
+
+
+def test_a_button_without_a_name_is_still_pressed_and_named_by_its_kind(
+    pristine: Path,
+) -> None:
+    """صفّ السلة أيقونة وعدد: كان يُسقط من الجرد بلا اسم، فلم يُضغط قط."""
+    app, page, library = inv.new_app(pristine)
+    try:
+        labels = [label for label, _ in inv.collect(inv.render(app, "library"))]
+    finally:
+        library.close()
+    assert any("بلا اسم" in label for label in labels), labels
+    assert "السلة" in labels, labels

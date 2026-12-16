@@ -124,23 +124,40 @@ def label_of(control) -> str:
     content = getattr(control, "content", None)
     if isinstance(content, str):
         return content
+    # أطول نصّ غير رقمي داخل الشكل: أزرار الشريط الجانبي تحمل عدد صورها بجانب
+    # اسمها، فكان الاسم يُقرأ «0» أو «4» — ويُضغط حينها زرّ آخر بالعدد نفسه.
+    best = ""
     for node in walk_controls(control):
         for attr in ("text", "value"):
             got = getattr(node, attr, None)
-            if isinstance(got, str) and got:
-                return got
+            if not isinstance(got, str) or not got:
+                continue
+            if got.strip().isdigit():
+                continue
+            if len(got) > len(best):
+                best = got
+    if best:
+        return best
+    # زرّ بلا نصّ (أيقونة وعدد فقط، كصفّ السلة): يُضغط باسم موضعي، لأن إسقاطه
+    # من الجرد أسوأ من تسميته بوصفه — الجرد يضغط كل زرّ، والمجهول يُقال مجهولاً.
     return ""
 
 
 def collect(roots: list) -> list[tuple[str, ft.Control]]:
     found: list[tuple[str, ft.Control]] = []
+    # الترقيم بين الأزرار وحدها، لا بين كل عناصر الشجرة: رقم يتغيّر بتغيّر
+    # عنصر آخر لا يُعيد إيجاد الزرّ في التطبيق الجديد (قيس: صار unmeasured).
+    unnamed: dict[str, int] = {}
     for root in roots:
         for control in walk_controls(root):
             if not getattr(control, "on_click", None):
                 continue
             label = label_of(control)
-            if label:
-                found.append((label, control))
+            if not label:
+                kind = type(control).__name__
+                unnamed[kind] = unnamed.get(kind, 0) + 1
+                label = f"<بلا اسم {kind} #{unnamed[kind]}>"
+            found.append((label, control))
     return found
 
 
@@ -185,6 +202,49 @@ def said_text(page, before: int) -> str:
     return " ".join(text.split())
 
 
+# الحالات التي يحتاجها زرّ ليفعل شيئاً. بلا هذا كان الزرّ الذي يحتاج تكبيراً
+# أو إطاراً أصغر يُقرأ «silent»، والجدول يقول «لا أثر» عن زرّ يعمل.
+PREPARE: dict[tuple[str, str], str] = {
+    ("detail", "تصغير"): "zoom-in",
+    ("detail", "ملء"): "zoom-in",
+    ("crop", "تصغير"): "zoom-in",
+    ("crop", "ملء"): "zoom-in",
+    ("crop", "تحديد الكل"): "shrink-box",
+    ("crop", "حر"): "choose-1-1",
+    ("crop", "تصفير"): "tilt",
+}
+
+
+def prepare(app, screen: str, label: str) -> None:
+    """يهيّئ الحالة التي يحتاجها الزرّ قبل قياسه."""
+    step = PREPARE.get((screen, label))
+    if step is None:
+        return
+    entry = app.library.all_entries()[0]
+    if step == "zoom-in":
+        for text, control in collect([app.root]):
+            if text == "تكبير":
+                control.on_click(None)
+                control.on_click(None)
+                return
+        raise LookupError("لا زرّ تكبير في هذه الشاشة")
+    if step == "shrink-box":
+        app._box = (0.2, 0.2, 0.6, 0.6)
+        app._draw()
+        return
+    if step == "choose-1-1":
+        for text, control in collect([app.root]):
+            if text == "1:1":
+                control.on_click(None)
+                return
+        raise LookupError("لا زرّ 1:1 في هذه الشاشة")
+    if step == "tilt":
+        app.library.set_angle(entry, 4.0)
+        app.show_crop(entry, return_to_detail=False)
+        return
+    raise ValueError(step)
+
+
 def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
     work = Path(tempfile.mkdtemp(prefix="winv-")) / "lib"
     shutil.copytree(pristine, work)
@@ -200,6 +260,17 @@ def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
             return "unmeasured", "الزرّ لم يُوجد عند إعادة البناء"
         if getattr(target, "visible", True) is False:
             return "hidden", "غير معروض (visible=False)، فلا يُضغط"
+        prepared = ""
+        try:
+            prepare(app, screen, label)
+        except (LookupError, ValueError) as exc:
+            prepared = f" (تعذّر التحضير: {exc})"
+        else:
+            # بعد التحضير يُعاد إيجاد الزرّ: التحضير قد يعيد بناء الشاشة.
+            for text, control in collect([app.root] + list(page.dialogs[-1:])):
+                if text == label:
+                    target = control
+                    break
         before = tree_fingerprint(work)
         before_dialogs = len(page.dialogs)
         before_screen = screen_signature(app, page)
@@ -213,16 +284,16 @@ def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
         said = said_text(page, before_dialogs)
         wrote = after != before
         if said and wrote:
-            return "wrote+said", said[:110]
+            return "wrote+said", (said + prepared)[:110]
         if said:
-            return "said", said[:110]
+            return "said", (said + prepared)[:110]
         if wrote:
-            return "wrote", "تغيّر مجلد المكتبة بعد الضغط"
+            return "wrote", ("تغيّر مجلد المكتبة بعد الضغط" + prepared)
         opened = len(page.dialogs) > before_dialogs
         if opened:
             return "dialog", "فتح حواراً"
         if screen_signature(app, page) != before_screen:
-            return "screen", "تغيّرت الشاشة (تنقّل أو إعادة رسم) بلا كلمة"
+            return "screen", ("تغيّرت الشاشة (تنقّل أو إعادة رسم) بلا كلمة" + prepared)
         return "silent", "لا أثر ولا كلمة"
     finally:
         library.close()
