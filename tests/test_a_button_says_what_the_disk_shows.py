@@ -311,3 +311,66 @@ def test_moving_onto_a_busy_name_says_the_new_name(tmp_path: Path) -> None:
         assert "same_2.jpg" in said_now, said_now
     finally:
         library.close()
+
+
+def test_emptying_the_trash_says_the_count_and_clears_it(tmp_path: Path) -> None:
+    """إفراغ السلة: السؤال يقول 3، والتأكيد يُخرج 3 ملفات من القرص."""
+    library = build(tmp_path / "lib")
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        for entry in library.all_entries()[:3]:
+            library.trash(entry)
+        in_trash = [path for path in files(tmp_path / "lib") if Path(path).parts[0] == "Trash"]
+        assert len(in_trash) == 3, in_trash
+
+        app.show_library()
+        app._show_trash_dialog()
+        seen = {id(dialog) for dialog in page.dialogs}
+        press_dialog(page, "إفراغ السلة (3)")
+        asked = said_after(page, seen)
+        assert "3 صور" in asked, asked
+        press_dialog(page, "حذف نهائياً (3)")
+        left = [path for path in files(tmp_path / "lib") if Path(path).parts[0] == "Trash"]
+        assert left == [], left
+        told = said_after(page, seen)
+        assert 3 in numbers(told) or "لا صور" in told, told
+    finally:
+        library.close()
+
+
+def test_bulk_date_correction_counts_what_changed(tmp_path: Path) -> None:
+    """«صُحّح تاريخ 3 صور من 3»: العددان يُقارنان بما تغيّر في الفهرس فعلاً."""
+    library = build(tmp_path / "lib")
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        before = {entry.rel_path: entry.date for entry in library.all_entries()}
+        app.show_library()
+        app.selected = {entry.rel_path: entry for entry in library.all_entries()[:3]}
+        app.select_mode = True
+        seen = {id(dialog) for dialog in page.dialogs}
+        app._batch_date_dialog(None)
+        for dialog in page.dialogs:
+            for node in walk_controls(dialog):
+                if isinstance(node, ft.RadioGroup):
+                    node.value = "typed"
+                label = getattr(node, "label", None)
+                if isinstance(node, ft.TextField) and label == "التاريخ المكتوب":
+                    node.value = "2024-03-04"
+        press_dialog(page, "صحّح")
+        after = {entry.rel_path: entry.date for entry in library.all_entries()}
+        changed = [path for path in after if after[path] != before[path]]
+        assert len(changed) == 3, changed
+        told = said_after(page, seen)
+        # الرقم الأول هو «كم تغيّر»، والثاني «كم كان محدَّداً»: يُقارن الأول بما
+        # تغيّر في الفهرس، لا بمجموع فيه 3 من «من 3 صور» (ضابط أسقطه).
+        found = [int(value) for value in re.findall(r"\d+", told)]
+        assert found[:1] == [len(changed)], (found, told)
+        assert found[1:2] == [3], (found, told)
+    finally:
+        library.close()
