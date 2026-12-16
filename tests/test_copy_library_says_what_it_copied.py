@@ -331,3 +331,34 @@ def test_a_missing_picker_says_so_and_copies_nothing(tmp_path: Path, monkeypatch
         library.close()
         for path in root.glob("library.db*"):
             os.chmod(path, 0o644)
+
+
+def test_the_copy_queues_the_thumbnails_it_did_not_copy(tmp_path: Path) -> None:
+    """«تُبنى عند أول عرض» جملة لا بد أن تصدق: النسخة تطلب بناءها فعلاً.
+
+    قيس قبل الإصلاح (02:20): النسخة فيها **0** ملف مصغرة و**5** مؤشرات تقول
+    «لها مصغرة»، و`next_missing_thumbs` يعيد **0** لأن الصفّ مؤشَّر. فالشبكة
+    تبقى بلا صور مصغّرة إلى الأبد، ولا شيء يبنيها - والجملة تقول إنها تُبنى.
+    فالمؤشرات المشتقة تُصفَّر في النسخة، والبناء يقع عند أول فتح.
+    """
+    library = build(tmp_path / "lib")
+    destination = tmp_path / "copy"
+    try:
+        while library.fill_missing_thumbs(50):
+            pass
+        assert list((tmp_path / "lib" / "Thumbnails").rglob("*.jpg")), "لا مصغرة في الأصل"
+        report = library.copy_to(destination)
+    finally:
+        library.close()
+
+    assert report["skipped"] == ["Thumbnails"]
+    assert not list((destination / "Thumbnails").rglob("*.jpg")), "نُسخت مصغرات"
+    copy = Library(root=destination, scan_now=False)
+    try:
+        pending = copy.next_missing_thumbs(100)
+        assert len(pending) == report["photos"], (len(pending), report["photos"])
+        while copy.fill_missing_thumbs(50):
+            pass
+        assert list((destination / "Thumbnails").rglob("*.jpg")), "لم تُبنَ مصغرة"
+    finally:
+        copy.close()

@@ -3018,6 +3018,20 @@ class Library:
                 finally:
                     target_conn.close()
                 db_copied = True
+                # المؤشرات المشتقة تُصفَّر في النسخة: ملفات المصغرات لم تُنسخ،
+                # ومؤشر يقول «لها مصغرة» في نسخة بلا ملف يُبقي الشبكة فارغة
+                # إلى الأبد، لأن `next_missing_thumbs` لا يعيد صفّاً مؤشَّراً.
+                # قيس (02:20): النسخة 0 ملف مصغرة، و5 مؤشرات، والمطلوب للبناء
+                # 0. فتصفيرها هو ما يجعل جملة «تُبنى عند أول عرض» صحيحة.
+                target_conn = sqlite3.connect(destination / self.db_file.name)
+                try:
+                    target_conn.execute(
+                        "UPDATE items SET thumb = NULL, card = NULL, fit = NULL,"
+                        " thumb_stamp = NULL"
+                    )
+                    target_conn.commit()
+                finally:
+                    target_conn.close()
             except sqlite3.Error:
                 # الصور نسخة صالحة بلا فهرس: تُفتح ويُبنى فهرسها من الصور.
                 db_copied = False
