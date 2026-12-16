@@ -368,6 +368,15 @@ class SettingsScreen(ScreenBase):
         status, _start, rebuild = self._integrity_controls
         status.value = "جارٍ إعادة بناء المصغرات…"
         rebuild.disabled = True
+        # حوار تقدّم بعدّ وإيقاف، كما في كل دفعة أخرى في البرنامج. قيس (09:06):
+        # إعادة البناء كانت سطراً واحداً ثابتاً «جارٍ إعادة بناء المصغرات…»
+        # بلا عدد وبلا إيقاف، وصورة 6 ميغابكسل تأخذ 75 مللي ثانية — أي نحو
+        # 25 دقيقة لمكتبة 20000 صورة، وهي الحالة التي يلقاها كل من يحدّث نسخته
+        # (البصمة الجديدة تجعل كل صوره القديمة «لم تُقس»). من ينتظر 25 دقيقة
+        # بلا عدّ يظنّ البرنامج تجمّد، ومن أراد أن يوقف لا يجد زرّاً.
+        bar, count, name, stop = self.progress_dialog("إعادة بناء المصغرات", 0)
+        name.value = "تُبنى مصغرة كل صورة من صورتها الأصلية"
+        report_progress = self.progress_reporter(bar, count, name, stop)
         self.page.update()
 
         def work() -> None:
@@ -384,9 +393,17 @@ class SettingsScreen(ScreenBase):
                         + list(report.no_thumbnail)
                     )
                 )
+                total = len(targets)
+                report_progress(0, total, name.value)
                 built = 0
                 failed: list[str] = []
-                for rel_path in targets:
+                stopped = False
+                for index, rel_path in enumerate(targets, start=1):
+                    if stop.is_set():
+                        # الإيقاف يقف بعد الصورة الحالية: ما بُني يبقى،
+                        # والباقي يظلّ «لم يُقس» ويُعاد الزرّ ليكمله.
+                        stopped = True
+                        break
                     entry = self.library.entries.get(rel_path)
                     if entry is None:
                         continue
@@ -408,6 +425,7 @@ class SettingsScreen(ScreenBase):
                         built += 1
                     else:
                         failed.append(rel_path)
+                    report_progress(index, total, Path(rel_path).name)
                 reasons = self.library.thumb_failure_map() if failed else {}
                 after = self.library.integrity_report()
             except Exception as exc:  # noqa: BLE001 - يُقال السبب لا يُبتلع
@@ -415,19 +433,50 @@ class SettingsScreen(ScreenBase):
                 self.on_ui_thread(lambda: self._rebuild_done(None, message, 0))
                 return
             self.on_ui_thread(
-                lambda: self._rebuild_done(after, "", built, failed, reasons)
+                lambda: self._rebuild_done(
+                    after, "", built, failed, reasons, stopped, total
+                )
             )
 
         self._rebuild_thread = threading.Thread(target=work, daemon=True)
         self._rebuild_thread.start()
 
     def _rebuild_done(
-        self, report, error: str, built: int, failed=(), reasons=None
+        self,
+        report,
+        error: str,
+        built: int,
+        failed=(),
+        reasons=None,
+        stopped: bool = False,
+        total: int = 0,
     ) -> None:
         status, _start, rebuild = self._integrity_controls
         rebuild.disabled = False
+        # الحوار يُغلق قبل الكلمة: ما يُقال في حوار يُغلق في اللحظة نفسها لا
+        # يقرأه أحد (القاعدة نفسها في القرار 4).
+        self.close_progress_dialog()
         if report is None:
             status.value = error or "تعذّرت إعادة البناء."
+            self.page.update()
+            return
+        if stopped:
+            # الإيقاف يُقال بعدديه: من أوقف يعرف كم بُني وكم بقي، ويعرف أن
+            # الزرّ يعود ليكمل — لا أن عمله ضاع.
+            left = max(0, total - built)
+            status.value = (
+                f"أُوقف إعادة البناء بعد {photo_count(built, accusative=True)} من"
+                f" {photo_count(total, accusative=True)}؛ والباقي"
+                f" {photo_count(left)} لم تُقس بعد،"
+                " والزرّ يكمله"
+            )
+            self._render_integrity_rows(report)
+            rebuild.visible = bool(
+                report.unmeasured
+                or report.stale_settings
+                or report.orphan_backups
+                or report.no_thumbnail
+            )
             self.page.update()
             return
         status.value = f"أُعيد بناء {photo_count(built)}. {integrity_headline(report)}"
