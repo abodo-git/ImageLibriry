@@ -7319,21 +7319,24 @@ class Library:
         على المصغرة والبطاقة فقط، فالصورة التي في Data تبقى كما جاءت من الكاميرا.
         """
         self._refuse_when_read_only()
-        entry.angle = float(angle)
-        self._stored(entry).angle = entry.angle
+        tilt = float(angle)
+        # الفهرس أولاً كما في `rotate_entry`: تسوية تفشل كانت تترك الزاوية في
+        # الذاكرة، فتُكتب في مصغرة لاحقة بلا أن يقول البرنامج إنها حُفظت.
+        self._touch(
+            entry.rel_path,
+            angle=tilt,
+            thumb=None,
+            card=None,
+            crop=None,
+        )
+        entry.angle = tilt
+        self._stored(entry).angle = tilt
         for stale in (entry.thumb_path, entry.card_thumb):
             if stale is not None:
                 stale.unlink(missing_ok=True)
         entry.thumb_path = None
         entry.card_thumb = None
         entry.crop = None
-        self._touch(
-            entry.rel_path,
-            angle=entry.angle,
-            thumb=None,
-            card=None,
-            crop=None,
-        )
         self.conn.commit()
         self._delete_previews(entry)
         self._rebuild_after_change(entry)
@@ -7548,8 +7551,21 @@ class Library:
         حتى لا يُقص من صورة مدوّرة وفق إحداثيات صورة أخرى.
         """
         self._refuse_when_read_only()
-        entry.rotate = (entry.rotate + steps) % 4
-        self._stored(entry).rotate = entry.rotate
+        rotation = (entry.rotate + steps) % 4
+        # الفهرس أولاً، والذاكرة بعده. قيس (05:44): كتابة تفشل (فهرس مشغول)
+        # كانت تترك `entry.rotate` على الاتجاه الجديد، فيقول البرنامج «تعذر
+        # تدوير الصورة» ثم يكتب المستخدم مصغرة فيخرج الاتجاه الذي قيل إنه فشل:
+        # المصغرة (300, 400) عمودية والصورة على الشاشة أفقية. الكتابة التي
+        # تفشل يجب ألا تترك أثراً في الذاكرة، وإلا صار للصورة اتجاهان.
+        self._touch(
+            entry.rel_path,
+            rotate=rotation,
+            thumb=None,
+            card=None,
+            crop=None,
+        )
+        entry.rotate = rotation
+        self._stored(entry).rotate = rotation
         if entry.thumb_path is not None:
             entry.thumb_path.unlink(missing_ok=True)
         if entry.card_thumb is not None:
@@ -7557,13 +7573,6 @@ class Library:
         entry.thumb_path = None
         entry.card_thumb = None
         entry.crop = None
-        self._touch(
-            entry.rel_path,
-            rotate=entry.rotate,
-            thumb=None,
-            card=None,
-            crop=None,
-        )
         self.conn.commit()
         self._delete_previews(entry)
         self._rebuild_after_change(entry)

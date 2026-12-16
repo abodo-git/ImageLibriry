@@ -17,8 +17,9 @@
 | «إضافة الصور» (اختيار متعدد) | ثلاثة مختارة = ثلاثة ملفات على القرص + «أُضيفت 3 صور» | `tests/test_file_buttons.py` |
 | «استيراد مجلد» | رسالة تقول المُضاف والمُتخطّى بعد الاستيراد (والملفات في النواة) | `tests/test_ui_flows.py`، `tests/test_batch_contract_sites.py` |
 | «حفظ المصغرة» | الصندوق المحفوظ بعد التطبيع، وبايتات الأصل كما هي | `tests/test_crop_frame.py`، `tests/test_ui_flows.py` |
-| «تدوير» | قيمة الدوران، وبايتات الأصل كما هي | `tests/test_back_to_your_place.py` |
+| «تدوير» | قيمة الدوران، وبايتات الأصل كما هي، ولا تتغيّر في الذاكرة إن فشلت الكتابة (والمصغرة بعدها تطابق ما على الشاشة) | `tests/test_back_to_your_place.py`، `tests/test_a_failed_write_leaves_memory_alone.py` |
 | «إرجاع الزاوية» (استقامة) | الزاوية تُكتب، والمعاينة تُعاد، والأصل لا يُمَس | `tests/test_ui_flows.py` |
+| «تصفير» (الزاوية إلى الصفر) | الزاوية تُصفَّر في الفهرس، ولا تُصفَّر في الذاكرة إن فشلت الكتابة | `tests/test_a_failed_write_leaves_memory_alone.py` |
 | «نسخة معدّلة» / «اختر مجلدًا» | ملف مكتوب بـEXIF محفوظ واتجاه مُطبَّق | `tests/test_core.py`، `tests/test_export_by_path.py` |
 | «صدّر إلى هذا المجلد» (مسار مكتوب) | الملف يهبط في المجلد المكتوب، ورسالة بعد إغلاق الحوار تسمّي المجلد والاسم الذي هبط | `tests/test_export_to_folder_says_where.py` |
 | «تصدير المحدد» | الأسماء المكتوبة على القرص + الاسم المكرّر في الرسالة | `tests/test_batch_export_says_the_new_name.py` |
