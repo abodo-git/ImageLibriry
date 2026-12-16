@@ -80,7 +80,11 @@ def new_app(root: Path):
     # تغيّر ما يُبنى في التشغيل التالي، فيقيس الجرد شيئاً غير الذي قاسه أمس.
     settings_dir = root.parent / "config"
     settings_dir.mkdir(parents=True, exist_ok=True)
+    # المسار يختلف بالنظام: ``settings_file`` يقرأ APPDATA على ويندوز و
+    # XDG_CONFIG_HOME على لينكس. ضبط الأول وحده كان يترك الجرد على ويندوز
+    # يكتب في إعدادات المستخدم الحقيقية — قيس بسقوط الاختبار هناك.
     os.environ["XDG_CONFIG_HOME"] = str(settings_dir)
+    os.environ["APPDATA"] = str(settings_dir)
 
     library = Library(root=root, scan_now=False)
     page = FakePage()

@@ -102,6 +102,7 @@ def test_the_inventory_keeps_the_users_settings_out_of_it(
     import core
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(pristine.parent / "restore-me"))
+    monkeypatch.setenv("APPDATA", str(pristine.parent / "restore-me-too"))
     app, page, library = inv.new_app(pristine)
     try:
         settings = core.settings_file()
