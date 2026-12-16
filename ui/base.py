@@ -160,24 +160,52 @@ def integrity_rows(report) -> list[IntegrityRow]:
             )
         )
 
-    derived = (
+    # «لم تُقس» ليست «ناقصة أو قديمة». قيس (08:45) على مكتبة بشكل `v0.1.46`:
+    # ثلاث صور ومصغراتها الثلاث موجودة وتُعرض، وكان السطر يقول «3 صور مصغرة
+    # ناقصة أو قديمة… الشبكة تعرض فراغاً» — كذب يراه كل من يحدّث نسخته على أول
+    # فحص. الناقص هو بصمة القياس وحدها.
+    #
+    # وسطر واحد لا سطران (`test_thumbnails_are_one_row_not_three`): الحالات
+    # الثلاث معناها واحد وزرّها واحد. فالفرق في النصّ لا في العدد: حين يكون
+    # النقص حقيقياً يُقال ما تعرضه الشبكة، وحين يكون القياس وحده يُقال إن
+    # المصغرات موجودة وتُعرض.
+    real = (
         list(report.no_thumbnail or [])
         + list(report.no_card or [])
         + list(report.stale_derived or [])
         + list(report.stale_settings or [])
-        + list(report.unmeasured or [])
         + list(report.orphan_backups or [])
     )
-    if derived:
-        unmeasured = len(report.unmeasured or [])
-        found = f"{photo_count(len(derived))} مصغرة ناقصة أو قديمة"
-        if unmeasured:
-            found += f"، منها {photo_count(unmeasured)} لم تُقس بعد"
+    unmeasured = list(report.unmeasured or [])
+    if real or unmeasured:
+        if real and unmeasured:
+            # الحالتان معاً: العدد الكلي، ثم ما يخصّ كل نوع بصدق. الجمع بينهما
+            # في «ناقصة أو قديمة» وحدها كان يصف مصغرة قائمة بأنها ناقصة.
+            found = (
+                f"{photo_count(len(real) + len(unmeasured))} تحتاج مصغرتها نظراً:"
+                f" {photo_count(len(real))} ناقصة أو قديمة،"
+                f" و{photo_count(len(unmeasured))} لم تُقس بعد"
+            )
+            meaning = (
+                "الناقصة تعرض فراغاً أو صورة بمظهر قديم، والباقي مصغراته موجودة"
+                " وتُعرض كما هي والناقص فيه القياس وحده؛ والصور الأصلية سليمة"
+            )
+        elif real:
+            found = f"{photo_count(len(real))} مصغرة ناقصة أو قديمة"
+            meaning = (
+                "الشبكة تعرض فراغاً أو صورة بمظهر قديم، والصورة الأصلية"
+                " سليمة ومكانها معروف"
+            )
+        else:
+            found = f"{photo_count(len(unmeasured))} لم تُقس بعد"
+            meaning = (
+                "مصغراتها موجودة وتُعرض كما هي؛ الناقص أنها لم تُقس بعد تغيّر"
+                " في البرنامج، وقياسها لا يمسّ صورك"
+            )
         rows.append(
             IntegrityRow(
                 found=found,
-                meaning="الشبكة تعرض فراغاً أو صورة بمظهر قديم، والصورة الأصلية"
-                " سليمة ومكانها معروف",
+                meaning=meaning,
                 fix=THUMBNAIL_FIX,
                 action="_start_rebuild",
             )

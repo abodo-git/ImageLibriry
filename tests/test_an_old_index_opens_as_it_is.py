@@ -77,3 +77,53 @@ def test_an_old_index_opens_without_a_rescan_and_keeps_its_thumbnails(
         assert core.APP_VERSION  # الصفحة تسمّي الرقم من الوسم لا من هنا
     finally:
         reopened.close()
+
+
+def test_the_first_check_does_not_call_a_shown_thumbnail_missing_or_old(
+    tmp_path: Path,
+) -> None:
+    """قيس (08:45): ثلاث مصغرات موجودة وتُعرض، والسطر يقول «ناقصة أو قديمة… فراغاً»."""
+    from ui.base import integrity_rows
+
+    library = build_library(tmp_path)
+    library.close()
+    conn = sqlite3.connect(tmp_path / "library.db", isolation_level=None)
+    conn.execute("UPDATE items SET thumb_stamp = NULL")
+    conn.close()
+
+    reopened = Library(root=tmp_path, scan_now=False)
+    try:
+        entries = list(reopened.all_entries())
+        shown = [e for e in entries if e.thumb_path is not None and e.thumb_path.exists()]
+        assert len(shown) == len(entries), "الاختبار يحتاج مصغرات قائمة"
+        rows = integrity_rows(reopened.integrity_report())
+        said = " ".join(f"{row.found} {row.meaning}" for row in rows)
+        assert "ناقصة أو قديمة" not in said, said
+        assert "فراغاً" not in said, said
+        assert any("لم تُقس بعد" in row.found for row in rows), said
+        assert any("موجودة" in row.meaning for row in rows), said
+    finally:
+        reopened.close()
+
+
+def test_a_genuinely_missing_thumbnail_still_says_so(tmp_path: Path) -> None:
+    """الضابط الآخر: مصغرة ذهبت من القرص تُقال «ناقصة أو قديمة» كما كانت."""
+    from ui.base import integrity_rows
+
+    library = build_library(tmp_path)
+    thumbs = [entry.thumb_path for entry in library.all_entries()]
+    library.close()
+    for thumb in thumbs:
+        assert thumb is not None
+        thumb.unlink()
+
+    reopened = Library(root=tmp_path, scan_now=False)
+    try:
+        said = " ".join(
+            f"{row.found} {row.meaning}"
+            for row in integrity_rows(reopened.integrity_report())
+        )
+        assert "ناقصة أو قديمة" in said, said
+        assert "فراغاً" in said, said
+    finally:
+        reopened.close()
