@@ -117,7 +117,7 @@ def test_deleting_says_how_many_left_the_library(tmp_path: Path, count: int) -> 
         said_now = said_after(page, seen)
         after = files(tmp_path / "lib")
         gone = [path for path in before if path not in after]
-        trashed = [path for path in after if path.startswith("Trash/")]
+        trashed = [path for path in after if Path(path).parts[0] == "Trash"]
         assert len(gone) == count, gone
         assert len(trashed) == count, trashed
         # واحدة تُسمّى باسمها، والعديد يُعدّ: الرسالة عن صورة واحدة تقول
@@ -153,7 +153,9 @@ def test_exporting_says_how_many_files_it_wrote(tmp_path: Path, count: int) -> N
         after = files(tmp_path / "lib")
         written = [path for path in after if path not in before]
         assert len(written) == count, written
-        assert all(path.startswith("Edited/") for path in written), written
+        # المسار يُقرأ بمقاطعه لا بنصّه: على ويندوز الفاصل «\\»، و«Edited/»
+        # لا تطابق «Edited\\file» (سقط هذا الاختبار على ويندوز في run 49687070745).
+        assert all(Path(path).parts[0] == "Edited" for path in written), written
         if count == 1:
             # والاسم المكتوب على القرص هو ما تقوله الرسالة، لا اسم آخر.
             assert Path(written[0]).name in said_now, said_now
