@@ -115,7 +115,7 @@ def test_the_action_bar_greys_out_its_writers(tmp_path: Path) -> None:
         assert not missing, f"غير موجود: {missing} من {sorted(found)}"
         for label in bar:
             assert found[label].disabled is True, f"«{label}» ما زال يُضغط"
-        # والتصدير يقرأ ويكتب خارج المكتبة: يبقى مفعّلاً.
+        # تصدير الدفعة يكتب إلى مجلد يختاره المستخدم، خارج المكتبة: يبقى مفعّلاً.
         assert found["تصدير"].disabled is False, "«تصدير» عُطّل وهو لا يكتب في المكتبة"
     finally:
         library.close()
@@ -248,8 +248,10 @@ def test_the_detail_screen_greys_out_its_writers(tmp_path: Path) -> None:
         assert not missing, f"غير موجود: {missing} من {sorted(found)}"
         for label in writers:
             assert found[label].disabled is True, f"«{label}» ما زال يُضغط"
-        # والتصدير يقرأ ويكتب خارج المكتبة: يبقى مفعّلاً.
-        assert found["تصدير"].disabled is False
+        # «تصدير» يكتب بجوار الصورة (داخل المكتبة) فيُعطّل؛ و«تصدير إلى مجلد»
+        # يكتب خارجها فيبقى مفعّلاً - الفرق الذي قاسه الجرد (02:09).
+        assert found["تصدير"].disabled is True
+        assert found["تصدير إلى مجلد"].disabled is False
     finally:
         library.close()
         unlock(root)
@@ -289,6 +291,52 @@ def test_the_trash_dialog_greys_out_emptying(tmp_path: Path) -> None:
         empty = [label for label in found if label.startswith("إفراغ السلة")]
         assert empty, sorted(found)
         assert found[empty[0]].disabled is True, f"«{empty[0]}» ما زال يُضغط"
+    finally:
+        library.close()
+        unlock(root)
+
+
+def test_no_button_writes_in_a_read_only_library(tmp_path: Path) -> None:
+    """الجرد كلّه: يُضغط كل زرّ في كل شاشة، ولا كاتب يكتب.
+
+    القائمة بالأسماء لا تكمل (قرار 92: ستة أزرار في التفاصيل بقيت مفعّلة لأن
+    معالجاتها محلية). فالوحدة هي الأزرار: `tools/read_only_inventory.py` يبني
+    كل شاشة على مكتبة للقراءة فقط، ويضغط كل زرّ في نسخة جديدة من المكتبة،
+    ويقارن بصمة ملفاتها قبل الضغط وبعده.
+
+    والخروج الوحيد المسموح: «ابنِ فهرساً جديداً» - هو الطريق المعلن للخروج من
+    الحالة (يبني فهرساً جديداً فوق الصور نفسها)، فيكتب بقصد.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import read_only_inventory as inventory
+
+    rows = inventory.inventory(tmp_path / "lib")
+    assert len(rows) >= 30, f"الجرد صغير: {len(rows)}"
+    disabled = [row for row in rows if row[2] == "disabled"]
+    assert len(disabled) >= 10, f"أزرار معطّلة قليلة: {len(disabled)}"
+    writers = [row for row in rows if row[2] == "writes"]
+    allowed = {"ابنِ فهرساً جديداً"}
+    unexpected = [row for row in writers if row[1] not in allowed]
+    assert not unexpected, f"أزرار تكتب في «للعرض فقط»: {unexpected}"
+
+
+def test_exporting_next_to_the_photo_is_refused_in_read_only(tmp_path: Path) -> None:
+    """التصدير بلا مجلد يكتب داخل المكتبة: يُرفض، ولا يُكتب ملف.
+
+    قيس (02:09) في الجرد: «تصدير» في شاشة التفاصيل كتب `p1-edited.jpg` في
+    مجلد المكتبة وهو «للعرض فقط»، ولم يقل شيئاً. والتصدير إلى مجلد مختار
+    يبقى مباحاً لأنه يكتب خارج المكتبة.
+    """
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        entry = library.all_entries()[0]
+        before = sorted(path.name for path in root.rglob("*") if path.is_file())
+        with pytest.raises(Exception) as caught:  # noqa: B017 - النوع في الرسالة
+            library.export_entry(entry, None)
+        assert "للعرض فقط" in str(caught.value), caught.value
+        after = sorted(path.name for path in root.rglob("*") if path.is_file())
+        assert after == before, "كُتب ملف في مكتبة للعرض فقط"
     finally:
         library.close()
         unlock(root)
