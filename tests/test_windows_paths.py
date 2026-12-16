@@ -119,3 +119,42 @@ def test_the_guard_catches_the_posix_spelling(tmp_path: Path) -> None:
     good = tmp_path / "test_good.py"
     good.write_text("assert contains_file(images, expected)\n", encoding="utf-8")
     assert posix_spelled_paths(tmp_path) == ["test_bad.py:1"]
+
+
+def unnormalised_path_strings(directory: Path, *, skip: str = "") -> list[str]:
+    """أسطر تبني نصّ مسار من ``relative_to`` بلا توحيد الفاصل.
+
+    الشكل الذي أنتج عطلين في ليلتين: ``str(path.relative_to(root))`` يعطي «\\»
+    على ويندوز، ويُقارن بنصّ فيه «/» فيسقط الاختبار هناك وحده (run 49690621207،
+    run 49687070745). القاعدة: من بنى نصّاً من مسار وحّد الفاصل في السطر نفسه
+    (``.replace(os.sep, "/")`` أو ``.replace("\\\\", "/")``).
+    """
+    offenders: list[str] = []
+    for source in sorted(directory.glob("test_*.py")):
+        if source.name == skip:
+            continue
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            if "relative_to(" not in line or "str(" not in line:
+                continue
+            if "replace(" in line:
+                continue
+            offenders.append(f"{source.name}:{number}")
+    return offenders
+
+
+def test_no_test_builds_a_path_string_without_normalising() -> None:
+    assert unnormalised_path_strings(Path(__file__).parent, skip=Path(__file__).name) == []
+
+
+def test_the_guard_catches_an_unnormalised_path_string(tmp_path: Path) -> None:
+    bad = tmp_path / "test_bad.py"
+    bad.write_text(
+        'names = [str(path.relative_to(root)) for path in root.rglob("*")]\n',
+        encoding="utf-8",
+    )
+    good = tmp_path / "test_good.py"
+    good.write_text(
+        'names = [str(p.relative_to(root)).replace(os.sep, "/") for p in root.rglob("*")]\n',
+        encoding="utf-8",
+    )
+    assert unnormalised_path_strings(tmp_path) == ["test_bad.py:1"]

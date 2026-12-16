@@ -47,8 +47,7 @@ def _key(path: Path, root: Path) -> str:
     ``as_posix`` ممنوع في الاختبارات هنا: يقارن بكتابة لينكس وحدها فيفشل على
     ويندوز ولو كان الملف نفسه (يحرسه tests/test_windows_paths.py).
     """
-    relative = str(path.relative_to(root))
-    return os.path.normcase(relative.replace("\\", "/"))
+    return os.path.normcase(str(path.relative_to(root)).replace("\\", "/"))
 
 
 def snapshot(lib: Library) -> dict:

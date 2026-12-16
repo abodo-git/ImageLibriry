@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -43,8 +44,10 @@ def build(root: Path) -> Library:
 
 def files(root: Path) -> list[str]:
     """ملفات المكتبة التي تهمّ صاحبها: الصور والنسخ المعدّلة والسلة."""
+    # الفاصل يُوحَّد هنا: هذه المسارات تُقارن بنصوص فيها «/»، و`str(Path)` على
+    # ويندوز يعطي «\\» (سقط اختباران بهذا في run 49690621207).
     return sorted(
-        str(path.relative_to(root))
+        str(path.relative_to(root)).replace(os.sep, "/")
         for path in root.rglob("*")
         if path.is_file()
         and not path.name.startswith("library.db")
@@ -206,7 +209,7 @@ def test_restoring_returns_the_file_and_says_its_name(tmp_path: Path) -> None:
         app._restore_from_trash_dialog(trashed)
         said_now = said_after(page, seen)
         back = sorted(
-            str(path.relative_to(tmp_path / "lib"))
+            str(path.relative_to(tmp_path / "lib")).replace(os.sep, "/")
             for path in (tmp_path / "lib" / "Data").rglob("*.jpg")
         )
         # المقاطع لا النصّ: على ويندوز الفاصل «\»، و«Data/a/p3.jpg» لا يطابق
