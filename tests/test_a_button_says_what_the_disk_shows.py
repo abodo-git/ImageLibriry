@@ -246,3 +246,68 @@ def test_purging_removes_the_file_and_says_which(tmp_path: Path) -> None:
         assert "حُذفت نهائياً" in said_now, said_now
     finally:
         library.close()
+
+
+def test_renaming_names_the_photo_and_leaves_the_file_alone(tmp_path: Path) -> None:
+    """إعادة التسمية تعطي الصورة اسماً معروضاً، ولا تحرّك ملفها.
+
+    هذا تصميم البرنامج لا سهو: الاسم على البطاقة، والملف في مكانه. فالرسالة
+    تسمّي الاسم المعروض، والفهرس يحمله، والملف باسمه القديم. ومن ظنّ أن الملف
+    تحرّك يجد الرسالة تقول «سُمّيت الصورة» لا «سُمّي الملف».
+    """
+    library = build(tmp_path / "lib")
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        entry = [item for item in library.all_entries() if item.name == "p1"][0]
+        before = files(tmp_path / "lib")
+        app.show_detail(entry)
+        app._rename_dialog(entry)
+        for dialog in page.dialogs:
+            for node in walk_controls(dialog):
+                if isinstance(node, ft.TextField) and getattr(node, "label", None) == "اسم الصورة":
+                    node.value = "قطّة"
+        seen = {id(dialog) for dialog in page.dialogs}
+        press_dialog(page, "حفظ")
+        said_now = said_after(page, seen)
+        assert "قطّة" in said_now, said_now
+        assert files(tmp_path / "lib") == before, "الملف تحرّك مع الاسم"
+        stored = library.conn.execute(
+            "SELECT name FROM items WHERE rel_path = ?", (entry.rel_path,)
+        ).fetchone()[0]
+        assert stored == "قطّة", stored
+    finally:
+        library.close()
+
+
+def test_moving_onto_a_busy_name_says_the_new_name(tmp_path: Path) -> None:
+    """النقل إلى تصنيف فيه ملف بالاسم نفسه: الاسم الجديد يُقال، وهو على القرص."""
+    root = tmp_path / "lib"
+    for folder, colour in (("a", 10), ("b", 90)):
+        path = root / "Data" / folder / "same.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (100, 80), (colour, 20, 30)).save(path)
+    library = Library(root=root, scan_now=True)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        entry = [item for item in library.all_entries() if item.rel_path.startswith("a/")][0]
+        app.show_detail(entry)
+        app._move_dialog(entry)
+        for dialog in page.dialogs:
+            for node in walk_controls(dialog):
+                if hasattr(node, "value") and isinstance(getattr(node, "value", None), str):
+                    node.value = "b"
+        seen = {id(dialog) for dialog in page.dialogs}
+        press_dialog(page, "نقل")
+        said_now = said_after(page, seen)
+        on_disk = sorted(path.name for path in (root / "Data" / "b").glob("*.jpg"))
+        assert on_disk == ["same.jpg", "same_2.jpg"], on_disk
+        # الرسالة تسمّي الملف الذي كُتب فعلاً، لا الاسم الذي كان.
+        assert "same_2.jpg" in said_now, said_now
+    finally:
+        library.close()
