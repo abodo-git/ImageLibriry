@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from core import COLOUR_THRESHOLD_DEFAULT, colour_distance, colour_signature
+from core import COLOUR_THRESHOLD_DEFAULT, colour_distance, colour_signature, photo_count
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
 REPORT_THRESHOLDS = (4.0, 6.0, 8.0, 10.0, 12.0, 14.0)
@@ -153,7 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.synthetic:
         width, height = (int(part) for part in args.size.lower().split("x"))
         written = write_synthetic(args.synthetic, args.out, args.families, (width, height))
-        print(f"كُتبت {written} صورة اصطناعية في {args.out}")
+        # العدد بالعربية: «1 صورة» و«3 صورة» ليستا عربيتين (نفس قاعدة الشاشة).
+        print(f"كُتبت {photo_count(written)} اصطناعية في {args.out}")
         root = args.out
     elif args.root:
         root = args.root
@@ -167,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     signatures = signatures_of(paths)
     print(
-        f"بصمات: {len(signatures)} من {len(paths)} صورة (الحد الحالي {COLOUR_THRESHOLD_DEFAULT:g})"
+        f"بصمات: {len(signatures)} من {photo_count(len(paths))}"
+        f" (الحد الحالي {COLOUR_THRESHOLD_DEFAULT:g})"
     )
     print_distances(signatures, min(args.targets, len(signatures)))
     report = measure(signatures, min(args.targets, len(signatures)), thresholds)
