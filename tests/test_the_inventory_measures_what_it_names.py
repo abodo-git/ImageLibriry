@@ -92,3 +92,20 @@ def test_a_button_without_a_name_is_still_pressed_and_named_by_its_kind(
         library.close()
     assert any("بلا اسم" in label for label in labels), labels
     assert "السلة" in labels, labels
+
+
+def test_the_inventory_keeps_the_users_settings_out_of_it(
+    pristine: Path, monkeypatch
+) -> None:
+    """قيس (07:50): الجرد كتب سبعة `selftest-*.log` في إعدادات المستخدم الحقيقية،
+    وحالة محفوظة هناك غيّرت ما يُبنى في التشغيل التالي."""
+    import core
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(pristine.parent / "restore-me"))
+    app, page, library = inv.new_app(pristine)
+    try:
+        settings = core.settings_file()
+        assert str(settings).startswith(str(pristine.parent)), settings
+        assert "ImageLibriry" in str(settings), settings
+    finally:
+        library.close()

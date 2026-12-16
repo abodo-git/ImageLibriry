@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import shutil
 import sys
 import tempfile
@@ -47,7 +48,7 @@ from ui.base import walk_controls  # noqa: E402
 
 # شاشات الجرد. شاشة التكرار وشاشة الألوان تُفتحان من شريط المكتبة بحواراتهما،
 # فتُضافان حين يُقاس ما بداخلهما من أزرار على حدة.
-SCREENS = ("library", "detail", "crop", "settings", "trash", "colour")
+SCREENS = ("library", "detail", "crop", "settings", "trash", "colour", "dedupe")
 
 
 def build_pristine(root: Path) -> None:
@@ -58,15 +59,28 @@ def build_pristine(root: Path) -> None:
         path = root / "Data" / ("a" if index % 2 else "b") / f"p{index}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (200, 150), (index * 40, 30, 60)).save(path)
+    # نسختان متطابقتان مربوطتان كتكرار: بلا مجموعة مسجّلة لا تفتح نافذة
+    # المراجعة، فتبقى أزرارها (نقل/تخطّي) خارج الجرد.
+    twin = root / "Data" / "b" / "twin.jpg"
+    shutil.copy2(root / "Data" / "b" / "p0.jpg", twin)
     library = Library(root=root, scan_now=True)
     while library.fill_missing_thumbs(50):
         pass
+    library.link_duplicates(["b/p0.jpg", "b/twin.jpg"])
     library.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     library.close()
 
 
 def new_app(root: Path):
     from test_rotate_batch import FakePage
+
+    # إعدادات البرنامج تُحوَّل إلى مجلد المكتبة المؤقتة: قيس (07:50) أن الجرد
+    # كان يكتب في إعدادات المستخدم الحقيقية — سبعة ملفات `selftest-*.log` في
+    # `~/.config/ImageLibriry` — وأن حالةً محفوظة هناك (طيّ قسم التصنيفات)
+    # تغيّر ما يُبنى في التشغيل التالي، فيقيس الجرد شيئاً غير الذي قاسه أمس.
+    settings_dir = root.parent / "config"
+    settings_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["XDG_CONFIG_HOME"] = str(settings_dir)
 
     library = Library(root=root, scan_now=False)
     page = FakePage()
@@ -90,7 +104,10 @@ def render(app, screen: str) -> list:
     entry = app.library.all_entries()[0]
     if screen == "library":
         app.show_library()
-        return [app.root]
+        # الشريط الجانبي يُبنى في حاوية خاصة به، لا داخل ``root``: بلا ضمّه
+        # كانت أزراره (السلة، التكرارات، التصنيفات، «الكل») خارج الجرد.
+        host = getattr(app, "sidebar_host", None)
+        return [app.root] + ([host] if host is not None else [])
     if screen == "detail":
         app.show_library()
         app.show_detail(entry)
@@ -103,6 +120,13 @@ def render(app, screen: str) -> list:
         return list(app.page.dialogs[-1:])
     if screen == "trash":
         app._show_trash_dialog()
+        return list(app.page.dialogs[-1:])
+    if screen == "dedupe":
+        app.show_library()
+        app._dedupe_scan()
+        scanner = getattr(app, "dedupe_scanner", None)
+        if scanner is not None:
+            scanner.stop()
         return list(app.page.dialogs[-1:])
     if screen == "colour":
         # نافذة مقارنة الألوان تُفتح من شريط المكتبة، وأزرارها في حوارها.
@@ -148,11 +172,18 @@ def collect(roots: list) -> list[tuple[str, ft.Control]]:
     # الترقيم بين الأزرار وحدها، لا بين كل عناصر الشجرة: رقم يتغيّر بتغيّر
     # عنصر آخر لا يُعيد إيجاد الزرّ في التطبيق الجديد (قيس: صار unmeasured).
     unnamed: dict[str, int] = {}
+    repeats: dict[str, int] = {}
     for root in roots:
         for control in walk_controls(root):
             if not getattr(control, "on_click", None):
                 continue
             label = label_of(control)
+            if label:
+                # أزرار بالاسم نفسه (بطاقات صور بتاريخ واحد): تُرقَّم، وإلا
+                # سقطت كلها إلا واحدة من الجرد.
+                repeats[label] = repeats.get(label, 0) + 1
+                if repeats[label] > 1:
+                    label = f"{label} ({repeats[label]})"
             if not label:
                 kind = type(control).__name__
                 unnamed[kind] = unnamed.get(kind, 0) + 1
