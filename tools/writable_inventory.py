@@ -12,6 +12,7 @@
 - ``wrote``: ضُغط فتغيّر مجلد المكتبة، ولم يُقل شيء.
 - ``wrote+said``: كتب وقال.
 - ``dialog``: فتح حواراً.
+- ``hidden``: زرّ غير معروض (`visible=False`) — لا يُضغط، فليس سؤالاً.
 - ``unmeasured``: لم يُقَس (زرّ لم يُوجد، أو حوار لا يُفتح بلا واجهة).
 
 **وحدوده مكتوبة هنا لأنه لا يحرس كل شيء:** يضغط أزراراً `visible=False` أيضاً
@@ -46,7 +47,7 @@ from ui.base import walk_controls  # noqa: E402
 
 # شاشات الجرد. شاشة التكرار وشاشة الألوان تُفتحان من شريط المكتبة بحواراتهما،
 # فتُضافان حين يُقاس ما بداخلهما من أزرار على حدة.
-SCREENS = ("library", "detail", "crop", "settings", "trash")
+SCREENS = ("library", "detail", "crop", "settings", "trash", "colour")
 
 
 def build_pristine(root: Path) -> None:
@@ -103,15 +104,42 @@ def render(app, screen: str) -> list:
     if screen == "trash":
         app._show_trash_dialog()
         return list(app.page.dialogs[-1:])
+    if screen == "colour":
+        # نافذة مقارنة الألوان تُفتح من شريط المكتبة، وأزرارها في حوارها.
+        app.show_library()
+        for text, control in collect([app.root]):
+            if text == "مقارنة الألوان":
+                control.on_click(None)
+                break
+        return list(app.page.dialogs[-1:])
     raise ValueError(screen)
+
+
+def label_of(control) -> str:
+    """اسم الزرّ: نصّه إن كان نصاً، وإلا أول نصّ داخل شكله.
+
+    أزرار نافذة الألوان بلا ``content`` نصّي (أيقونة ونصّ داخل صفّ)، فكانت
+    تُجمع بلا اسم وتُسقط من الجرد كأنها غير موجودة.
+    """
+    content = getattr(control, "content", None)
+    if isinstance(content, str):
+        return content
+    for node in walk_controls(control):
+        for attr in ("text", "value"):
+            got = getattr(node, attr, None)
+            if isinstance(got, str) and got:
+                return got
+    return ""
 
 
 def collect(roots: list) -> list[tuple[str, ft.Control]]:
     found: list[tuple[str, ft.Control]] = []
     for root in roots:
         for control in walk_controls(root):
-            label = getattr(control, "content", None) or getattr(control, "text", None)
-            if isinstance(label, str) and getattr(control, "on_click", None):
+            if not getattr(control, "on_click", None):
+                continue
+            label = label_of(control)
+            if label:
                 found.append((label, control))
     return found
 
@@ -130,6 +158,16 @@ def screen_signature(app, page) -> tuple:
                 got = getattr(control, attr, None)
                 if isinstance(got, str) and got:
                     texts.append(got)
+            # الهندسة أيضاً: تكبير الصورة وتحريك إطار القص لا يغيّران نصّاً،
+            # فكان الزرّ الذي يفعل ذلك يُقرأ «silent» وهو يعمل.
+            for attr in ("width", "height", "left", "top", "scale", "rotate", "offset"):
+                got = getattr(control, attr, None)
+                if isinstance(got, (int, float, list, tuple)):
+                    texts.append(f"{attr}={got}")
+    for attr in ("_zoom", "_offset", "_box", "_aspect", "_aspect_name"):
+        got = getattr(app, attr, None)
+        if isinstance(got, (int, float, str, list, tuple)):
+            texts.append(f"{attr}={got}")
     return tuple(texts)
 
 
@@ -160,6 +198,8 @@ def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
                 break
         if target is None:
             return "unmeasured", "الزرّ لم يُوجد عند إعادة البناء"
+        if getattr(target, "visible", True) is False:
+            return "hidden", "غير معروض (visible=False)، فلا يُضغط"
         before = tree_fingerprint(work)
         before_dialogs = len(page.dialogs)
         before_screen = screen_signature(app, page)

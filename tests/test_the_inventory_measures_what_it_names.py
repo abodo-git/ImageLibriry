@@ -1,0 +1,66 @@
+"""جرد الأزرار يقيس ما يقول إنه يقيسه: يتخطّى المخفي، ويرى تغيّر الهندسة.
+
+قيس (06:35 ثم 06:59) أن الجرد نفسه كان له عيبان يقلبان جدوله:
+- كان يضغط أزراراً `visible=False` («إيقاف»، «نسخ المسار») ويسمّيها «لا أثر ولا
+  كلمة»، وهي لا تُعرض فلا تُضغط أصلاً؛
+- وكان يقرأ النصّ وحده، فزرّ يكبّر الصورة أو يحرّك إطار القص يُقرأ «silent» وهو
+  يعمل. وأزرار نافذة الألوان كانت تُجمع بلا اسم (content ليس نصاً) فتسقط من
+  الجرد كأنها غير موجودة.
+
+هذه الحارسات تقيس الأداة لا التطبيق: نتيجة التصنيف نفسها.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import flet as ft
+import pytest
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+
+import writable_inventory as inv  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch):
+    monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
+
+
+@pytest.fixture()
+def pristine(tmp_path: Path) -> Path:
+    root = tmp_path / "lib"
+    for index in range(2):
+        path = root / "Data" / "a" / f"p{index}.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (120, 90), (30, 90, 160 + index)).save(path)
+    inv.build_pristine(root)
+    yield root
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_hidden_button_is_not_pressed_and_is_not_called_silent(
+    pristine: Path,
+) -> None:
+    outcome, why = inv.press_once(pristine, "settings", "نسخ المسار")
+    assert outcome == "hidden", (outcome, why)
+    assert "visible" in why or "معروض" in why, why
+
+
+def test_a_change_in_geometry_is_not_called_silent(pristine: Path) -> None:
+    """«1:1» يضبط إطار القص ولا يكتب نصاً: تغيّر هندسة، لا صمت."""
+    outcome, why = inv.press_once(pristine, "crop", "1:1")
+    assert outcome == "screen", (outcome, why)
+
+
+def test_a_colour_dialog_button_has_a_name(pristine: Path) -> None:
+    app, page, library = inv.new_app(pristine)
+    try:
+        labels = [label for label, _ in inv.collect(inv.render(app, "colour"))]
+    finally:
+        library.close()
+    assert "إضافة لون" in labels, labels
+    assert "التقاط لون" in labels, labels
