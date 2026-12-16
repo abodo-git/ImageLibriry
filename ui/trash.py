@@ -231,6 +231,10 @@ class TrashScreen(ScreenBase):
         def ask_empty(_event) -> None:
             """الإفراغ هو الفعل الوحيد الذي لا رجعة فيه، فيُسأل عنه مرة ثانية."""
             if not entries:
+                # قيس (06:35) بجرد الأزرار: زرّ «إفراغ السلة (0)» يُضغط فلا
+                # يقع شيء ولا يُقال شيء. زرّ معروض لا بد أن يقول لماذا لم
+                # يفعل، وإلا بدا معطلاً.
+                self._toast("السلة فارغة، لا شيء ليُحذف")
                 return
             self.close_dialog()
             self.open_dialog(
@@ -255,6 +259,20 @@ class TrashScreen(ScreenBase):
                 )
             )
 
+        # سطر المقدمة يصف ما في السلة، فلا يُقال عن سلة فارغة: قيس (06:35) أن
+        # الحوار الفارغ كان يقول «السلة فارغة…» ثم «الصور هنا خارج المكتبة
+        # ولم تُحذف من القرص بعد» — جملتان تتناقضان في نافذة واحدة.
+        intro = (
+            []
+            if not entries
+            else [
+                ft.Text(
+                    self._trash_intro(state),
+                    size=11,
+                    color=MUTED,
+                )
+            ]
+        )
         self.open_dialog(
             ft.AlertDialog(
                 modal=True,
@@ -263,11 +281,7 @@ class TrashScreen(ScreenBase):
                     width=520,
                     content=ft.Column(
                         [
-                            ft.Text(
-                                self._trash_intro(state),
-                                size=11,
-                                color=MUTED,
-                            ),
+                            *intro,
                             ft.ListView(controls=rows, height=320, spacing=4),
                         ],
                         tight=True,

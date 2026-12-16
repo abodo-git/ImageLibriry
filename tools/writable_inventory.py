@@ -1,0 +1,231 @@
+"""جرد أزرار المكتبة القابلة للكتابة: كل زرّ في كل شاشة، وما يقع عند ضغطه.
+
+نظير `read_only_inventory.py`، وسببه نفسه: الأسماء لا تُكمل. الجرد القابل
+للكتابة كان يُبنى زرّاً زرّاً باختيار من يكتب الاختبار، فبقيت أزرار لم تُضغط
+قط. والوحدة هنا **الأزرار**: يُبنى كل شاشة على نسخة من مكتبة قابلة للكتابة،
+ثم يُضغط كل زرّ في تطبيق جديد على نسخة جديدة، ويُصنَّف إلى واحد من:
+
+- ``raised``: خرج من المعالج استثناء غير ملتقط — عيب، لأن الفلت يبتلعه
+  والمستخدم لا يقرأ شيئاً.
+- ``silent``: ضُغط فلم يتغيّر شيء ولم يُقل شيء — عيب محتمل، يُقرأ سطره.
+- ``said``: ضُغط فقيلت جملة (ونصّها في العمود).
+- ``wrote``: ضُغط فتغيّر مجلد المكتبة، ولم يُقل شيء.
+- ``wrote+said``: كتب وقال.
+- ``dialog``: فتح حواراً.
+- ``unmeasured``: لم يُقَس (زرّ لم يُوجد، أو حوار لا يُفتح بلا واجهة).
+
+**وحدوده مكتوبة هنا لأنه لا يحرس كل شيء:** يضغط أزراراً `visible=False` أيضاً
+(فتظهر «إيقاف» و«نسخ المسار» كأنها لا تفعل شيئاً، وهي لا تُعرض أصلاً)، ولا يرى
+تغييراً يقع في البكسلات وحدها (تكبير الصورة، تحريك إطار القص) فيسمّيه ``silent``.
+فقراءة الجدول: ``raised`` عيب مؤكد، و``silent`` سؤال يُفتح لا حكم.
+
+التشغيل: ``.venv/bin/python tools/writable_inventory.py``
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
+
+import flet as ft
+
+ft.BaseControl.update = lambda self: None
+
+from PIL import Image  # noqa: E402
+
+import main as app_module  # noqa: E402
+from core import Library  # noqa: E402
+from ui.base import walk_controls  # noqa: E402
+
+# شاشات الجرد. شاشة التكرار وشاشة الألوان تُفتحان من شريط المكتبة بحواراتهما،
+# فتُضافان حين يُقاس ما بداخلهما من أزرار على حدة.
+SCREENS = ("library", "detail", "crop", "settings", "trash")
+
+
+def build_pristine(root: Path) -> None:
+    """مكتبة نظيفة: أربع صور، مصغراتها مبنية، وفيها سلة وتصنيفان."""
+    if (root / "library.db").exists():
+        return
+    for index in range(4):
+        path = root / "Data" / ("a" if index % 2 else "b") / f"p{index}.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (200, 150), (index * 40, 30, 60)).save(path)
+    library = Library(root=root, scan_now=True)
+    while library.fill_missing_thumbs(50):
+        pass
+    library.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    library.close()
+
+
+def new_app(root: Path):
+    from test_rotate_batch import FakePage
+
+    library = Library(root=root, scan_now=False)
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    app.thumbs.stop()
+    app._colour_stop.set()
+    return app, page, library
+
+
+def tree_fingerprint(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and not path.name.startswith("library.db"):
+            digest.update(str(path.relative_to(root)).encode())
+            digest.update(str(path.stat().st_size).encode())
+            digest.update(str(int(path.stat().st_mtime)).encode())
+    return digest.hexdigest()
+
+
+def render(app, screen: str) -> list:
+    entry = app.library.all_entries()[0]
+    if screen == "library":
+        app.show_library()
+        return [app.root]
+    if screen == "detail":
+        app.show_library()
+        app.show_detail(entry)
+        return [app.root]
+    if screen == "crop":
+        app.show_crop(entry, return_to_detail=False)
+        return [app.root]
+    if screen == "settings":
+        app.open_library_dialog()
+        return list(app.page.dialogs[-1:])
+    if screen == "trash":
+        app._show_trash_dialog()
+        return list(app.page.dialogs[-1:])
+    raise ValueError(screen)
+
+
+def collect(roots: list) -> list[tuple[str, ft.Control]]:
+    found: list[tuple[str, ft.Control]] = []
+    for root in roots:
+        for control in walk_controls(root):
+            label = getattr(control, "content", None) or getattr(control, "text", None)
+            if isinstance(label, str) and getattr(control, "on_click", None):
+                found.append((label, control))
+    return found
+
+
+def screen_signature(app, page) -> tuple:
+    """ما يُرى على الشاشة: أسماء الأزرار والنصوص، وآخر حوار مفتوح.
+
+    بلا هذا التوقيع كان كل زرّ ينقل الشاشة أو يعيد رسمها يُصنَّف «silent»،
+    والجدول يقول «لا أثر ولا كلمة» عن زرّ فعل شيئاً مرئياً.
+    """
+    texts: list[str] = []
+    roots = [app.root] + list(page.dialogs[-1:])
+    for root in roots:
+        for control in walk_controls(root):
+            for attr in ("content", "text", "value", "error"):
+                got = getattr(control, attr, None)
+                if isinstance(got, str) and got:
+                    texts.append(got)
+    return tuple(texts)
+
+
+def said_text(page, before: int) -> str:
+    """ما قيل بعد الضغط: نصوص الحوارات التي ظهرت بعده."""
+    fresh = page.dialogs[before:]
+    text = " ".join(
+        # ``error`` أيضاً: «استخدم هذا المسار» بحقل فارغ يكتب سببه في خطأ
+        # الحقل لا في حوار، وكان الجرد يقرأه «silent» وهو يقول.
+        (getattr(node, "value", "") or "") + " " + (getattr(node, "error", "") or "")
+        for dialog in fresh
+        for node in walk_controls(dialog)
+        if isinstance(getattr(node, "value", ""), str)
+    )
+    return " ".join(text.split())
+
+
+def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
+    work = Path(tempfile.mkdtemp(prefix="winv-")) / "lib"
+    shutil.copytree(pristine, work)
+    app, page, library = new_app(work)
+    try:
+        roots = render(app, screen)
+        target = None
+        for text, control in collect(roots):
+            if text == label:
+                target = control
+                break
+        if target is None:
+            return "unmeasured", "الزرّ لم يُوجد عند إعادة البناء"
+        before = tree_fingerprint(work)
+        before_dialogs = len(page.dialogs)
+        before_screen = screen_signature(app, page)
+        try:
+            result = target.on_click(None)
+            if hasattr(result, "__await__"):
+                asyncio.run(result)
+        except Exception as exc:  # noqa: BLE001 - الخطأ نفسه نتيجة تُسجّل
+            return "raised", f"{type(exc).__name__}: {exc}"[:120]
+        after = tree_fingerprint(work)
+        said = said_text(page, before_dialogs)
+        wrote = after != before
+        if said and wrote:
+            return "wrote+said", said[:110]
+        if said:
+            return "said", said[:110]
+        if wrote:
+            return "wrote", "تغيّر مجلد المكتبة بعد الضغط"
+        opened = len(page.dialogs) > before_dialogs
+        if opened:
+            return "dialog", "فتح حواراً"
+        if screen_signature(app, page) != before_screen:
+            return "screen", "تغيّرت الشاشة (تنقّل أو إعادة رسم) بلا كلمة"
+        return "silent", "لا أثر ولا كلمة"
+    finally:
+        library.close()
+        shutil.rmtree(work.parent, ignore_errors=True)
+
+
+def inventory(pristine: Path) -> list[tuple[str, str, str, str]]:
+    rows: list[tuple[str, str]] = []
+    for screen in SCREENS:
+        app, page, library = new_app(pristine)
+        try:
+            for label, _control in collect(render(app, screen)):
+                rows.append((screen, label))
+        finally:
+            library.close()
+    seen: set[tuple[str, str]] = set()
+    final: list[tuple[str, str, str, str]] = []
+    for screen, label in rows:
+        if (screen, label) in seen:
+            continue
+        seen.add((screen, label))
+        outcome, why = press_once(pristine, screen, label)
+        final.append((screen, label, outcome, why))
+    return final
+
+
+def main() -> int:
+    pristine = Path("/tmp/writable-inventory-pristine")
+    if pristine.exists():
+        shutil.rmtree(pristine)
+    pristine.mkdir(parents=True)
+    build_pristine(pristine)
+    final = inventory(pristine)
+    print("| الشاشة | الزرّ | الحالة | ما قيل أو ما وقع |")
+    print("|---|---|---|---|")
+    for screen, label, outcome, why in final:
+        print(f"| {screen} | {label[:38]} | {outcome} | {why} |")
+    counts: dict[str, int] = {}
+    for row in final:
+        counts[row[2]] = counts.get(row[2], 0) + 1
+    print("\nالمجموع:", len(final), counts)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
