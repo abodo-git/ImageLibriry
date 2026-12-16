@@ -116,7 +116,9 @@ def new_app(root: Path):
 def tree_paths(root: Path) -> set[str]:
     """مسارات الملفات في المكتبة: بها يُقال **ماذا** تغيّر لا أنه تغيّر."""
     return {
-        str(path.relative_to(root))
+        # فاصل واحد في الجدول على كل نظام: النصّ المقارن في الاختبارات لا
+        # يجوز أن يعتمد على فاصل المسار (سقط على ويندوز مرة، والدرس مكتوب).
+        str(path.relative_to(root)).replace(os.sep, "/")
         for path in root.rglob("*")
         if path.is_file() and not path.name.startswith("library.db")
     }
