@@ -110,3 +110,54 @@ def test_the_inventory_keeps_the_users_settings_out_of_it(
         assert "ImageLibriry" in str(settings), settings
     finally:
         library.close()
+
+
+def settings_snapshot() -> dict[str, tuple[int, int]]:
+    """ملفات مجلد إعدادات البرنامج الحقيقي: الاسم والحجم ووقت التعديل."""
+    import core
+
+    folder = core.settings_file().parent
+    if not folder.exists():
+        return {}
+    return {
+        path.name: (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in folder.iterdir()
+        if path.is_file()
+    }
+
+
+def test_a_run_of_the_inventory_leaves_the_real_settings_folder_untouched(
+    pristine: Path,
+) -> None:
+    """القياس كان يُطبع ويُقارن بالعين (17 قبل و17 بعد). صار حكماً.
+
+    والضغطات المختارة هي التي كانت تكتب هناك: «ابدأ اختبار الأداء» يكتب
+    `selftest-*.log`، و«افحص المكتبة» و«إضافة صورة» يفتحان حوارات، وصفّ السلة
+    يقرأ الإعدادات. ويُقارن الوقت أيضاً لا العدد وحده: كتابة فوق ملف قائم
+    تُبقي العدد كما هو.
+    """
+    before = settings_snapshot()
+    for screen, label in (
+        ("settings", "ابدأ اختبار الأداء"),
+        ("settings", "افحص المكتبة"),
+        ("library", "إضافة صورة"),
+        ("trash", "إفراغ السلة (0)"),
+    ):
+        inv.press_once(pristine, screen, label)
+    after = settings_snapshot()
+    assert after == before, (before, after)
+
+
+def test_the_windows_settings_path_is_redirected_too(
+    pristine: Path, monkeypatch
+) -> None:
+    """عزل `XDG_CONFIG_HOME` وحده ترك ويندوز يكتب في إعدادات المستخدم."""
+    import core
+
+    monkeypatch.setattr("sys.platform", "win32")
+    app, page, library = inv.new_app(pristine)
+    try:
+        settings = core.settings_file()
+    finally:
+        library.close()
+    assert str(settings).startswith(str(pristine.parent)), settings
