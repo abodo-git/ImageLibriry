@@ -11,12 +11,19 @@
 
 والاختبار يقيس العاقبة المرئية لا الترتيب وحده: أبعاد المصغرة التي ستُعرض،
 وقيمة الاتجاه في الفهرس، بعد محاولة فاشلة ثم حفظ ناجح.
+
+ومسح AST بعد الإصلاح سمّى الشكل نفسه في مواضع أخرى من `core.py`، فقيس كل واحد
+بفهرس مشغول (06:08): `set_date` و`add_image` (صفّ موجود) و`_drop_card`
+و`_write_card` و`_write_fit_view` و`_drop_fit` كانت كلها تترك الذاكرة على غير
+ما في الفهرس، وصار الترتيب فيها جميعاً: الكتابة أولاً. و`ensure_thumbnail` قيس
+فسقط قبل أن يمسّ الذاكرة — لا عيب فيه، ولا تغيير.
 """
 
 from __future__ import annotations
 
 import asyncio
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import flet as ft
@@ -143,6 +150,135 @@ def test_a_straighten_that_fails_leaves_the_angle_alone(
         assert said and "مشغول" in said[0], said
         assert entry.angle == 4.0, "الذاكرة صُفّرت رغم أن الفهرس لم يُكتب"
         assert stored(library, "angle") == 4.0, "الفهرس صُفّر رغم رسالة الفشل"
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+# ---------------------------------------------------------------------------
+# الشكل نفسه في مواضع أخرى من core.py: الكتابة أولاً، والذاكرة بعدها
+# ---------------------------------------------------------------------------
+
+
+def column(library: Library, rel_path: str, name: str):
+    return library.conn.execute(
+        f"SELECT {name} FROM items WHERE rel_path = ?", (rel_path,)
+    ).fetchone()[0]
+
+
+def test_a_date_that_fails_to_save_does_not_move_in_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, entry, said = build(tmp_path)
+    try:
+        before = entry.date
+        blocker = block_the_index(library)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                library.set_date(entry, datetime(2020, 1, 2, 3, 4, 5))
+        finally:
+            blocker.rollback()
+            blocker.close()
+        assert entry.date == before, "الذاكرة أخذت تاريخاً لم يُكتب"
+        assert column(library, entry.rel_path, "date").startswith(
+            before.strftime("%Y-%m-%d")
+        ), column(library, entry.rel_path, "date")
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_re_added_photo_keeps_its_name_when_the_write_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, entry, said = build(tmp_path)
+    try:
+        before_name, before_date = entry.name, entry.date
+        blocker = block_the_index(library)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                library.add_image(
+                    entry.path,
+                    "اسم-جديد",
+                    datetime(2021, 5, 6, 7, 8, 9),
+                    date_source="user",
+                )
+        finally:
+            blocker.rollback()
+            blocker.close()
+        assert (entry.name, entry.date) == (before_name, before_date), (
+            "الاسم أو التاريخ تغيّر في الذاكرة رغم أن الكتابة فشلت"
+        )
+        assert column(library, entry.rel_path, "name") == before_name
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_card_that_fails_to_drop_stays_in_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, entry, said = build(tmp_path)
+    try:
+        library.ensure_thumbnail(entry)
+        assert entry.card_thumb is not None
+        kept = entry.card_thumb
+        blocker = block_the_index(library)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                library._drop_card(entry)
+        finally:
+            blocker.rollback()
+            blocker.close()
+        assert entry.card_thumb == kept, "الذاكرة أسقطت بطاقة ما زال الصفّ يشير إليها"
+        assert column(library, entry.rel_path, "card") == library._thumb_rel(kept)
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_card_that_fails_to_write_stays_out_of_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, entry, said = build(tmp_path)
+    try:
+        library.ensure_thumbnail(entry)
+        before = entry.card_thumb
+        from PIL import Image as _Image
+
+        with _Image.open(entry.thumb_path) as thumb:
+            # صورة مختلفة عن المصغرة الحالية: بطاقة من البكسلات نفسها تحمل
+            # البصمة نفسها، فيمرّ الاختبار حتى بترتيب خاطئ (ضابط لا يسقط).
+            picture = thumb.convert("RGB").crop((0, 0, 40, 40)).copy()
+        blocker = block_the_index(library)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                library._write_card(entry, entry.thumb_path, picture)
+        finally:
+            blocker.rollback()
+            blocker.close()
+        assert entry.card_thumb == before, "الذاكرة أخذت بطاقة لم يُكتب مسارها"
+        assert column(library, entry.rel_path, "card") == library._thumb_rel(before)
+    finally:
+        app.thumbs.stop()
+        library.close()
+
+
+def test_a_fit_view_that_fails_to_drop_stays_in_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, library, entry, said = build(tmp_path)
+    try:
+        library.ensure_thumbnail(entry)
+        blocker = block_the_index(library)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                library._drop_fit(entry)
+        finally:
+            blocker.rollback()
+            blocker.close()
+        assert column(library, entry.rel_path, "fit") is not None
+        assert entry.fit_view is not None, "الذاكرة أسقطت نسخة عرض ما زال الصفّ يشير إليها"
     finally:
         app.thumbs.stop()
         library.close()

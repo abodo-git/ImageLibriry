@@ -5240,9 +5240,11 @@ class Library:
             )
             dict.__setitem__(self.entries, rel_path, entry)
         else:
+            # الكتابة أولاً: صورة موجودة أعادها صاحبها باسم وتاريخ جديدين،
+            # وفهرس مشغول كان يترك الاسم والتاريخ الجديدين في الذاكرة وحدها.
+            self._touch(rel_path, name=clean_name, date=date.isoformat(sep=" "))
             entry.name = clean_name
             entry.date = date
-            self._touch(rel_path, name=clean_name, date=date.isoformat(sep=" "))
             self.conn.commit()
         return entry
 
@@ -6008,13 +6010,9 @@ class Library:
         تاريخه في «تاريخ مخمَّن» إلى الأبد.
         """
         self._refuse_when_read_only()
-        entry.date = date
-        entry.time_known = time_known
-        entry.date_source = source
-        stored = self._stored(entry)
-        stored.date = date
-        stored.time_known = time_known
-        stored.date_source = source
+        # الفهرس أولاً ثم الذاكرة: قيس (06:08) بفهرس مشغول — `set_date` رفع
+        # `OperationalError` بعد أن صار تاريخ الذاكرة 2020 والفهرس 2026، فبقيت
+        # الشاشة تقول تاريخاً لم يُحفظ ويعود بعد إعادة التشغيل.
         self._touch(
             entry.rel_path,
             # الثانية دقة العمود في كل كاتب آخر، ووقت الملف يأتي بأجزاء من
@@ -6023,6 +6021,13 @@ class Library:
             time_known=1 if time_known else 0,
             date_source=source,
         )
+        entry.date = date
+        entry.time_known = time_known
+        entry.date_source = source
+        stored = self._stored(entry)
+        stored.date = date
+        stored.time_known = time_known
+        stored.date_source = source
         self.conn.commit()
         # عدّ الخلاف المخزَّن صار قديماً: تاريخ تغيّر. تلميح يقول رقماً عن حال
         # لم تبقَ أسوأ من رقم بطيء.
@@ -7010,9 +7015,9 @@ class Library:
         if not target.exists():
             target.write_bytes(data)
         previous = entry.fit_view
+        self._touch(entry.rel_path, fit=self._thumb_rel(target))
         entry.fit_view = target
         self._stored(entry).fit_view = target
-        self._touch(entry.rel_path, fit=self._thumb_rel(target))
         self.conn.commit()
         if previous is not None and previous != target and previous.exists():
             previous.unlink(missing_ok=True)
@@ -7026,9 +7031,9 @@ class Library:
             candidates.extend(fit.parent.glob(f"{fit.stem}-*{fit.suffix}"))
         for path in candidates:
             path.unlink(missing_ok=True)
+        self._touch(entry.rel_path, fit=None)
         entry.fit_view = None
         self._stored(entry).fit_view = None
-        self._touch(entry.rel_path, fit=None)
 
     def colour_source_path(self, rel_path: str) -> Path:
         """الملف الذي تُقرأ منه بصمة اللون: المصغرة إن وُجدت، وإلا الأصل.
@@ -7087,9 +7092,9 @@ class Library:
         if not card.exists():
             card.write_bytes(data)
         previous = entry.card_thumb
+        self._touch(entry.rel_path, card=self._thumb_rel(card))
         entry.card_thumb = card
         self._stored(entry).card_thumb = card
-        self._touch(entry.rel_path, card=self._thumb_rel(card))
         self.conn.commit()
         if previous is not None and previous != card and previous.exists():
             previous.unlink(missing_ok=True)
@@ -7103,11 +7108,11 @@ class Library:
         فتُعرض بطاقة قصٍّ سابق بجانب مصغرة جديدة بلا نهاية.
         """
         previous = entry.card_thumb
-        entry.card_thumb = None
-        self._stored(entry).card_thumb = None
         self.conn.execute(
             "UPDATE items SET card = NULL WHERE rel_path = ?", (entry.rel_path,)
         )
+        entry.card_thumb = None
+        self._stored(entry).card_thumb = None
         self.conn.commit()
         if previous is not None and previous.exists():
             previous.unlink(missing_ok=True)
