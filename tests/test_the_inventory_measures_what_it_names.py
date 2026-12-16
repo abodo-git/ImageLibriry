@@ -161,3 +161,38 @@ def test_the_windows_settings_path_is_redirected_too(
     finally:
         library.close()
     assert str(settings).startswith(str(pristine.parent)), settings
+
+
+def test_the_trash_rows_are_measured_from_a_trash_that_has_rows(
+    pristine: Path,
+) -> None:
+    """زرّ يُرى مع سلة فارغة فقط لم يُقَس (طلب Main، 08:12)."""
+    from ui.base import walk_controls
+
+    app, page, library = inv.new_app(pristine)
+    try:
+        app._show_trash_dialog()
+        texts = [
+            getattr(node, "value", "")
+            for node in walk_controls(page.dialogs[-1])
+            if isinstance(getattr(node, "value", ""), str)
+        ]
+        labels = [label for label, _ in inv.collect(list(page.dialogs[-1:]))]
+    finally:
+        library.close()
+    assert any("ملفها غير موجود على القرص" in text for text in texts), texts
+    assert any(label.startswith("استعادة") for label in labels), labels
+    assert any(label.startswith("حذف نهائي") for label in labels), labels
+
+
+def test_the_restore_row_puts_the_file_back(pristine: Path) -> None:
+    outcome, why = inv.press_once(pristine, "trash", "استعادة")
+    assert outcome == "wrote+said", (outcome, why)
+    assert "Data/" in why and "Trash/" in why, why
+
+
+def test_the_permanent_delete_row_removes_files(pristine: Path) -> None:
+    """الضغط على «حذف نهائياً» في التأكيد على نسخة مؤقتة: يحذف ولا يترك شيئاً."""
+    outcome, why = inv.press_once(pristine, "trash-confirm", "حذف نهائياً")
+    assert outcome == "wrote+said", (outcome, why)
+    assert "أُزيل" in why, why

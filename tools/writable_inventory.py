@@ -48,14 +48,23 @@ from ui.base import walk_controls  # noqa: E402
 
 # شاشات الجرد. شاشة التكرار وشاشة الألوان تُفتحان من شريط المكتبة بحواراتهما،
 # فتُضافان حين يُقاس ما بداخلهما من أزرار على حدة.
-SCREENS = ("library", "detail", "crop", "settings", "trash", "colour", "dedupe")
+SCREENS = (
+    "library",
+    "detail",
+    "crop",
+    "settings",
+    "trash",
+    "trash-confirm",
+    "colour",
+    "dedupe",
+)
 
 
 def build_pristine(root: Path) -> None:
     """مكتبة نظيفة: أربع صور، مصغراتها مبنية، وفيها سلة وتصنيفان."""
     if (root / "library.db").exists():
         return
-    for index in range(4):
+    for index in range(5):
         path = root / "Data" / ("a" if index % 2 else "b") / f"p{index}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (200, 150), (index * 40, 30, 60)).save(path)
@@ -67,6 +76,16 @@ def build_pristine(root: Path) -> None:
     while library.fill_missing_thumbs(50):
         pass
     library.link_duplicates(["b/p0.jpg", "b/twin.jpg"])
+    # سلة فيها صفّان: واحد ملفه قائم (يُستعاد) وواحد ذهب ملفه من القرص (لا
+    # يُستعاد، ويحتاج الحذف النهائي). زرّ يُرى مع سلة فارغة فقط لم يُقَس.
+    for rel in ("a/p1.jpg", "a/p3.jpg"):
+        entry = library.entries.get(rel)
+        if entry is not None:
+            library.trash(entry)
+    # ملف الصفّ الثاني يُحذف من السلة نفسها (الملف انتقل إلى Trash عند الحذف)،
+    # فيصير صفًّا «ملفها غير موجود» لا يُستعاد ويحتاج الحذف النهائي.
+    for gone in (root / "Trash").rglob("p3.jpg"):
+        gone.unlink(missing_ok=True)
     library.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     library.close()
 
@@ -92,6 +111,26 @@ def new_app(root: Path):
     app.thumbs.stop()
     app._colour_stop.set()
     return app, page, library
+
+
+def tree_paths(root: Path) -> set[str]:
+    """مسارات الملفات في المكتبة: بها يُقال **ماذا** تغيّر لا أنه تغيّر."""
+    return {
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and not path.name.startswith("library.db")
+    }
+
+
+def describe_change(before: set[str], after: set[str]) -> str:
+    added = sorted(after - before)
+    removed = sorted(before - after)
+    parts: list[str] = []
+    if added:
+        parts.append("أُضيف: " + "، ".join(added[:2]))
+    if removed:
+        parts.append("أُزيل: " + "، ".join(removed[:2]))
+    return "؛ ".join(parts)
 
 
 def tree_fingerprint(root: Path) -> str:
@@ -131,6 +170,15 @@ def render(app, screen: str) -> list:
         scanner = getattr(app, "dedupe_scanner", None)
         if scanner is not None:
             scanner.stop()
+        return list(app.page.dialogs[-1:])
+    if screen == "trash-confirm":
+        # أزرار التأكيد نفسها: «حذف نهائياً» و«إلغاء». تُفتح بالضغط على «حذف
+        # نهائي» في صفّ السلة، فلا تُقاس بلا صفّ.
+        app._show_trash_dialog()
+        for text, control in collect(list(app.page.dialogs[-1:])):
+            if text.startswith("حذف نهائي"):
+                control.on_click(None)
+                break
         return list(app.page.dialogs[-1:])
     if screen == "colour":
         # نافذة مقارنة الألوان تُفتح من شريط المكتبة، وأزرارها في حوارها.
@@ -307,7 +355,9 @@ def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
                     target = control
                     break
         before = tree_fingerprint(work)
+        before_paths = tree_paths(work)
         before_dialogs = len(page.dialogs)
+        before_top = page.dialogs[-1] if page.dialogs else None
         before_screen = screen_signature(app, page)
         try:
             result = target.on_click(None)
@@ -319,12 +369,16 @@ def press_once(pristine: Path, screen: str, label: str) -> tuple[str, str]:
         said = said_text(page, before_dialogs)
         wrote = after != before
         if said and wrote:
-            return "wrote+said", (said + prepared)[:110]
+            change = describe_change(before_paths, tree_paths(work))
+            return "wrote+said", (change + " | " + said + prepared)[:130]
         if said:
             return "said", (said + prepared)[:110]
         if wrote:
-            return "wrote", ("تغيّر مجلد المكتبة بعد الضغط" + prepared)
-        opened = len(page.dialogs) > before_dialogs
+            return "wrote", (describe_change(before_paths, tree_paths(work)) + prepared)
+        opened = len(page.dialogs) > before_dialogs or (
+            page.dialogs and page.dialogs[-1] is not before_top
+            and isinstance(page.dialogs[-1], ft.AlertDialog)
+        )
         if opened:
             return "dialog", "فتح حواراً"
         if screen_signature(app, page) != before_screen:
