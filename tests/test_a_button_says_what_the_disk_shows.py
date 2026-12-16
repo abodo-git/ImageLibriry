@@ -185,3 +185,58 @@ def test_rotating_says_the_count_and_moves_no_file(tmp_path: Path) -> None:
         assert [e.rotate for e in library.all_entries()[:3]] == [1, 1, 1]
     finally:
         library.close()
+
+
+def test_restoring_returns_the_file_and_says_its_name(tmp_path: Path) -> None:
+    """الاستعادة: الملف يعود إلى Data، والرسالة تسمّي ما عاد لا ما كان."""
+    library = build(tmp_path / "lib")
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        entry = library.all_entries()[0]
+        # المسار يُقرأ قبل النقل: `trash` يغيّر `rel_path` على الكائن نفسه.
+        original = entry.rel_path
+        library.trash(entry)
+        trashed = library.trashed_entries()[0]
+        assert not (tmp_path / "lib" / "Data" / original).exists()
+
+        seen = {id(dialog) for dialog in page.dialogs}
+        app._restore_from_trash_dialog(trashed)
+        said_now = said_after(page, seen)
+        back = sorted(
+            str(path.relative_to(tmp_path / "lib"))
+            for path in (tmp_path / "lib" / "Data").rglob("*.jpg")
+        )
+        assert f"Data/{original}" in back, back
+        # الرسالة تسمّي الاسم المعروض على البطاقة («p3»)، وهو ما يراه صاحبه.
+        assert entry.name in said_now, said_now
+    finally:
+        library.close()
+
+
+def test_purging_removes_the_file_and_says_which(tmp_path: Path) -> None:
+    """الحذف النهائي: الملف يخرج من السلة ومن القرص، والرسالة تسمّيه."""
+    library = build(tmp_path / "lib")
+    page = FakePage()
+    app = app_module.ImageLibraryApp(page, library=library, auto_scan=False)
+    try:
+        app.thumbs.stop()
+        app._colour_stop.set()
+        entry = library.all_entries()[0]
+        library.trash(entry)
+        trashed = library.trashed_entries()[0]
+        in_trash = [path for path in files(tmp_path / "lib") if Path(path).parts[0] == "Trash"]
+        assert len(in_trash) == 1, in_trash
+
+        app._purge_from_trash_dialog(trashed)
+        seen = {id(dialog) for dialog in page.dialogs}
+        app._confirm_purge(trashed)
+        said_now = said_after(page, seen)
+        left = [path for path in files(tmp_path / "lib") if Path(path).parts[0] == "Trash"]
+        assert left == [], left
+        assert trashed.name in said_now, said_now
+        assert "حُذفت نهائياً" in said_now, said_now
+    finally:
+        library.close()
