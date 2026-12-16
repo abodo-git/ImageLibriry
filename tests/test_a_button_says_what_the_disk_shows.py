@@ -209,7 +209,10 @@ def test_restoring_returns_the_file_and_says_its_name(tmp_path: Path) -> None:
             str(path.relative_to(tmp_path / "lib"))
             for path in (tmp_path / "lib" / "Data").rglob("*.jpg")
         )
-        assert f"Data/{original}" in back, back
+        # المقاطع لا النصّ: على ويندوز الفاصل «\»، و«Data/a/p3.jpg» لا يطابق
+        # «Data\a\p3.jpg» (سقط هذا على ويندوز في run 49690621207).
+        expected = ("Data", *Path(original).parts)
+        assert any(Path(path).parts == expected for path in back), back
         # الرسالة تسمّي الاسم المعروض على البطاقة («p3»)، وهو ما يراه صاحبه.
         assert entry.name in said_now, said_now
     finally:
