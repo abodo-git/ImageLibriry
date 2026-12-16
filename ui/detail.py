@@ -762,28 +762,38 @@ class DetailScreen(ZoomPane, ScreenBase):
             return
         # الحوار لا يُغلق قبل أن ينجح التصدير: مسار موجود لكنه غير قابل
         # للكتابة (قرص ممتلئ، صلاحية) كان يُغلق الحوار ويُبلّغ برسالة عابرة.
-        ok, caveat = self._export(entry, folder, in_place=error)
+        ok, caveat, message = self._export(entry, folder, in_place=error)
         if not ok:
             return
         self.close_dialog()
-        if caveat:
-            # بعد الإغلاق لا قبله: التحذير كان يُكتب في سطر الحوار ثم يُغلق
-            # الحوار في اللحظة نفسها، فلا يقرأه أحد، ويبقى المستخدم يبني على
-            # ملف نُزعت بياناته بلا أن يعلم.
-            self._error(caveat)
+        if not caveat:
+            # النجاح كان صامتاً هنا: الحوار يُغلق، والملف يهبط، ولا كلمة تقول
+            # أين هبط. قيس (05:19) بالضغط على الزرّين: `p-edited.jpg` في
+            # المجلد المكتوب، وصفر رسائل بعد الإغلاق — لأن الرسالة تُبنى في
+            # `_export` وتُرمى حين يكون `in_place` سطرَ الحوار. ومن كتب مساراً
+            # بيده لا بد أن يقرأ أنه نجح وأين، وإلا بحث في كل مجلد.
+            self._toast(message)
+            return
+        # بعد الإغلاق لا قبله: التحذير كان يُكتب في سطر الحوار ثم يُغلق
+        # الحوار في اللحظة نفسها، فلا يقرأه أحد، ويبقى المستخدم يبني على
+        # ملف نُزعت بياناته بلا أن يعلم.
+        self._error(caveat)
 
     def _export(
         self, entry: Entry, folder: Path | None, in_place: ft.Text | None = None
-    ) -> tuple[bool, str]:
+    ) -> tuple[bool, str, str]:
         """يكتب نسخة معدّلة بالدقة الأصلية، بجوار الصورة أو في مجلد مختار.
 
         ``in_place`` هو سطر الخطأ في حوار مفتوح: الفشل يُكتب فيه ويبقى الحوار،
         فلا يفقد من كتب مساراً ما كتبه ولا يقرأ سبباً عابراً اختفى.
 
-        ويعيد (نجح؟، تحذيراً يجب أن يُقرأ بعد نجاح الكتابة). التحذير لا يُكتب
-        في ``in_place``: ذاك سطر حوار يُغلق بعد النجاح فوراً، فما يُكتب فيه
-        يُمحى في اللحظة نفسها. ومن كتب مساراً ونجح تصديره لا بد أن يعرف أن
-        بياناته لم تُنقل قبل أن يبني على الملف.
+        ويعيد (نجح؟، تحذيراً يجب أن يُقرأ بعد نجاح الكتابة، رسالة النجاح).
+        والرسالة تُعاد إلى المستدعي لا تُقال هنا: في حوار المسار تُقال بعد
+        إغلاق الحوار، وما يُقال قبل الإغلاق يُمحى معه.
+
+        والتحذير لا يُكتب في ``in_place``: ذاك سطر حوار يُغلق بعد النجاح
+        فوراً، فما يُكتب فيه يُمحى في اللحظة نفسها. ومن كتب مساراً ونجح
+        تصديره لا بد أن يعرف أن بياناته لم تُنقل قبل أن يبني على الملف.
         """
         lost: list[str] = []
 
@@ -798,7 +808,7 @@ class DetailScreen(ZoomPane, ScreenBase):
             # نفس الجملة في كل مسار: القارئ يرى الفعل الذي ضغطه، ثم السبب
             # نفسه الذي تقوله البطاقة وشاشة التفاصيل.
             complain(gone_action_text("التصدير", entry))
-            return False, ""
+            return False, "", ""
         try:
             target = self.library.export_entry(entry, folder, lost=lost)
         except Exception as exc:
@@ -815,7 +825,7 @@ class DetailScreen(ZoomPane, ScreenBase):
                     way_out=self._export_way_out(exc, folder),
                 )
             )
-            return False, ""
+            return False, "", ""
         if folder is None:
             message = f"تم التصدير إلى مجلد {target.parent.name}: {target.name}"
         else:
@@ -828,11 +838,11 @@ class DetailScreen(ZoomPane, ScreenBase):
             )
             if in_place is None:
                 self._error(caveat)
-                return True, ""
-            return True, caveat
+                return True, "", ""
+            return True, caveat, message
         if in_place is None:
             self._toast(message)
-        return True, ""
+        return True, "", message
 
     @staticmethod
     def _export_way_out(exc: BaseException, folder: Path | None) -> str:
