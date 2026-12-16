@@ -229,3 +229,66 @@ def test_the_disabled_button_looks_disabled_in_pixels(tmp_path: Path) -> None:
     assert delta >= 25, (
         f"الزرّ المعطّل لا يبدو معطّلاً: قبل {before}، بعد {after}، فرق {delta:.1f}"
     )
+
+
+def test_the_detail_screen_greys_out_its_writers(tmp_path: Path) -> None:
+    """شاشة التفاصيل: حذف، إعادة تسمية، نقل، ربط كتكرار، صحّح التاريخ، قصّ.
+
+    قيس (02:01): كانت **كلها مفعّلة** في «للعرض فقط»، لأن معالجاتها محلية
+    (closure) لا دوال في الصنف، فلم تكن في قائمة الكتّاب فلم يُعطّل منها شيء.
+    """
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        app.show_detail(library.all_entries()[0])
+        found = buttons_by_label(app.root)
+        writers = ("حذف", "إعادة تسمية", "نقل إلى تصنيف", "ربط كتكرار",
+                   "صحّح التاريخ", "قص المصغرة")
+        missing = [label for label in writers if label not in found]
+        assert not missing, f"غير موجود: {missing} من {sorted(found)}"
+        for label in writers:
+            assert found[label].disabled is True, f"«{label}» ما زال يُضغط"
+        # والتصدير يقرأ ويكتب خارج المكتبة: يبقى مفعّلاً.
+        assert found["تصدير"].disabled is False
+    finally:
+        library.close()
+        unlock(root)
+
+
+def test_the_crop_screen_is_refused_rather_than_opened_dead(tmp_path: Path) -> None:
+    """القصّ لا يُفتح أصلاً في «للعرض فقط»: يرفض بجملة، ولا شاشة تُفتح وحفظها معطّل.
+
+    قيس (02:02): `show_crop` يرفع «للعرض فقط» قبل أن يرسم - لأنه يحسب بصمات
+    الألوان في الفهرس. فالزرّ «قص المصغرة» معطّل في التفاصيل (أعلاه)، ومن
+    نادى الشاشة مباشرة يُقال له السبب، ولا تبقى شاشة مفتوحة بلا مخرج.
+    """
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        app.show_crop(library.all_entries()[0], return_to_detail=False)
+        said = " ".join(
+            getattr(control, "value", "") or ""
+            for dialog in page.dialogs
+            for control in walk_controls(dialog)
+        )
+        assert "للعرض فقط" in said, said
+        found = buttons_by_label(app.root)
+        assert "حفظ" not in found, "شاشة القصّ رُسمت في «للعرض فقط»"
+    finally:
+        library.close()
+        unlock(root)
+
+
+def test_the_trash_dialog_greys_out_emptying(tmp_path: Path) -> None:
+    root = tmp_path / "lib"
+    app, page, library = build(root, read_only=True)
+    try:
+        app._show_trash_dialog()
+        dialog = page.dialogs[-1]
+        found = buttons_by_label(dialog)
+        empty = [label for label in found if label.startswith("إفراغ السلة")]
+        assert empty, sorted(found)
+        assert found[empty[0]].disabled is True, f"«{empty[0]}» ما زال يُضغط"
+    finally:
+        library.close()
+        unlock(root)
