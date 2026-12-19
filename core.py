@@ -7209,11 +7209,17 @@ class Library:
                 width, height = picture.size
                 if entry.crop and len(entry.crop) == 4:
                     box = (entry.crop[0], entry.crop[1], entry.crop[2], entry.crop[3])
+                    full_box = box
                 else:
                     side = min(width, height)
                     left = (width - side) // 2
                     top = (height - side) // 2
                     box = (left, top, left + side, top + side)
+                    # المصغرة مربّعة، والمعاينة ليست: كتابتها من صندوق المربّع
+                    # كانت تقصّ الصورة العريضة إلى مربّع في شاشة التفاصيل —
+                    # فمن يفتح صورة أفقية يرى طرفيها مقطوعين، ويُقاس ذلك في
+                    # مقاس المعاينة (250×250 لصورة 400×250).
+                    full_box = (0, 0, width, height)
                 cropped = picture.crop(box)
                 cropped.thumbnail((THUMB_SIZE, THUMB_SIZE))
                 if cropped.mode in ("RGBA", "LA", "P"):
@@ -7228,7 +7234,7 @@ class Library:
                 cropped.save(buffer, "JPEG", quality=88, optimize=True)
                 data = buffer.getvalue()
                 # من الفك نفسه: المصغرة الكاملة بنسبة الصورة، بلا قراءة ثانية
-                full = picture.crop(box)
+                full = picture.crop(full_box)
                 full.thumbnail((FIT_SIZE, FIT_SIZE))
                 if full.mode in ("RGBA", "LA", "P"):
                     rgba = full.convert("RGBA")

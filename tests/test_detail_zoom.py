@@ -266,9 +266,20 @@ def test_a_preview_that_arrives_at_one_x_recentres(tmp_path: Path, monkeypatch) 
 
 
 def test_a_preview_that_arrives_keeps_a_zoomed_place(tmp_path: Path, monkeypatch) -> None:
-    """ضبط مقابل: من كبّر أو سحب لا يُعاد إلى المركز حين تصل المعاينة."""
+    """ضبط مقابل: من كبّر أو سحب لا يُعاد إلى المركز حين تصل المعاينة.
+
+    الصورة هنا **أصغر من النافذة** عند التكبير المقيس، وهذا مقصود: حين تكون
+    الصورة أكبر من النافذة فالتقييد يصفّر الإزاحة الأفقية الموجبة بحقّ (لا
+    فراغ داخل الإطار)، وكان الاختبار يقيس ذلك أحياناً وأحياناً لا، لأن مصدر
+    المعاينة الأولى يختلف: ``show_detail`` يعرض المصغّرة المؤقتة إن لم تكن
+    المعاينة مبنية، والمعاينة الكاملة إن كانت. فكان السقوط في ويندوز
+    ([0.0, -92.8125] بدل [137.5, -92.8125]) يعتمد على ما إذا كانت قراءة مقاس
+    المعاينة الثانية قد رأت صورة أكبر — وهو تقييد صحيح لا عيب في الحساب.
+    فالحالة المقيسة هنا: التكبير والسحب يُحفظان بلا تقييد، والشرط مُعلَن
+    ومقيس أدناه بدل أن يُفترض.
+    """
     monkeypatch.setattr(ft.BaseControl, "update", lambda self: None)
-    library = library_with(1, tmp_path)
+    library = library_with(1, tmp_path, size=(400, 250))
     instance, entry = open_detail(library)
     # لا خيط مصغّرات يلمس الملفات أثناء القياس — سبب السباق نفسه المشروح في
     # الاختبار الذي قبله، وهذا هو الذي سقط في ويندوز (1 failed / 1270).
@@ -285,6 +296,18 @@ def test_a_preview_that_arrives_keeps_a_zoomed_place(tmp_path: Path, monkeypatch
         kept_zoom = instance._zoom
         kept_offset = list(instance._offset)
         assert kept_zoom > 1.0
+        # الشّرطان يجعلان الحالة مقيسة لا مفترضة:
+        # 1) الصورة أصغر من عرض النافذة، فإزاحة أفقية موجبة مشروعة ولا يقيّدها
+        #    الإطار. (الرأسي يقيّد بحقّ: الصورة أطول من النافذة عند التكبير، وهذا
+        #    تقييد لا إعادة تمركز، وليس ما يقيسه هذا الاختبار.)
+        # 2) مقاس المعاينة الكاملة يساوي المقاس الذي رآه الرسم الأول، فأي مصدر
+        #    اختاره ``show_detail`` يُعطي التقييد نفسه.
+        screen_width, _screen_height = instance._image_screen_size()
+        assert screen_width < instance._viewport[0], (screen_width, instance._viewport)
+        assert instance._detail_natural_size(str(fit)) == instance._detail_natural, (
+            instance._detail_natural_size(str(fit)),
+            instance._detail_natural,
+        )
 
         instance._detail_viewport(entry, str(fit))
 
