@@ -58,6 +58,29 @@ def test_a_build_runs_without_anyone_asking() -> None:
     )
 
 
+def _build_if() -> str:
+    for line in _text().splitlines():
+        if line.startswith("    if: ${{ inputs.build == true"):
+            return line
+    return ""
+
+
+def test_a_tag_builds_the_file_it_publishes() -> None:
+    """وسمٌ لا يبني ملفه لا ينشر شيئاً.
+
+    قيس (19 ديسمبر، v0.1.47): تشغيل الوسم 50470721450 انتهى **success** ومهمّة
+    `Standalone exe` **skipped**، فلا ملف ولا أثر ولا نشرة — لأن الشرط كان
+    ``inputs.build == true || event_name == 'schedule'`` وحده، و``inputs.build``
+    غير معرّف على دفع وسم. الحارس هنا يلزم أن يكون الوسم سبباً ثالثاً للبناء،
+    وإلا مرّت النشرة فارغة مرة أخرى بلا أن يقول شيء.
+    """
+    build_if = _build_if()
+    assert build_if, "the build job has no if: condition"
+    assert "startsWith(github.ref, 'refs/tags/')" in build_if, (
+        "a tag run would skip the build it is supposed to publish: " + build_if
+    )
+
+
 def test_a_build_from_a_branch_leaves_nothing_to_download() -> None:
     """الرفع والإصدار مشروطان بوسم: بناءُ فرع لا ينتج ملفاً يُنزَّل."""
     upload = _step_block("Upload the artifact")
